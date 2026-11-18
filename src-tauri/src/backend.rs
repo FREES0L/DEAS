@@ -356,7 +356,10 @@ impl Approved {
     }
     pub(crate) fn validate(&self) -> Result<(), String> {
         if !self.plan.can_execute
-            || !matches!(self.plan.request.backend, Backend::Cpu | Backend::Nvidia)
+            || !matches!(
+                self.plan.request.backend,
+                Backend::Cpu | Backend::Nvidia | Backend::Amd
+            )
         {
             return Err("Approved backend is not executable".into());
         }
@@ -835,29 +838,53 @@ impl Lifecycle {
         crate::forget_object_info(None);
         approved.validate()?;
         if let Some(expected) = &approved.plan.hardware {
-            // Multi-GPU hosts: find the planned card by UUID among all visible GPUs.
-            let actual = crate::install::torch_profile::probe_all()?
-                .into_iter()
-                .find(|gpu| gpu.uuid == expected.uuid)
-                .ok_or_else(|| {
-                    format!(
-                        "NVIDIA_GPU: planned GPU {} ({}) is no longer visible; re-plan the backend",
-                        expected.name, expected.uuid
-                    )
-                })?;
-            let cuda = approved
-                .plan
-                .torch
-                .as_ref()
-                .and_then(|torch| torch.cuda.as_deref());
-            if let Some(notice) =
-                crate::install::torch_profile::start_hardware_gate(expected, cuda, &actual)?
-            {
-                // A driver update is worth a log line, not a rebuilt environment.
-                crate::logs::push(
-                    crate::logs::Source::Deas,
-                    &format!("WARN backend.gpu: {notice}"),
-                );
+            if matches!(approved.plan.request.backend, Backend::Amd) {
+                // Local patch: an AMD plan is probed with the AMD probe (nvidia-smi does not
+                // exist here). The card and its gfx target must be unchanged; a driver change
+                // is a log line, as it is for NVIDIA.
+                let actual = crate::amd::probe_amd()?;
+                if actual.uuid != expected.uuid
+                    || actual.compute_capability != expected.compute_capability
+                {
+                    return Err(
+                        "AMD_GPU: the planned GPU changed; use Backend → Re-run installation"
+                            .into(),
+                    );
+                }
+                if actual.driver_version != expected.driver_version {
+                    crate::logs::push(
+                        crate::logs::Source::Deas,
+                        &format!(
+                            "WARN backend.gpu: AMD driver {} -> {} on {}",
+                            expected.driver_version, actual.driver_version, actual.name
+                        ),
+                    );
+                }
+            } else {
+                // Multi-GPU hosts: find the planned card by UUID among all visible GPUs.
+                let actual = crate::install::torch_profile::probe_all()?
+                    .into_iter()
+                    .find(|gpu| gpu.uuid == expected.uuid)
+                    .ok_or_else(|| {
+                        format!(
+                            "NVIDIA_GPU: planned GPU {} ({}) is no longer visible; re-plan the backend",
+                            expected.name, expected.uuid
+                        )
+                    })?;
+                let cuda = approved
+                    .plan
+                    .torch
+                    .as_ref()
+                    .and_then(|torch| torch.cuda.as_deref());
+                if let Some(notice) =
+                    crate::install::torch_profile::start_hardware_gate(expected, cuda, &actual)?
+                {
+                    // A driver update is worth a log line, not a rebuilt environment.
+                    crate::logs::push(
+                        crate::logs::Source::Deas,
+                        &format!("WARN backend.gpu: {notice}"),
+                    );
+                }
             }
         }
         self.launch(approved, Duration::from_secs(120))
@@ -967,6 +994,8 @@ impl Lifecycle {
                 // the planned card is visible, as device 0.
                 command.args(["--cuda-device", "all"]);
             }
+            // ROCm Torch selects the device through HIP_VISIBLE_DEVICES, set with the environment below.
+            Backend::Amd => {}
             _ => return Err("Unsupported backend".into()),
         }
         let (folder_args, model_roots) = crate::settings::backend_configuration(root)?;
