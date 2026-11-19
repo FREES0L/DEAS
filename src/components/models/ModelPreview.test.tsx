@@ -48,3 +48,18 @@ it('never renders a WebKit video on the Linux desktop: native player for an unbl
   expect(detail.container.querySelector('[data-native-video]')).toBeTruthy();
  }finally{agent.mockRestore();}
 });
+
+it('local patch: a Linux model tile shows a video cover as its native still frame and falls back when extraction fails',async()=>{
+ const agent=vi.spyOn(navigator,'userAgent','get').mockReturnValue('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15');
+ try{
+  vi.mocked(invoke).mockImplementation(async(cmd:string,args?:unknown)=>cmd==='native_media_reference_thumbnail'?((args as {path:string}).path.endsWith('ok.webm')?'/cache/still.png':Promise.reject(new Error('ffmpeg'))):undefined);
+  const view=render(<ModelPreview model={{...model,localPreview:'/previews/ok.webm'}} fallback={<span>No preview</span>}/>);
+  expect(screen.getByText('No preview')).toBeTruthy();
+  await vi.waitFor(()=>expect(view.container.querySelector('img')).toHaveProperty('src','asset:///cache/still.png'));
+  expect(vi.mocked(invoke)).toHaveBeenCalledWith('native_media_reference_thumbnail',{path:'/previews/ok.webm',seconds:0});
+  expect(view.container.querySelector('video')).toBeNull();
+  view.rerender(<ModelPreview model={{...model,localPreview:'/previews/bad.mp4'}} fallback={<span>No preview</span>}/>);
+  await vi.waitFor(()=>expect(screen.getByText('No preview')).toBeTruthy());
+  expect(view.container.querySelector('img')).toBeNull();
+ }finally{agent.mockRestore();vi.mocked(invoke).mockImplementation(async()=>{});}
+});
