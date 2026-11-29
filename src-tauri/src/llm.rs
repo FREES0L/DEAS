@@ -45,6 +45,21 @@ pub struct LlmRequest {
     pub prompt: String,
     pub max_tokens: u32,
     pub temperature: f64,
+    /// Context window the caller needs (prompt + answer): one of `CONTEXTS`; absent = 4096 as before. Honoured by the local worker
+    /// (smaller fitting windows are tried when memory is short) and by Ollama (`num_ctx`); an OpenAI-compatible server keeps its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u32>,
+    /// The answer must be one JSON object: Ollama gets `format: "json"` and the local runner `response_format: json_object` (both
+    /// constrain decoding, so small models cannot unbalance brackets); an OpenAI-compatible server is not asked (support varies).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub json: bool,
+}
+/// Context windows a caller may ask for.
+pub const CONTEXTS: [u32; 4] = [4096, 8192, 16384, 32768];
+impl LlmRequest {
+    pub fn context(&self) -> u32 {
+        self.context_tokens.unwrap_or(4096)
+    }
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -507,6 +522,12 @@ fn validate_request(request: &LlmRequest) -> Result<(), String> {
     {
         return Err("LLM maxTokens must be 1–4095; temperature must be finite in [0, 2]".into());
     }
+    if request
+        .context_tokens
+        .is_some_and(|n| !CONTEXTS.contains(&n))
+    {
+        return Err("LLM contextTokens must be 4096, 8192, 16384 or 32768".into());
+    }
     model_id(&request.model.id, request.model.provider)?;
     Ok(())
 }
@@ -669,11 +690,12 @@ async fn remote(
 ) -> Result<String, String> {
     let messages = json!([{"role":"system","content":request.system},{"role":"user","content":request.prompt}]);
     let (route, body) = if config.provider == Provider::Ollama {
-        (
-            "api/chat",
-            // think:false — thinking models (Qwen3.5, gpt-oss) otherwise spend num_predict in `message.thinking` and return empty `content`.
-            json!({"model":request.model.id,"messages":messages,"stream":false,"think":false,"options":{"num_ctx":4096,"num_predict":request.max_tokens,"temperature":request.temperature}}),
-        )
+        // think:false — thinking models (Qwen3.5, gpt-oss) otherwise spend num_predict in `message.thinking` and return empty `content`.
+        let mut body = json!({"model":request.model.id,"messages":messages,"stream":false,"think":false,"options":{"num_ctx":request.context(),"num_predict":request.max_tokens,"temperature":request.temperature}});
+        if request.json {
+            body["format"] = json!("json");
+        }
+        ("api/chat", body)
     } else {
         (
             "chat/completions",

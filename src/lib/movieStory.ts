@@ -4,11 +4,13 @@
  * manual content is never overwritten, every change is a revision, and stale/rerun bookkeeping reuses the manifest core. Nothing here
  * sends anything: `plannerRequest` only builds the text and states what it contains so the caller can disclose the transfer first.
  */
-import { MOVIE_LIMITS, MUSIC_TEXT_LIMITS, newItem, reviseItem, downstream, sceneFiles, scenesUsing, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SegmentLimits } from './movieManifest.ts';
+import { BLEND_LIMITS, MOVIE_LIMITS, MUSIC_TEXT_LIMITS, mediaRef, mediaRoleText, musicOn, newItem, reviseItem, downstream, sceneFiles, placedByUser, ensureEverywhere, type MovieDialogue, type MovieItem, type MovieManifest, type SceneInputs, type SegmentLimits } from './movieManifest.ts';
 
 /** Where the planner puts a pool file: index into `MovieManifest.media`, as a reference or a frame. */
 export interface PlannedInput { media: number; role: 'reference' | 'first' | 'last' }
-export interface PlannedSegment { title: string; prompt: string; seconds: number; continuous: boolean; entry?: string; exit?: string; dialogue: MovieDialogue[]; inputs?: PlannedInput[] }
+/** `blend`: crossfade seconds into this scene (a *Blend* transition; never with `continuous`). */
+/** `forged`: `prompt` was written by the scene model's Prompt Forge writer (a finished prompt, see `movieForge.ts`). */
+export interface PlannedSegment { title: string; prompt: string; seconds: number; continuous: boolean; blend?: number; entry?: string; exit?: string; dialogue: MovieDialogue[]; inputs?: PlannedInput[]; forged?: boolean }
 /**
  * `music`: the style of the music bed fitting the film (suggest only); `musicLyrics` its sung words when the movie asks the planner for
  * lyrics, `musicBpm` its tempo. Length, model and mix stay DEAS' deterministic defaults.
@@ -19,6 +21,11 @@ export interface PlanCheck { plan?: StoryPlan; errors: string[]; warnings: strin
 export type PlanMode = 'suggest' | 'write';
 
 const SEGMENT_MAX = 60;
+/** MiniMax H3's prompt length from family data (`video.prompt.maxChars`, unverified); 4000 when the family declares none. */
+export function promptLimit(familyId = 'minimax-h3'): { maxChars: number; unverified: boolean } {
+  const p = (families as { id: string; video?: { prompt?: { maxChars?: number; unverified?: boolean } } }[]).find(f => f.id === familyId)?.video?.prompt;
+  return p?.maxChars ? { maxChars: p.maxChars, unverified: p.unverified !== false } : { maxChars: 4000, unverified: true };
+}
 /** MiniMax H3's reference counts, as Generate's References editor enforces them (`ReferencesPanel.tsx::over`): at most 12 items, 9 pictures, 3 clips, 3 sounds. */
 export function withinH3References(kinds: readonly (string | undefined)[]): boolean {
   const n = (k: string) => kinds.filter(x => x === k).length;
@@ -27,7 +34,7 @@ export function withinH3References(kinds: readonly (string | undefined)[]): bool
 const clean = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
 const segs = (m: MovieManifest) => m.items.filter(i => i.kind === 'segment');
 /** What the planner is told about a scene's inputs: kinds, roles, labels and the user's own notes — never a file or its name. */
-function inputsLine(i: MovieItem): string {
+export function inputsLine(i: MovieItem): string {
   const v = i.inputs; if (!v) return 'no inputs';
   const parts: string[] = [];
   if (v.first) parts.push('first frame: a picture');
@@ -42,17 +49,19 @@ function inputsLine(i: MovieItem): string {
 }
 
 const musicItem = (m: MovieManifest) => m.items.find(i => i.kind === 'music');
-/** Seconds the music has to fill: the planned scenes, else the movie's target. */
-const filmSeconds = (m: MovieManifest) => Math.max(1, Math.ceil(segs(m).reduce((a, i) => a + (i.seconds ?? 0), 0) || m.targetSeconds));
+/** Seconds the music has to fill (the track is always as long as the film): the planned scenes, else the film length asked for, else the movie's target. */
+const filmSeconds = (m: MovieManifest) => Math.max(1, Math.ceil(segs(m).reduce((a, i) => a + (i.seconds ?? 0), 0) || m.wanted?.seconds || m.targetSeconds));
 const languageName = (code: string) => { try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code; } catch { return code; } };
 /** The music part of the schema: lyrics only when the movie asks the planner for them (the music item's *vocals*). */
 export const musicSchema = (m: MovieManifest) => `{"style": string, "bpm"?: number${musicItem(m)?.vocals ? ', "lyrics": string' : ''}}`;
 /** What the planner is told about the music: instrumental unless lyrics are asked for; a style the user chose is kept. */
 export function musicInstructions(m: MovieManifest): string[] {
   const mu = musicItem(m), style = mu?.text.trim(), secs = filmSeconds(m);
+  // Sung words come out at roughly 2-3 per second, so the lyrics must be sized for the track's real length - otherwise the model drops or rushes lines and the track sounds nothing like the plan.
+  const words = Math.max(6, Math.round(secs * 2.5));
   const lines = mu?.vocals
-    ? [`"music" is a song that fits the whole film (about ${secs} s): "style" names genre, mood, instruments, tempo, the vocal type and the sung language as comma-separated tags; "lyrics" are short song lyrics in ${languageName(mu.language ?? 'en')} with section tags like [Verse] and [Chorus], sized for about ${secs} s; "bpm" is the tempo as a whole number.`]
-    : ['"music.style" describes an instrumental music bed that fits the whole film: genre, mood, instruments and tempo as comma-separated tags, no lyrics, no vocals. "music.bpm" is its tempo as a whole number.'];
+    ? [`"music" is a song that fits the track's length (about ${secs} s): "style" names genre, mood, instruments, tempo, the vocal type and the sung language as comma-separated tags - never the word "instrumental" when lyrics are wanted; "lyrics" are song lyrics in ${languageName(mu.language ?? 'en')} with section tags like [Verse] and [Chorus], at most about ${words} sung words in total (a short verse and chorus for ${secs} s - long lyrics cannot be sung in that time); "bpm" is the tempo as a whole number.`]
+    : [`"music.style" describes an instrumental music bed that fits the track's length (about ${secs} s): genre, mood, instruments and tempo as comma-separated tags, starting with "instrumental", no lyrics and no vocal tags. "music.bpm" is its tempo as a whole number.`];
   if (style) lines.push(`The music style is chosen by the user: "${style.slice(0, 600)}". Repeat it unchanged in "music.style"${mu?.vocals ? ' and write the lyrics for it' : ''}.`);
   return lines;
 }
@@ -66,28 +75,54 @@ export function plannerRequest(m: MovieManifest, limits: SegmentLimits, mode: Pl
   const pool = m.media ?? [];
   const system = [
     'You are a film planner. Answer with one JSON object only, no prose and no code fence.',
-    `Schema: {"lore": string, "segments": [${sceneSchema}]${mode === 'suggest' ? `, "music"?: ${musicSchema(m)}` : ''}}.`,
+    `Schema: {"lore": string, "segments": [${sceneSchema}]${mode === 'suggest' && musicOn(m) ? `, "music"?: ${musicSchema(m)}` : ''}}.`,
     '"lore" is the shared story bible (setting, characters, chronology, tone). Each segment is one scene/shot. "prompt" describes what happens in the scene, which persons are in it (by name, with their look) and the camera. Name every speaker in "dialogue.speaker" exactly as the prompt names that person. Use "entry"/"exit" for what the scene looks like when it starts/ends.',
     mode === 'write'
       ? `Write exactly ${scenes.length} segments, one per given scene, in the given order. Do not change their number, lengths or continuity; use every input a scene lists.`
       : `"continuous" is true only when the scene continues the previous one without a cut (the first is never continuous). Each segment is ${limits.min}-${limits.max} seconds in steps of ${limits.step ?? 0.1}; the movie's length is the sum. Keep the given scenes that have inputs, in order, and use every input.${pool.length ? ' Every listed medium must appear in "inputs" of the scene(s) it belongs to (its id like "m1"; "reference" for people, places, objects, style, clips and sound; "first"/"last" only for a picture that is the exact opening/closing frame; a scene takes either references or frames, not both).' : ''}`,
-    ...(mode === 'suggest' ? musicInstructions(m) : []),
+    ...(mode === 'suggest' && musicOn(m) ? musicInstructions(m) : []),
   ].join('\n');
   const user = [
     `Title: ${m.title}`, `Aspect: ${m.aspect}`, '', 'Story:', brief?.text ?? '',
-    ...(mode === 'suggest' && pool.length ? ['', 'Media:', ...pool.map((x, n) => { const used = scenesUsing(m, x.path).map(id => scenes.findIndex(sc => sc.id === id) + 1); return `m${n + 1}. ${x.media === 'image' ? 'picture' : x.media === 'video' ? 'clip' : 'sound'}${x.note?.trim() ? ` — ${x.note.trim()}` : ' (no description)'}${used.length ? ` (already placed by the user in scene ${used.join(', ')}; keep it there, do not place it)` : ''}`; })] : []),
+    ...(mode === 'suggest' && pool.length ? ['', 'Media:', ...pool.map((x, n) => { const used = placedByUser(m, x.path).map(id => scenes.findIndex(sc => sc.id === id) + 1); return `m${n + 1}. ${x.media === 'image' ? 'picture' : x.media === 'video' ? 'clip' : 'sound'}${mediaRoleText(x)}${x.note?.trim() ? ` — ${x.note.trim()}` : ' (no description)'}${used.length ? ` (already placed by the user in scene ${used.join(', ')}; keep it there, do not place it)` : ''}`; })] : []),
     ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => `${n + 1}. ${i.seconds ?? 0}s${n > 0 && i.continuous ? ', continues the previous scene' : ''} — ${i.text.trim() || i.title.trim() || '(no description yet)'} — inputs: ${inputsLine(i)}`)] : []),
   ].join('\n');
   return { system, user, disclosure: { scenes: scenes.length, storyCharacters: (brief?.text ?? '').length, inputsNotSent: scenes.reduce((n, i) => n + sceneFiles(i).length, 0) + pool.length } };
 }
 
-/** Pulls the JSON object out of an answer (a fenced block or surrounding prose is tolerated, several objects are not). */
+/**
+ * Closes what a small model left unbalanced: brackets closed in the wrong order or not at all, and trailing commas — the common ways a
+ * long JSON answer breaks (seen with 9B models: `…}]}]` instead of `…}]}`, or the last `}` missing). Strings are left untouched.
+ */
+export function repairJson(text: string): string {
+  const out: string[] = [], stack: string[] = [];
+  let inString = false, escaped = false;
+  for (const ch of text) {
+    if (inString) { out.push(ch); if (escaped) escaped = false; else if (ch === '\\') escaped = true; else if (ch === '"') inString = false; continue; }
+    if (ch === '"') { inString = true; out.push(ch); continue; }
+    if (ch === '{' || ch === '[') { stack.push(ch === '{' ? '}' : ']'); out.push(ch); continue; }
+    if (ch === '}' || ch === ']') {
+      if (!stack.includes(ch)) continue; // a closer nothing opened: dropped
+      while (stack.length && stack[stack.length - 1] !== ch) out.push(stack.pop()!); // close what was left open inside
+      stack.pop(); out.push(ch); continue;
+    }
+    out.push(ch);
+  }
+  if (inString) out.push('"');
+  while (stack.length) out.push(stack.pop()!);
+  return out.join('').replace(/,(\s*[}\]])/g, '$1');
+}
+/** Pulls the JSON object out of an answer (a fenced block or surrounding prose is tolerated, several objects are not; broken brackets are repaired). */
 export function extractJson(text: string): unknown {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
   const body = (fenced ? fenced[1] : text).trim();
   const start = body.indexOf('{'), end = body.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('The answer holds no JSON object.');
-  try { return JSON.parse(body.slice(start, end + 1)); } catch { throw new Error('The answer is not valid JSON.'); }
+  if (start < 0) throw new Error('The answer holds no JSON object.');
+  if (end > start) { try { return JSON.parse(body.slice(start, end + 1)); } catch { /* repaired below */ } }
+  try {
+    const repaired = repairJson(body.slice(start));
+    return JSON.parse(repaired.slice(0, repaired.lastIndexOf('}') + 1));
+  } catch { throw new Error('The answer is not valid JSON.'); }
 }
 
 /** Strict validation against the model's segment limits (and, when writing, the user's scenes). Errors block applying. */
@@ -111,14 +146,20 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
       if (typeof v !== 'string' || (required && !clean(v)) || v.length > max) { errors.push(`${at}: "${k}" must be text up to ${max} characters.`); return undefined; }
       return clean(v);
     };
-    const title = str('title', 200, true), prompt = str('prompt', 4000, true), entry = str('entry', 2000, false), exit = str('exit', 2000, false);
+    const title = str('title', 200, true), prompt = str('prompt', promptLimit().maxChars, true), entry = str('entry', 2000, false), exit = str('exit', 2000, false);
     // Writing keeps the user's lengths and continuity; suggesting validates the planner's.
-    const seconds = mode === 'write' ? scenes[n].seconds ?? limits.min : s.seconds;
-    const continuous = mode === 'write' ? !!scenes[n].continuous && n > 0 : s.continuous;
+    let seconds = mode === 'write' ? scenes[n].seconds ?? limits.min : s.seconds;
+    // A transition word ("seamless" | "cut" | "blend", the stepped outline's form) wins over "continuous"; the user's own scenes keep theirs.
+    const tr = s.transition;
+    if (mode === 'suggest' && tr !== undefined && tr !== 'seamless' && tr !== 'cut' && tr !== 'blend') errors.push(`${at}: "transition" must be seamless, cut or blend.`);
+    const continuous = mode === 'write' ? !!scenes[n].continuous && n > 0 : tr === undefined ? s.continuous : tr === 'seamless' && n > 0;
+    const blendIn = mode === 'write' ? (n > 0 && !scenes[n].continuous ? scenes[n].blend : undefined)
+      : tr === 'blend' && n > 0 ? Math.min(BLEND_LIMITS[1], Math.max(BLEND_LIMITS[0], typeof s.blend === 'number' && Number.isFinite(s.blend) ? s.blend : 1)) : undefined;
     if (typeof seconds !== 'number' || !Number.isFinite(seconds)) errors.push(`${at}: "seconds" must be a number.`);
     else if (mode === 'suggest') {
-      if (seconds < limits.min - eps || seconds > limits.max + eps) errors.push(`${at}: ${seconds}s is outside ${limits.min}–${limits.max}s.`);
-      if (Math.abs(Math.round(seconds / step) * step - seconds) > step * 1e-6) errors.push(`${at}: ${seconds}s is not a multiple of ${step}s.`);
+      // A length the model got slightly wrong is put on the model's grid (and said so) instead of throwing the whole plan away.
+      const snapped = Math.round(Math.min(limits.max, Math.max(limits.min, limits.min + Math.round((seconds - limits.min) / step) * step)) * 1000) / 1000;
+      if (Math.abs(snapped - seconds) > eps) { warnings.push(`${at}: ${seconds} s became ${snapped} s (MiniMax H3 takes ${limits.min}–${limits.max} s in ${step} s steps).`); seconds = snapped; }
     }
     if (typeof continuous !== 'boolean') errors.push(`${at}: "continuous" must be true or false.`);
     else if (continuous && n === 0) errors.push('Segment 1 cannot continue a previous shot.');
@@ -137,24 +178,26 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
     }
     // Placement of pool media (suggest only): known ids and roles; frames only from pictures; references win over frames (H3 cannot mix them).
     const inputs: PlannedInput[] = [];
-    const fixed = new Set((m.media ?? []).map((x, i) => scenesUsing(m, x.path).length ? i : -1).filter(i => i >= 0));
+    const fixed = new Set((m.media ?? []).map((x, i) => placedByUser(m, x.path).length ? i : -1).filter(i => i >= 0));
     if (mode === 'suggest' && s.inputs !== undefined) {
       if (!Array.isArray(s.inputs) || s.inputs.length > MOVIE_LIMITS.sceneRefs) errors.push(`${at}: "inputs" must be a list of at most ${MOVIE_LIMITS.sceneRefs}.`);
       else for (const x of s.inputs as Record<string, unknown>[]) {
         const k = typeof x?.media === 'string' ? /^m(\d+)$/.exec(x.media) : null, idx = k ? Number(k[1]) - 1 : -1, item = (m.media ?? [])[idx];
         if (!item) errors.push(`${at}: "inputs" names an unknown medium ${String(x?.media)}.`);
         else if (!['reference', 'first', 'last'].includes(x.role as string)) errors.push(`${at}: an input role must be reference, first or last.`);
-        else if (fixed.has(idx)) warnings.push(`${at}: m${idx + 1} is placed by you; the plan's placement is ignored.`);
+        else if (fixed.has(idx)) continue; // placed by the user: that stays, the plan's placement is not taken (nothing to report)
         else if (x.role !== 'reference' && item.media !== 'image') warnings.push(`${at}: m${idx + 1} is not a picture, so it is used as a reference instead of a frame.`), inputs.push({ media: idx, role: 'reference' });
         else if (!inputs.some(i => i.media === idx)) inputs.push({ media: idx, role: x.role as PlannedInput['role'] });
       }
+      // A medium kept in every scene makes every scene a reference scene: frames become references too.
+      if ((m.media ?? []).some(x => x.everywhere)) for (const i of inputs) i.role = 'reference';
       if (inputs.some(i => i.role === 'reference') && inputs.some(i => i.role !== 'reference')) {
         warnings.push(`${at}: references and frames cannot be combined on MiniMax H3; the frames are used as references.`);
         for (const i of inputs) i.role = 'reference';
       }
     }
     if (title && prompt && typeof seconds === 'number' && typeof continuous === 'boolean')
-      segments.push({ title, prompt, seconds, continuous, ...(entry ? { entry } : {}), ...(exit ? { exit } : {}), dialogue, ...(inputs.length ? { inputs } : {}) });
+      segments.push({ title, prompt, seconds, continuous, ...(blendIn && !continuous ? { blend: blendIn } : {}), ...(entry ? { entry } : {}), ...(exit ? { exit } : {}), dialogue, ...(inputs.length ? { inputs } : {}) });
   });
   if (errors.length) return { errors, warnings };
   if (mode === 'suggest') {
@@ -163,7 +206,7 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
     // people, places and sound unless the plan says where they belong).
     const used = new Set(segments.flatMap(x => x.inputs ?? []).map(i => i.media));
     // Media the user placed are binding: only media left on Auto are placed by the plan or by this fallback.
-    const unused = (m.media ?? []).map((x, n) => scenesUsing(m, x.path).length ? -1 : n).filter(n => n >= 0 && !used.has(n));
+    const unused = (m.media ?? []).map((x, n) => placedByUser(m, x.path).length ? -1 : n).filter(n => n >= 0 && !used.has(n));
     if (unused.length && segments.length) {
       const pool = m.media ?? [];
       const placedEverywhere: number[] = [];
@@ -190,7 +233,8 @@ export function checkPlan(raw: unknown, m: MovieManifest, limits: SegmentLimits,
 }
 /** The music part of an answer: usable style, lyrics (only when asked for) and a whole tempo inside ACE-Step's bounds; anything else is a warning, never an error. */
 function checkMusic(mu: unknown, m: MovieManifest, warnings: string[]): Pick<StoryPlan, 'music' | 'musicLyrics' | 'musicBpm'> {
-  if (mu === undefined) return {};
+  // A film without music (*Add music to the film* off) takes no music from an answer.
+  if (mu === undefined || !musicOn(m)) return {};
   const v = mu as { style?: unknown; lyrics?: unknown; bpm?: unknown } | null;
   if (!v || typeof v !== 'object') { warnings.push('"music" is not an object; the music is left as it is.'); return {}; }
   const out: Pick<StoryPlan, 'music' | 'musicLyrics' | 'musicBpm'> = {};
@@ -214,7 +258,8 @@ export function musicRequest(m: MovieManifest): { system: string; user: string; 
   const brief = m.items.find(i => i.id === 'brief'), story = m.items.find(i => i.kind === 'story'), scenes = segs(m);
   const system = ['You are a film composer. Answer with one JSON object only, no prose and no code fence.', `Schema: {"music": ${musicSchema(m)}}.`, ...musicInstructions(m)].join('\n');
   const user = [`Title: ${m.title}`, '', 'Story:', brief?.text ?? '', ...(story?.text.trim() ? ['', 'Story bible:', story.text.trim().slice(0, 3000)] : []),
-    ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => `${n + 1}. ${i.seconds ?? 0}s — ${i.text.trim() || i.title.trim() || '(no description yet)'}`)] : [])].join('\n');
+    // Scene texts can be long (up to H3's prompt length each): the composer gets the start of each, enough for mood and events.
+    ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => { const text = i.text.trim() || i.title.trim() || '(no description yet)'; return `${n + 1}. ${i.seconds ?? 0}s — ${text.length > 400 ? `${text.slice(0, 399).trimEnd()}…` : text}`; })] : [])].join('\n');
   return { system, user, disclosure: { scenes: scenes.length, storyCharacters: (brief?.text ?? '').length, inputsNotSent: (m.media ?? []).length } };
 }
 export interface MusicCheck { music?: Pick<StoryPlan, 'music' | 'musicLyrics' | 'musicBpm'>; errors: string[]; warnings: string[] }
@@ -256,7 +301,8 @@ export const parsePlannerAnswer = (answer: string, m: MovieManifest, limits: Seg
 /** The scene inputs a placement gives, built from the pool (a reference carries the medium's note as its description). */
 export function plannedInputs(m: MovieManifest, list: readonly PlannedInput[] | undefined): SceneInputs | undefined {
   const pool = m.media ?? [];
-  const refs = (list ?? []).filter(i => i.role === 'reference' && pool[i.media]).map(i => ({ path: pool[i.media].path, media: pool[i.media].media, mediaMode: 'video' as const, second: 0, strength: 1, ...(pool[i.media].note ? { description: pool[i.media].note!.slice(0, 4000) } : {}) }));
+  // A placed reference carries the medium's Director options (label, what to take, which characters) like one placed by hand.
+  const refs = (list ?? []).filter(i => i.role === 'reference' && pool[i.media]).map(i => mediaRef(pool[i.media]));
   const frame = (role: 'first' | 'last') => { const i = (list ?? []).find(x => x.role === role && pool[x.media]?.media === 'image'); return i ? { path: pool[i.media].path, media: 'image' as const } : undefined; };
   const out: SceneInputs = refs.length ? { refs } : { ...(frame('first') ? { first: frame('first') } : {}), ...(frame('last') ? { last: frame('last') } : {}) };
   return Object.keys(out).length ? out : undefined;
@@ -270,18 +316,38 @@ function mergeInputs(own: SceneInputs | undefined, placed: SceneInputs | undefin
   return { ...own, refs };
 }
 const segmentPatch = (s: PlannedSegment, storyId: string) => ({
-  title: s.title, text: s.prompt, seconds: s.seconds, continuous: s.continuous, deps: [storyId],
-  dialogue: s.dialogue, entry: s.entry ?? '', exit: s.exit ?? '',
+  title: s.title, text: s.prompt, seconds: s.seconds, continuous: s.continuous, blend: s.continuous ? undefined : s.blend, deps: [storyId],
+  dialogue: s.dialogue, entry: s.entry ?? '', exit: s.exit ?? '', forged: s.forged ? true as const : undefined,
 });
 /** How a plan is applied: made scenes are left alone unless `rewriteMade` (the proposal's *Also rewrite made scenes*). */
-export interface ApplyOptions { rewriteMade?: boolean }
+/**
+ * `replan`: a suggested plan — media the previous plan placed (`placedBy: 'plan'`) leave the scenes it may change and are placed anew.
+ * `rePlaceMine`: with `replan`, the user's own placements in those scenes are given back to the planner too (made/locked scenes keep theirs).
+ */
+export interface ApplyOptions { rewriteMade?: boolean; replan?: boolean; rePlaceMine?: boolean }
+/** The movie without the previous plan's media placements in the scenes a new suggested plan may change (made/locked scenes keep theirs). */
+function strippedInputs(m: MovieManifest, i: MovieItem, o: ApplyOptions): SceneInputs | undefined {
+  if (!o.replan || !i.inputs || untouched(i, o)) return i.inputs;
+  const planned = new Set((m.media ?? []).filter(x => o.rePlaceMine || x.placedBy === 'plan').map(x => x.path));
+  if (!planned.size) return i.inputs;
+  const v = i.inputs, keep = (p?: { path: string }) => !!p && !planned.has(p.path);
+  const refs = (v.refs ?? []).filter(r => !planned.has(r.path));
+  const inputs: SceneInputs = { ...(keep(v.first) ? { first: v.first } : {}), ...(keep(v.last) ? { last: v.last } : {}), ...(keep(v.source) ? { source: v.source } : {}), ...(refs.length ? { refs } : {}) };
+  return Object.keys(inputs).length ? inputs : undefined;
+}
+/** The movie as a suggested plan sees it: the placements it may redo are taken out (what the planner reads and is checked against). */
+export function withoutPlanPlacements(m: MovieManifest, o: ApplyOptions): MovieManifest {
+  if (!o.replan) return m;
+  return { ...m, items: m.items.map(i => i.kind !== 'segment' ? i : (({ inputs: _x, ...rest }) => { const inputs = strippedInputs(m, i, o); return inputs ? { ...rest, inputs } : rest; })(i)) };
+}
 /** A scene the plan does not change: locked, or made while made scenes are kept. */
 const untouched = (i: MovieItem, o: ApplyOptions) => !!i.locked || (!o.rewriteMade && i.state === 'done');
 /** Scenes a suggestion may not drop: untouched ones and ones holding the user's media. */
 const keeps = (i: MovieItem, o: ApplyOptions = {}) => untouched(i, o) || !!i.inputs;
 export interface PlanDiff { story: 'new' | 'changed' | 'same' | 'locked'; music: 'none' | 'set' | 'kept'; added: number; changed: string[]; unchanged: string[]; lockedKept: string[]; removed: string[]; staleAfter: string[] }
 /** What applying the plan would do, for approval before anything is touched. Segments pair with existing ones by position. */
-export function planDiff(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {}): PlanDiff {
+export function planDiff(given: MovieManifest, plan: StoryPlan, o: ApplyOptions = {}): PlanDiff {
+  const m = withoutPlanPlacements(given, o);
   const story = m.items.find(i => i.kind === 'story');
   const old = segs(m);
   const musicItem = m.items.find(i => i.kind === 'music');
@@ -306,7 +372,7 @@ export function planDiff(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {}
 export interface PlanRow { n: number; status: 'new' | 'changed' | 'same' | 'kept'; id?: string; planned: PlannedSegment; current?: { title: string; text: string; seconds?: number; continuous?: boolean; entry?: string; exit?: string; dialogue?: MovieDialogue[] } }
 /** The proposal scene by scene, in the order the film would have them, plus the scenes that would be removed and the ones kept after the plan's scenes. */
 export function planRows(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {}): { rows: PlanRow[]; removed: { id: string; title: string }[]; keptAfter: { id: string; title: string }[] } {
-  const d = planDiff(m, plan, o), old = segs(m);
+  const d = planDiff(m, plan, o), old = segs(withoutPlanPlacements(m, o));
   const snap = (i: MovieItem) => ({ title: i.title, text: i.text, seconds: i.seconds, continuous: i.continuous, entry: i.entry, exit: i.exit, dialogue: i.dialogue });
   const rows: PlanRow[] = plan.segments.map((planned, n) => {
     const cur = old[n];
@@ -341,15 +407,15 @@ export function applyPlan(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {
     // A scene keeps its own inputs; the plan's placements are added to them (references next to references, within H3's counts —
     // never next to frames), and an empty scene simply takes them.
     const placed = plannedInputs(next, s.inputs);
-    if (cur) { if (!untouched(cur, o)) { const merged = mergeInputs(cur.inputs, placed); next = reviseItem(next, cur.id, { ...segmentPatch(s, storyId), ...(merged ? { inputs: merged } : {}) }); } return; }
+    if (cur) { if (!untouched(cur, o)) { const merged = mergeInputs(strippedInputs(m, cur, o), placed); next = reviseItem(next, cur.id, { ...segmentPatch(s, storyId), ...(merged ? { inputs: merged } : {}) }); } return; }
     let k = n + 1; while (used.has(`seg-${k}`)) k++;
     const id = `seg-${k}`; used.add(id);
     const p = segmentPatch(s, storyId);
-    const scene = { ...newItem(id, 'segment', p.title, p.deps, p.text, { seconds: p.seconds, continuous: p.continuous }), dialogue: p.dialogue, entry: p.entry, exit: p.exit, ...(placed ? { inputs: placed } : {}) };
+    const scene = { ...newItem(id, 'segment', p.title, p.deps, p.text, { seconds: p.seconds, continuous: p.continuous }), dialogue: p.dialogue, entry: p.entry, exit: p.exit, ...(p.blend ? { blend: p.blend } : {}), ...(p.forged ? { forged: true as const } : {}), ...(placed ? { inputs: placed } : {}) };
     const f = next.items.findIndex(i => i.id === 'final');
     next = { ...next, items: f >= 0 ? [...next.items.slice(0, f), scene, ...next.items.slice(f)] : [...next.items, scene] };
   });
-  const surplus = new Set(old.slice(plan.segments.length).filter(i => !keeps(i, o)).map(i => i.id));
+  const surplus = new Set(old.slice(plan.segments.length).filter(i => !keeps({ ...i, inputs: strippedInputs(m, i, o) }, o)).map(i => i.id));
   if (surplus.size) {
     const stale = new Set([...surplus].flatMap(id => downstream(next, id)));
     next = { ...next, items: next.items.filter(i => !surplus.has(i.id)).map(i => ({ ...i, deps: i.deps.filter(d => !surplus.has(d)), ...(stale.has(i.id) && i.state === 'done' ? { state: 'stale' as const } : {}) })) };
@@ -365,6 +431,14 @@ export function applyPlan(m: MovieManifest, plan: StoryPlan, o: ApplyOptions = {
     // A new music item keeps its first text as revision 1 (as before), not as an edit of an empty one.
     if (!before) next = { ...next, items: next.items.map(i => i.kind === 'music' ? { ...i, revision: 1, revisions: [{ n: 1, text: i.text }] } : i) };
   }
+  // What this plan placed is marked as the plan's, so the next suggested plan may place it again; the user's own placements stay binding.
+  if (o.replan) {
+    const placedNow = new Set(plan.segments.flatMap(x => x.inputs ?? []).map(i => (m.media ?? [])[i.media]?.path).filter((p): p is string => !!p));
+    const view = withoutPlanPlacements(m, o);
+    if (next.media) next = { ...next, media: next.media.map(x => placedNow.has(x.path) && !placedByUser(view, x.path).length ? { ...x, placedBy: 'plan' as const } : x) };
+  }
+  // Media kept in every scene go into every scene the plan made or changed (made scenes stay as they are).
+  next = ensureEverywhere(next, i => i.state !== 'done').movie;
   const total = Math.round(segs(next).reduce((a, i) => a + (i.seconds ?? 0), 0) * 1000) / 1000;
   return total > 0 ? { ...next, targetSeconds: total } : next;
 }

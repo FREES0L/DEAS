@@ -38,6 +38,10 @@ pub struct VideoSourceInspection {
     pub audio_streams: usize,
     pub subtitle_streams: usize,
     pub blockers: Vec<String>,
+    /// The blockers that still matter for a plain join of clips (Continuity *Join clips*, Movie Maker's film): untagged colour and an
+    /// unreported field order are tolerated there, because every clip of the join is read the same way and DEAS' own H3 outputs carry
+    /// neither tag. Colour post-processing keeps the strict `blockers`.
+    pub join_blockers: Vec<String>,
     pub timing_verified: bool,
     pub processing_ready: bool,
 }
@@ -704,6 +708,8 @@ fn parse_metadata(name: String, bytes: &[u8]) -> Result<VideoSourceInspection, S
     if transfer != "bt709" || primaries != "bt709" || space != "bt709" {
         block("colorUnknown");
     }
+    let untagged = |v: &str| matches!(v, "unknown" | "unspecified");
+    let colour_untagged = untagged(transfer) && untagged(primaries) && untagged(space);
     match v.get("sample_aspect_ratio") {
         None => block("pixelAspectUnknown"),
         Some(Value::String(s)) if matches!(s.as_str(), "N/A" | "0:1" | "0:0") => {
@@ -773,6 +779,15 @@ fn parse_metadata(name: String, bytes: &[u8]) -> Result<VideoSourceInspection, S
             }
         }
     }
+    let join_blockers = blockers
+        .iter()
+        .filter(|b| match b.as_str() {
+            "fieldOrderUnknown" => false,
+            "colorUnknown" => !colour_untagged,
+            _ => true,
+        })
+        .cloned()
+        .collect();
     let (fps_numerator, fps_denominator) = average.or(nominal).unwrap_or((0, 1));
     Ok(VideoSourceInspection {
         source_id: None,
@@ -788,6 +803,7 @@ fn parse_metadata(name: String, bytes: &[u8]) -> Result<VideoSourceInspection, S
         audio_streams: audio,
         subtitle_streams: subtitles,
         blockers,
+        join_blockers,
         timing_verified: false,
         processing_ready: false,
     })

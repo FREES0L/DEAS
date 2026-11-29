@@ -294,14 +294,76 @@ fn music_file_and_mix_settings_follow_the_rules() {
 }
 
 #[test]
+fn music_settings_are_typed_and_bounded() {
+    let mut m = movie("music");
+    m["items"].as_array_mut().unwrap().push(json!({
+        "id": "music", "kind": "music", "title": "Music", "text": "bed", "revision": 1, "deps": ["brief"], "state": "planned", "revisions": [{ "n": 1, "text": "bed" }],
+        "lyrics": "[Verse]\nRain", "bpm": 120, "language": "en", "preset": "cinematic-trailer", "vocals": true, "trackSeconds": 90
+    }));
+    assert_eq!(problem(&m), None);
+    for bad in [json!(0), json!(601), json!(90.5), json!("90")] {
+        m["items"][2]["trackSeconds"] = bad.clone();
+        assert_eq!(problem(&m), Some("bad music settings"), "{bad}");
+    }
+    m["items"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("trackSeconds");
+    m["items"][2]["trackSeconds"] = json!(20);
+    assert_eq!(problem(&m), None, "a whole number in range is kept");
+    m["items"][2]
+        .as_object_mut()
+        .unwrap()
+        .remove("trackSeconds");
+    assert_eq!(problem(&m), None);
+    m["items"][2]["enabled"] = json!(true);
+    assert_eq!(problem(&m), None, "music switched on");
+    for bad in [json!(false), json!(1), json!("yes")] {
+        m["items"][2]["enabled"] = bad.clone();
+        assert_eq!(problem(&m), Some("bad music settings"), "{bad}");
+    }
+    m["items"][2].as_object_mut().unwrap().remove("enabled");
+    m["items"][1]["enabled"] = json!(true);
+    assert_eq!(
+        problem(&m),
+        Some("bad music settings"),
+        "only a music item can switch music on"
+    );
+}
+
+#[test]
 fn media_pool_is_typed_bounded_and_checked_on_reopen() {
     let mut m = movie("pool");
-    m["media"] = json!([{ "path": "/p/a.png", "media": "image", "note": "Anna", "role": "first" }, { "path": "/p/b.wav", "media": "audio", "label": "character-1" }]);
+    m["wanted"] = json!({ "seconds": 60, "scenes": 6 });
     assert_eq!(problem(&m), None);
     for bad in [
+        json!({ "seconds": 0 }),
+        json!({ "seconds": 901 }),
+        json!({ "scenes": 61 }),
+        json!({ "scenes": 2.5 }),
+        json!({ "extra": 1 }),
+        json!(5),
+    ] {
+        m["wanted"] = bad.clone();
+        assert_eq!(problem(&m), Some("bad wanted length"), "{bad}");
+    }
+    m.as_object_mut().unwrap().remove("wanted");
+    m["media"] = json!([{ "path": "/p/a.png", "media": "image", "note": "Anna", "role": "first" }, { "path": "/p/b.wav", "media": "audio", "label": "character-1", "placedBy": "plan", "everywhere": true }]);
+    assert_eq!(problem(&m), None);
+    // Prompt Forge's Director options on a reference medium.
+    m["media"] = json!([{ "path": "/p/a.png", "media": "image", "label": "group-12", "who": [1, 2], "whoAxis": "y", "instructions": "both faces", "boxes": [{ "n": 1, "box": [0.1, 0.1, 0.4, 0.9] }] }]);
+    assert_eq!(problem(&m), None);
+    for bad in [
+        json!([{ "path": "/p/a.png", "media": "image", "placedBy": "user" }]),
+        json!([{ "path": "/p/a.png", "media": "image", "placedBy": true }]),
+        json!([{ "path": "/p/a.png", "media": "image", "everywhere": false }]),
         json!([{ "path": "/p/a.png", "media": "pdf" }]),
         json!([{ "path": "/p/a.png", "media": "image", "extra": 1 }]),
         json!([{ "path": "/p/a.png", "media": "image", "role": "hero" }]),
+        json!([{ "path": "/p/a.png", "media": "image", "who": [0] }]),
+        json!([{ "path": "/p/a.png", "media": "image", "whoAxis": "x" }]),
+        json!([{ "path": "/p/a.png", "media": "image", "boxes": [{ "n": 1, "box": [0, 0, 2, 1] }] }]),
+        json!([{ "path": "/p/a.png", "media": "image", "instructions": "x".repeat(4001) }]),
         json!([{ "path": "/p/a.png", "media": "image" }, { "path": "/p/a.png", "media": "image" }]),
         json!((0..33)
             .map(|i| json!({ "path": format!("/p/{i}.png"), "media": "image" }))
@@ -367,4 +429,21 @@ fn render_settings_shot_sampling_and_music_settings_follow_the_rules() {
     assert_eq!(problem(&m), Some("bad music settings"));
     m["items"][1].as_object_mut().unwrap().remove("lyrics");
     assert_eq!(problem(&m), None);
+}
+
+#[test]
+fn the_remake_mark_is_a_segment_only_true() {
+    let mut m = movie("remake");
+    m["items"][1]["remake"] = json!(true);
+    assert_eq!(problem(&m), None);
+    m["items"][1]["remake"] = json!(false);
+    assert_eq!(problem(&m), Some("bad remake mark"));
+    m["items"][1].as_object_mut().unwrap().remove("remake");
+    m["items"][0]["remake"] = json!(true);
+    assert_eq!(problem(&m), Some("seconds/continuity are segment-only"));
+    m["items"][0].as_object_mut().unwrap().remove("remake");
+    m["items"][1]["forged"] = json!(true);
+    assert_eq!(problem(&m), None, "a Prompt Forge prompt");
+    m["items"][1]["forged"] = json!(1);
+    assert_eq!(problem(&m), Some("bad Prompt Forge mark"));
 }

@@ -87,7 +87,8 @@ export function ContinuityJoin({ endpoint, session, running, disabled, captureTr
     try {
       const inspected = await inspectVideoPost(t('studio.videoPost.dialog'));
       if (!inspected?.sourceId) return;
-      if (inspected.blockers.length) { logNotice('file-blocked'); setError(t('studio.run.cont.join.fileBlocked')); return; }
+      // Joining tolerates untagged colour and an unreported field order (DEAS' own H3 outputs carry neither); see `joinBlockers`.
+      if ((inspected.joinBlockers ?? inspected.blockers).length) { logNotice('file-blocked'); setError(t('studio.run.cont.join.fileBlocked')); return; }
       const filename = await uploadVideoPostSource(endpoint, inspected.sourceId);
       if (files.some(f => f.filename === filename)) return;
       setFiles([...files, { filename, label: inspected.name, duration: inspected.durationSeconds, trimStart: '', trimEnd: '' }]);

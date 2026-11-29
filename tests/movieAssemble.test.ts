@@ -79,3 +79,25 @@ test('blocked, failed and cancelled assemblies stop at the right step and run no
   assert.match(await code(made(), deps({}, log2), () => ++n < 3), /^cancelled/);
   assert.ok(!log2.some(l => l.startsWith('run')));
 });
+
+test('when the backend join does not make the film, the same clips are stitched natively with hard cuts and the reason is kept', async () => {
+  const stitched: unknown[] = [];
+  const stitch = async (req: { clips: string[]; blends: (number | null)[] }) => { stitched.push(req); return { path: '/out/film.mp4', seconds: 15 }; };
+  const r = await assembleMovie(made(), deps({ run: async () => { throw new Error('Stale Workbench admission epoch'); }, stitch }), () => true);
+  assert.deepEqual(stitched, [{ clips: ['/out/seg-1.mp4', '/out/seg-2.mp4', '/out/seg-3.mp4'], blends: [null, null] }]);
+  assert.deepEqual([r.path, r.seconds, r.mismatch, r.job.id], ['/out/film.mp4', 15, false, 'stitch']);
+  assert.match(r.fallback!, /Stale Workbench admission epoch/);
+  // A refused preflight or a failed job falls back too; a stop never does.
+  assert.equal((await assembleMovie(made(), deps({ preflight: async () => ({ ok: false, issues: ['gap'], seconds: 0 }), stitch }), () => true)).fallback, 'gap');
+  assert.equal((await assembleMovie(made(), deps({ wait: async j => ({ ...j, state: 'failed' }), stitch }), () => true)).fallback, 'The join did not finish.');
+  const before = stitched.length;
+  await assert.rejects(assembleMovie(made(), deps({ epoch: async () => ({ epoch: 1, stopping: true }), stitch }), () => true), /backend is stopping/);
+  assert.equal(stitched.length, before);
+  // Both failing: the backend reason comes first, the stitch's after it.
+  await assert.rejects(assembleMovie(made(), deps({ run: async () => { throw new Error('nope'); }, stitch: async () => { throw new Error('MOVIE_STITCH_FFMPEG'); } }), () => true),
+    (e: AssemblyError) => e.code === 'failed' && /^nope \(The FFmpeg stitch also failed: MOVIE_STITCH_FFMPEG\)$/.test(e.message));
+  // One clip: the clip itself is the film.
+  const one = applyPlan(setBrief(newMovie('o', 'One', 5, '16:9'), { story: 's' }), { lore: 'l', segments: [{ title: 'A', prompt: 'a', seconds: 5, continuous: false, dialogue: [] }] });
+  const single = await assembleMovie(completeItem(one, 'seg-1', { outputId: '/out/only.mp4', seconds: 5 }), deps({ run: async () => { throw new Error('down'); }, stitch }), () => true);
+  assert.deepEqual([single.path, single.seconds, single.fallback], ['/out/only.mp4', 5, 'down']);
+});

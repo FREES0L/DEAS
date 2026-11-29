@@ -200,3 +200,60 @@ test('a pool medium is used in several scenes with one role; H3 refuses mixing f
   const gone = dropMedia(r.movie, '/p/anna.png');
   assert.deepEqual([gone.media!.map(x => x.path), gone.items.find(i => i.id === 'seg-3')!.inputs], [['/p/rain.wav'], undefined]);
 });
+
+test('a medium carries Prompt Forge\'s Director options into every scene reference and the plan; a new label starts its people afresh', async () => {
+  const { assignMedia, mediaRoleText, setEverywhere } = await import('../src/lib/movieManifest.ts');
+  const { applyPlan, plannedInputs } = await import('../src/lib/movieStory.ts');
+  let m = applyPlan(setBrief(newMovie('d', 'D', 10, '16:9'), { story: 's' }), { lore: 'l', segments: [{ title: 'A', prompt: 'a', seconds: 5, continuous: false, dialogue: [] }, { title: 'B', prompt: 'b', seconds: 5, continuous: false, dialogue: [] }] });
+  m = { ...m, media: [{ path: '/in/pair.png', media: 'image', note: 'two friends' }, { path: '/in/coat.png', media: 'image' }] };
+  m = assignMedia(m, '/in/pair.png', ['seg-1'], 'reference', 'group-12', { who: [1, 2], instructions: 'both faces' }).movie;
+  const ref = (x: MovieManifest, id: string) => x.items.find(i => i.id === id)!.inputs!.refs![0];
+  assert.deepEqual([ref(m, 'seg-1').label, ref(m, 'seg-1').who, ref(m, 'seg-1').instructions, ref(m, 'seg-1').description], ['group-12', [1, 2], 'both faces', 'two friends']);
+  assert.equal(manifestProblem(m), undefined);
+  // The scene's own reference settings stay when the medium is updated; it is not appended twice.
+  m = setSceneInputs(m, 'seg-1', { refs: [{ ...ref(m, 'seg-1'), strength: 0.5 }] });
+  m = assignMedia(m, '/in/pair.png', ['seg-1', 'seg-2'], 'reference', 'group-12').movie;
+  assert.deepEqual([ref(m, 'seg-1').strength, ref(m, 'seg-1').who, m.items.find(i => i.id === 'seg-1')!.inputs!.refs!.length, ref(m, 'seg-2').who], [0.5, [1, 2], 1, [1, 2]]);
+  // Another label: the people go, what to take from it stays.
+  m = assignMedia(m, '/in/pair.png', ['seg-1'], 'reference', 'custom').movie;
+  assert.deepEqual([ref(m, 'seg-1').label, ref(m, 'seg-1').who, ref(m, 'seg-1').instructions], ['custom', undefined, 'both faces']);
+  assert.equal(mediaRoleText(m.media![0]), ' [custom: both faces]');
+  assert.equal(mediaRoleText({ path: '/x', media: 'image', label: 'group-12' }), ' [characters 1 + 2]');
+  assert.equal(mediaRoleText({ path: '/x', media: 'image' }), '');
+  // A plan placement and *Keep in every scene* hand the same options over.
+  assert.deepEqual(plannedInputs(m, [{ media: 0, role: 'reference' }])!.refs![0], { path: '/in/pair.png', media: 'image', mediaMode: 'video', second: 0, strength: 1, label: 'custom', instructions: 'both faces', description: 'two friends' });
+  const every = setEverywhere(m, '/in/pair.png', true).movie;
+  assert.deepEqual([ref(every, 'seg-2').label, ref(every, 'seg-2').instructions], ['custom', 'both faces']);
+  // Validation, mirrored by the native store.
+  assert.match(manifestProblem({ ...m, media: [{ path: '/in/pair.png', media: 'image', who: [0] }] } as MovieManifest) ?? '', /media pool/);
+  assert.match(manifestProblem({ ...m, media: [{ path: '/in/pair.png', media: 'image', whoAxis: 'x' }] } as unknown as MovieManifest) ?? '', /media pool/);
+});
+
+test('one setting for several media at once: each takes it where it can, the rest is named', async () => {
+  const { bulkMedia, assignMedia } = await import('../src/lib/movieManifest.ts');
+  const { applyPlan } = await import('../src/lib/movieStory.ts');
+  let m = applyPlan(setBrief(newMovie('b', 'B', 10, '16:9'), { story: 's' }), { lore: 'l', segments: [{ title: 'A', prompt: 'a', seconds: 5, continuous: false, dialogue: [] }, { title: 'B', prompt: 'b', seconds: 5, continuous: false, dialogue: [] }] });
+  m = { ...m, media: [{ path: '/in/a.png', media: 'image' }, { path: '/in/b.png', media: 'image' }, { path: '/in/c.wav', media: 'audio' }] };
+  const all = ['/in/a.png', '/in/b.png', '/in/c.wav'];
+  const med = (x: MovieManifest, p: string) => x.media!.find(y => y.path === p)!;
+  let r = bulkMedia(m, all, { kind: 'scene', scene: 'seg-1' });
+  assert.deepEqual(r.movie.items.find(i => i.id === 'seg-1')!.inputs!.refs!.map(x => x.path), all);
+  r = bulkMedia(r.movie, all, { kind: 'label', label: 'custom' });
+  assert.deepEqual([med(r.movie, '/in/a.png').label, med(r.movie, '/in/b.png').label, med(r.movie, '/in/c.wav').label, r.skipped], ['custom', 'custom', undefined, ['/in/c.wav']]);
+  r = bulkMedia(r.movie, all, { kind: 'instructions', text: 'the coat' });
+  assert.deepEqual(r.movie.items.find(i => i.id === 'seg-1')!.inputs!.refs!.map(x => x.instructions), ['the coat', 'the coat', 'the coat']);
+  assert.equal(r.skipped.length, 0);
+  // A frame only for pictures; the sound is named.
+  r = bulkMedia(r.movie, all, { kind: 'role', role: 'first' });
+  assert.deepEqual(r.skipped, ['/in/c.wav']);
+  // A scene holding a frame refuses references there (H3 does not mix them).
+  const framed = assignMedia(m, '/in/a.png', ['seg-2'], 'first').movie;
+  r = bulkMedia(framed, ['/in/b.png'], { kind: 'scene', scene: 'seg-2' });
+  assert.deepEqual(r.refused, ['seg-2']);
+  r = bulkMedia(bulkMedia(m, all, { kind: 'scene', scene: 'seg-1' }).movie, ['/in/a.png', '/in/b.png'], { kind: 'everywhere', on: true });
+  assert.deepEqual([med(r.movie, '/in/a.png').everywhere, med(r.movie, '/in/b.png').everywhere], [true, true]);
+  r = bulkMedia(r.movie, ['/in/a.png', '/in/b.png'], { kind: 'auto' });
+  assert.deepEqual(r.movie.items.find(i => i.id === 'seg-1')!.inputs!.refs!.map(x => x.path), ['/in/c.wav']);
+  r = bulkMedia(r.movie, ['/in/a.png', '/in/c.wav'], { kind: 'remove' });
+  assert.deepEqual([r.movie.media!.map(x => x.path), manifestProblem(r.movie)], [['/in/b.png'], undefined]);
+});

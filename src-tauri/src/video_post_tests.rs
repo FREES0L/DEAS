@@ -26,7 +26,7 @@ fn parser_normalizes_exact_rates_and_never_claims_readiness() {
     assert_eq!(value["name"], "safe.mp4");
     assert_eq!(value["timingVerified"], false);
     assert_eq!(value["processingReady"], false);
-    assert_eq!(value.as_object().unwrap().len(), 14);
+    assert_eq!(value.as_object().unwrap().len(), 15);
     assert!(value.get("path").is_none());
     assert!(
         value.get("sourceId").is_none(),
@@ -403,4 +403,33 @@ fn native_probe_bounds_timeout_output_stderr_and_failed_exit() {
     let error = run_probe(command, Duration::from_secs(1)).unwrap_err();
     assert!(error.starts_with("VIDEO_TOOL_MISSING:") && error.contains("PATH"));
     assert!(!error.contains(dir.path().to_str().unwrap()));
+}
+
+#[test]
+fn untagged_progressive_h3_output_blocks_post_processing_but_not_a_join() {
+    // DEAS' own H3 output: AV1 yuv420p, square pixels, no field order and no colour tags at all (ffprobe omits them).
+    let mut v = metadata();
+    let stream = v["streams"][0].as_object_mut().unwrap();
+    for key in [
+        "field_order",
+        "color_transfer",
+        "color_primaries",
+        "color_space",
+    ] {
+        stream.remove(key);
+    }
+    stream.insert("r_frame_rate".into(), json!("24/1"));
+    stream.insert("avg_frame_rate".into(), json!("24/1"));
+    let result = parse(&v).unwrap();
+    assert_eq!(result.blockers, ["fieldOrderUnknown", "colorUnknown"]);
+    assert!(result.join_blockers.is_empty());
+    // Explicitly tagged non-BT.709 colour still blocks a join (the clips would be read differently).
+    let mut v = metadata();
+    v["streams"][0]["color_primaries"] = json!("bt470bg");
+    let result = parse(&v).unwrap();
+    assert_eq!(result.join_blockers, ["colorUnknown"]);
+    // Interlaced, HDR or alpha never become joinable.
+    let mut v = metadata();
+    v["streams"][0]["field_order"] = json!("tt");
+    assert_eq!(parse(&v).unwrap().join_blockers, ["interlaced"]);
 }

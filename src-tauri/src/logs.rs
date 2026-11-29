@@ -143,9 +143,10 @@ pub fn native_logs_movie_notice(operation: String) {
         "join-done" => (6, "INFO: Movie Maker assembly: the shots were joined into one film"),
         "join-cancelled" => (7, "INFO: Movie Maker assembly: the join was stopped"),
         "submission-stale" => (8, "WARN: Movie Maker step preparation: the plan changed while this step was being prepared, so nothing was submitted"),
+        "join-fallback" => (9, "WARN: Movie Maker assembly: the backend join did not make the film; the clips were stitched natively with FFmpeg instead"),
         _ => return,
     };
-    static LAST: Mutex<[Option<std::time::Instant>; 9]> = Mutex::new([None; 9]);
+    static LAST: Mutex<[Option<std::time::Instant>; 10]> = Mutex::new([None; 10]);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
     if last[slot].is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60)) {
         return;
@@ -347,6 +348,7 @@ mod tests {
             "join-done",
             "join-cancelled",
             "submission-stale",
+            "join-fallback",
         ] {
             native_logs_movie_notice(op.into());
             native_logs_movie_notice(op.into());
@@ -359,7 +361,7 @@ mod tests {
                     || e.text.contains("Movie Maker step preparation")
             })
             .collect();
-        assert_eq!(entries.len(), 9);
+        assert_eq!(entries.len(), 10);
         assert!(entries
             .iter()
             .all(|e| e.source == Source::Deas && !e.text.contains("secret")));

@@ -51,6 +51,8 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const native = isTauri();
   const [wizardId, setWizardId] = useState(builtinWizards[0]?.id ?? '');
   const [movie, setMovie] = useState(false);
+  // What Movie Maker is working on, shown on its entry even while another wizard is open.
+  const [movieWorking, setMovieWorking] = useState('');
   // Movie Maker stays mounted once opened, so switching to another wizard (or tab) never throws its unsaved work away.
   const movieOpened = useRef(false); if (movie) movieOpened.current = true;
   const wizard = builtinWizards.find(w => w.id === wizardId) ?? builtinWizards[0];
@@ -274,9 +276,10 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
       </button>)}
       <button type="button" className="forge-ghost wizards-pick" data-wizard="movie" aria-pressed={movie} onClick={() => setMovie(true)}>
         <strong>{t('wizards.movie.name')}</strong><span>{t('wizards.movie.summary')}</span>
+        {movieWorking && <span className="movie-working" data-movie-working-pick><span className="movie-working-dot" aria-hidden="true"/>{movieWorking}</span>}
       </button>
     </nav>
-    {movieOpened.current && <div className="wizards-movie-host" hidden={!movie} data-movie-host><MovieMaker root={root} mediaRoots={roots} endpoint={endpoint} models={models} onPrepare={onPrepare} outcome={outcome} handoff={handoff}/></div>}
+    {movieOpened.current && <div className="wizards-movie-host" hidden={!movie} data-movie-host><MovieMaker root={root} mediaRoots={roots} endpoint={endpoint} models={models} onPrepare={onPrepare} outcome={outcome} handoff={handoff} onWorking={setMovieWorking}/></div>}
     {!movie && <div className="forge-card wizards-form" data-wizard-form={wizard.id}>
       <div className="forge-card-head"><h3 className="forge-card-title">{t(`wizards.${wizard.id}.name`)}</h3></div>
       <div className={`wizards-pictures${slots.length > 1 ? ' is-pair' : ''}`}>{slots.map(zone)}</div>

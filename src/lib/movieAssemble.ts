@@ -2,6 +2,8 @@
  * Movie Maker assembly (UX-22d6): joins the recorded shot clips, in plan order, into one film with the existing model-free Join clips
  * recipe (`h3-join`, kind `files`) — no second assembler and no new join semantics. Shots are cuts, so the join is a plain ordered
  * concatenation with the pack's own preflight; the result is recorded on the final item. Every backend/native step is injectable.
+ * When the backend join cannot make the film (refused, failed, never admitted), the same clips are stitched natively with FFmpeg
+ * (`native_movie_stitch`, hard cuts) instead, and the result says why — so a finished set of scenes always ends in a film.
  */
 import { completeItem, type MovieManifest } from './movieManifest.ts';
 import type { H3JoinIntentV1 } from './videoIntent.ts';
@@ -49,7 +51,8 @@ const outputPath = (job: AssemblyJob): string | undefined => {
   const sep = root.includes('\\') ? '\\' : '/';
   return [root.replace(/[\\/]+$/, ''), ...o.subfolder.split(/[\\/]+/).filter(Boolean), o.filename].join(sep);
 };
-export interface AssemblyResult { job: AssemblyJob; path: string; seconds?: number; expectedSeconds?: number; mismatch: boolean }
+/** `fallback`: why the backend join was not used (the film was stitched natively instead). */
+export interface AssemblyResult { job: AssemblyJob; path: string; seconds?: number; expectedSeconds?: number; mismatch: boolean; fallback?: string }
 
 /**
  * Copies each clip into the backend Input folder, asks the pack's own preflight, runs the join and returns the output path. Stops cleanly
@@ -69,6 +72,22 @@ export async function assembleMovie(m: MovieManifest, deps: AssembleDeps, active
     const expected = plan.expectedSeconds;
     return { job: { id: 'stitch', state: 'succeeded', outputs: [] }, path: r.path, seconds: r.seconds, ...(expected !== undefined ? { expectedSeconds: expected } : {}), mismatch: expected !== undefined && Math.abs(r.seconds - expected) > 0.25 };
   }
+  try { return await backendJoin(plan, deps, active, onStep); }
+  catch (e) {
+    const err = e instanceof AssemblyError ? e : new AssemblyError('failed', e instanceof Error ? e.message : String(e));
+    if (err.code === 'cancelled' || !active()) throw err;
+    // The backend join did not make the film: stitch the same clips natively (hard cuts); one clip is the film itself.
+    onStep('join');
+    let r: { path: string; seconds?: number };
+    try { r = plan.clips.length === 1 ? { path: plan.clips[0].path, ...(plan.clips[0].seconds ? { seconds: plan.clips[0].seconds } : {}) } : await deps.stitch({ clips: plan.clips.map(c => c.path), blends: plan.clips.slice(1).map(() => null) }); }
+    catch (e2) { throw new AssemblyError(err.code, `${err.message} (The FFmpeg stitch also failed: ${e2 instanceof Error ? e2.message : String(e2)})`); }
+    if (!active()) throw new AssemblyError('cancelled', 'Stopped.');
+    const expected = plan.expectedSeconds;
+    return { job: { id: 'stitch', state: 'succeeded', outputs: [] }, path: r.path, ...(r.seconds !== undefined ? { seconds: r.seconds } : {}), ...(expected !== undefined ? { expectedSeconds: expected } : {}), mismatch: expected !== undefined && r.seconds !== undefined && Math.abs(r.seconds - expected) > 0.25, fallback: err.message };
+  }
+}
+/** The backend Join clips recipe: copy every clip into Input, the pack's preflight, then the `h3-join` job. */
+async function backendJoin(plan: Extract<AssemblyPlan, { ok: true }>, deps: AssembleDeps, active: () => boolean, onStep: (step: 'copy' | 'check' | 'join', n?: number, total?: number) => void): Promise<AssemblyResult> {
   const names: string[] = [];
   const stop = () => { if (!active()) throw new AssemblyError('cancelled', 'Stopped.'); };
   for (const [n, clip] of plan.clips.entries()) {

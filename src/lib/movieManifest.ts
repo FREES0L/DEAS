@@ -48,14 +48,24 @@ export interface MovieItem {
   loras?: MovieLora[];
   /** Segments only: this shot's own Steps/CFG (unset = the movie's values for the default model, or its own model's starting values). */
   sampling?: ShotSampling;
+  /** Segments only: a made scene the user wants made again (the *Keep / Remake* switch under its card). It stays made — its clip is
+   *  used until the new one exists — and *Make the movie* makes it again; the mark goes when a new clip is recorded. */
+  remake?: true;
+  /** Segments only: the text is a finished prompt written by the scene model's Prompt Forge writer (start/end states and spoken lines
+   *  are already in it, so they are not added again when the scene is handed over). */
+  forged?: true;
   /** Music items only: the track (an absolute path picked or generated; the file itself is never copied or changed). */
   file?: string;
-  /** Music items only: sung lyrics (empty = instrumental), ACE-Step's tempo and lyrics language, the preset the style came from, and whether the planner writes lyrics. */
+  /** Music items only: sung lyrics, ACE-Step's tempo and lyrics language, the preset the style came from, and `vocals` = a song with sung lyrics (off = instrumental music only; the lyrics are then kept but never sent). */
   lyrics?: string;
   bpm?: number;
   language?: string;
   preset?: string;
   vocals?: boolean;
+  /** Legacy (0.3.57 drafts): a separate track length. Ignored — the track is always as long as the film. */
+  trackSeconds?: number;
+  /** Music items only: the film gets music at all (*Add music to the film*). Absent = no music (default off). */
+  enabled?: boolean;
   /** Score items only: how the music bed is mixed onto the joined film. */
   mix?: MovieMix;
 }
@@ -69,7 +79,7 @@ export interface ShotSampling { steps?: number; cfg?: number }
 export interface MovieRender { source: 'movie' | 'generate'; model?: string; resolution?: string; steps?: number; cfg?: number }
 /** Generate's own bounds for Steps and CFG (Workbench `stepsField`/`cfgField`). */
 export const SAMPLING_LIMITS = { steps: [1, 150], cfg: [0, 30] } as const;
-export const MUSIC_TEXT_LIMITS = { lyrics: 4000, language: 16, preset: 60, bpm: [10, 300] } as const;
+export const MUSIC_TEXT_LIMITS = { lyrics: 4000, language: 16, preset: 60, bpm: [10, 300], seconds: [1, 600] } as const;
 export interface MovieDialogue { speaker: string; line: string; delivery?: string }
 export type SceneMediaKind = 'image' | 'video' | 'audio';
 /** One file used as a frame or source: the path and what it is. */
@@ -85,9 +95,52 @@ export interface SceneRef extends SceneMedia {
 export interface SceneInputs { first?: SceneMedia; last?: SceneMedia; source?: SceneMedia; refs?: SceneRef[] }
 /** A file thrown into the movie before it is planned: the planner places it into scenes. `note` is the user's or the picture description's words. */
 /** `role`/`label`: how the medium is used when it is put into scenes (reference by default; a Director label for reference pictures). Where it is used is read from the scenes' inputs. */
-export interface MovieMedia { path: string; media: SceneMediaKind; note?: string; role?: MediaRole; label?: string }
+/** `placedBy: 'plan'`: the planner put it into its scenes, so a new suggested plan may place it again; without it, scenes holding it are the user's binding choice. */
+/** `everywhere`: a reference the user keeps in every scene (e.g. the main character), added to new and planned scenes too. */
+/** `instructions`/`who`/`whoAxis`/`boxes`: the Director options Prompt Forge gives a reference (what to take from it — required for *Custom* —, which characters and in which order); every scene reference of this medium gets them. */
+export interface MovieMedia { path: string; media: SceneMediaKind; note?: string; role?: MediaRole; label?: string; placedBy?: 'plan'; everywhere?: true; instructions?: string; who?: number[]; whoAxis?: 'y' | 'z' | 'none'; boxes?: { n: number; box: [number, number, number, number] }[] }
+/** The Director options a medium hands to its scene references. */
+export type MediaDirector = Pick<MovieMedia, 'label' | 'instructions' | 'who' | 'whoAxis' | 'boxes'>;
+const DIRECTOR_KEYS = ['label', 'instructions', 'who', 'whoAxis', 'boxes'] as const;
+/** The medium's Director options, only those that are set. */
+export const mediaDirector = (x: MovieMedia | undefined): MediaDirector => Object.fromEntries(DIRECTOR_KEYS.flatMap(k => { const v = x?.[k]; return v === undefined || v === '' || (Array.isArray(v) && !v.length) ? [] : [[k, v]]; })) as MediaDirector;
+/** A scene reference made from a pool medium: its Director options and its note as the description. */
+export const mediaRef = (x: MovieMedia): SceneRef => ({ path: x.path, media: x.media, mediaMode: 'video', second: 0, strength: 1, ...mediaDirector(x), ...(x.note ? { description: x.note.slice(0, 4000) } : {}) });
+/** How the planner reads a medium's Director options, e.g. ` [characters 1 + 2]`, ` [custom: her red coat]`. */
+export function mediaRoleText(x: MovieMedia): string {
+  const who = x.boxes?.length ? x.boxes.map(b => b.n) : x.who ?? (x.label?.startsWith('character-') ? [Number(x.label.slice(10))] : x.label?.startsWith('group-') ? [...x.label.slice(6)].map(Number) : []);
+  const what = who.length ? `${who.length > 1 ? 'characters' : 'character'} ${who.join(' + ')}` : x.label && x.label !== 'custom' ? x.label.replace('-', ' ') : x.label === 'custom' ? 'custom' : '';
+  const take = x.instructions?.trim() ? `${what ? ': ' : 'take: '}${x.instructions.trim().slice(0, 200)}` : '';
+  return what || take ? ` [${what}${take}]` : '';
+}
+const peopleProblem = (r: { who?: unknown; whoAxis?: unknown; boxes?: unknown }): string | undefined => {
+  const who = r.who as number[] | undefined, boxes = r.boxes as { n: number; box: number[] }[] | undefined;
+  if (who !== undefined && (!Array.isArray(who) || who.length > 32 || who.some(n => !Number.isInteger(n) || n < 1 || n > 32))) return 'bad people';
+  if (r.whoAxis !== undefined && !['y', 'z', 'none'].includes(r.whoAxis as string)) return 'bad people axis';
+  if (boxes !== undefined && (!Array.isArray(boxes) || boxes.length > 32 || boxes.some(b => !b || !Number.isInteger(b.n) || b.n < 1 || b.n > 32 || !Array.isArray(b.box) || b.box.length !== 4 || b.box.some(c => !num(c, 0, 1))))) return 'bad people boxes';
+  return undefined;
+};
 export type MediaRole = 'reference' | 'first' | 'last' | 'source';
 export const MEDIA_ROLES: readonly MediaRole[] = ['reference', 'first', 'last', 'source'];
+export interface MovieWanted { seconds?: number; scenes?: number }
+export const WANTED_LIMITS = { seconds: 900, scenes: 60 } as const;
+/** The wanted length/count, or why it is unusable. Mirrored by `movie_store.rs`. */
+export function wantedProblem(x: unknown): string | undefined {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return 'not an object';
+  const v = x as MovieWanted;
+  if (Object.keys(v).some(k => k !== 'seconds' && k !== 'scenes')) return 'unknown field';
+  if (v.seconds !== undefined && !num(v.seconds, Number.MIN_VALUE, WANTED_LIMITS.seconds)) return 'bad seconds';
+  if (v.scenes !== undefined && (!Number.isInteger(v.scenes) || v.scenes < 1 || v.scenes > WANTED_LIMITS.scenes)) return 'bad scene count';
+  return undefined;
+}
+/** Sets (or clears, with undefined) what the plan is asked for; nothing goes stale — it only steers the next suggestion. */
+export function setWanted(m: MovieManifest, patch: MovieWanted): MovieManifest {
+  const next: MovieWanted = { ...m.wanted, ...patch };
+  const clean = Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined)) as MovieWanted;
+  if (wantedProblem(clean)) throw new Error('This length or scene count cannot be used.');
+  const { wanted: _w, ...rest } = m;
+  return Object.keys(clean).length ? { ...rest, wanted: clean } : rest;
+}
 export interface MovieManifest {
   version: typeof MOVIE_MANIFEST_VERSION;
   id: string;
@@ -98,6 +151,8 @@ export interface MovieManifest {
   media?: MovieMedia[];
   /** Canvas and sampling for every shot (absent = the movie's own settings at the model's starting values). */
   render?: MovieRender;
+  /** What *Suggest the plan* is asked for: total seconds and/or the number of scenes (absent = automatic). Only the user sets it. */
+  wanted?: MovieWanted;
   items: MovieItem[];
 }
 
@@ -118,17 +173,21 @@ function itemProblem(i: unknown, ids: ReadonlySet<string>): string | undefined {
   if (!Array.isArray(v.revisions) || v.revisions.length > MOVIE_LIMITS.revisions) return `${at}: bad revisions`;
   if (v.revisions.some(r => !r || !Number.isSafeInteger(r.n) || !textOk(r.text) || (r.result !== undefined && (typeof r.result.outputId !== 'string' || r.result.outputId.length < 1 || r.result.outputId.length > 500)))) return `${at}: bad revision entry`;
   if (v.locked !== undefined && typeof v.locked !== 'boolean') return `${at}: bad lock`;
+  if (v.remake !== undefined && (v.kind !== 'segment' || v.remake !== true)) return `${at}: bad remake mark`;
+  if (v.forged !== undefined && (v.kind !== 'segment' || v.forged !== true)) return `${at}: bad Prompt Forge mark`;
   if (v.file !== undefined && (v.kind !== 'music' || typeof v.file !== 'string' || v.file.length < 1 || v.file.length > 1024 || v.file.includes('\0'))) return `${at}: bad music file`;
   if (v.mix !== undefined) {
     const x = v.mix, ok = (n: unknown, [lo, hi]: readonly [number, number]) => typeof n === 'number' && Number.isFinite(n) && n >= lo && n <= hi;
     if (v.kind !== 'score' || !x || (x.mode !== 'mix' && x.mode !== 'h3-reference') || !ok(x.levelDb, MIX_LIMITS.levelDb) || !ok(x.duckDb, MIX_LIMITS.duckDb) || !ok(x.fadeSeconds, MIX_LIMITS.fadeSeconds)) return `${at}: bad mix settings`;
   }
   if (v.sampling !== undefined && (v.kind !== 'segment' || samplingProblem(v.sampling))) return `${at}: bad shot sampling`;
-  if ([v.lyrics, v.bpm, v.language, v.preset, v.vocals].some(x => x !== undefined) && (v.kind !== 'music' || !optText(v.lyrics, MUSIC_TEXT_LIMITS.lyrics)
+  if ([v.lyrics, v.bpm, v.language, v.preset, v.vocals, v.trackSeconds, v.enabled].some(x => x !== undefined) && (v.kind !== 'music' || !optText(v.lyrics, MUSIC_TEXT_LIMITS.lyrics)
     || (v.bpm !== undefined && (!Number.isInteger(v.bpm) || !num(v.bpm, MUSIC_TEXT_LIMITS.bpm[0], MUSIC_TEXT_LIMITS.bpm[1])))
     || (v.language !== undefined && (typeof v.language !== 'string' || !/^[a-z]{2,8}$/.test(v.language)))
     || (v.preset !== undefined && (typeof v.preset !== 'string' || !/^[a-z0-9-]{1,60}$/.test(v.preset)))
-    || (v.vocals !== undefined && typeof v.vocals !== 'boolean'))) return `${at}: bad music settings`;
+    || (v.vocals !== undefined && typeof v.vocals !== 'boolean')
+    || (v.enabled !== undefined && v.enabled !== true)
+    || (v.trackSeconds !== undefined && (!Number.isInteger(v.trackSeconds) || !num(v.trackSeconds, MUSIC_TEXT_LIMITS.seconds[0], MUSIC_TEXT_LIMITS.seconds[1]))))) return `${at}: bad music settings`;
   if (v.inputs !== undefined && (v.kind !== 'segment' || sceneInputsProblem(v.inputs))) return `${at}: bad scene inputs${v.kind === 'segment' ? ` (${sceneInputsProblem(v.inputs)})` : ' (scenes only)'}`;
   if (v.loras !== undefined && ((v.kind !== 'segment' && v.kind !== 'music') || !Array.isArray(v.loras) || v.loras.length > MOVIE_LIMITS.loras
     || v.loras.some(l => !l || typeof l.name !== 'string' || l.name.length < 1 || l.name.length > 300 || l.name.includes('\0') || typeof l.strength !== 'number' || !Number.isFinite(l.strength) || l.strength < LORA_STRENGTH[0] || l.strength > LORA_STRENGTH[1])
@@ -152,9 +211,10 @@ export function manifestProblem(m: unknown): string | undefined {
   if (!idOk(v.id) || !textOk(v.title) || !textOk(v.aspect)) return 'bad manifest header';
   if (typeof v.targetSeconds !== 'number' || !(v.targetSeconds > 0) || !Number.isFinite(v.targetSeconds)) return 'bad target length';
   if (v.media !== undefined && (!Array.isArray(v.media) || v.media.length > MOVIE_LIMITS.media || new Set(v.media.map(x => x?.path)).size !== v.media.length
-    || v.media.some(x => !mediaOk({ path: x?.path, media: x?.media }) || Object.keys(x).some(k => !['path', 'media', 'note', 'role', 'label'].includes(k)) || !optText(x.note, MOVIE_LIMITS.note)
+    || v.media.some(x => !mediaOk({ path: x?.path, media: x?.media }) || Object.keys(x).some(k => !['path', 'media', 'note', 'role', 'label', 'placedBy', 'everywhere', 'instructions', 'who', 'whoAxis', 'boxes'].includes(k)) || !!peopleProblem(x) || !optText(x.instructions, 4000) || (x.placedBy !== undefined && x.placedBy !== 'plan') || (x.everywhere !== undefined && x.everywhere !== true) || !optText(x.note, MOVIE_LIMITS.note)
       || (x.role !== undefined && !MEDIA_ROLES.includes(x.role)) || !optText(x.label, 40)))) return 'bad media pool';
   if (v.render !== undefined && renderProblem(v.render)) return 'bad render settings';
+  if (v.wanted !== undefined && wantedProblem(v.wanted)) return 'bad wanted length';
   if (!Array.isArray(v.items) || v.items.length > MOVIE_LIMITS.items) return 'bad item list';
   const ids = new Set<string>();
   for (const i of v.items) { const id = (i as MovieItem | undefined)?.id; if (typeof id === 'string') { if (ids.has(id)) return `duplicate item id ${id}`; ids.add(id); } }
@@ -232,9 +292,8 @@ export function sceneInputsProblem(x: unknown): string | undefined {
     if (!['video', 'audio', 'video_audio'].includes(r.mediaMode) || !num(r.second, 0, 3600) || !num(r.strength, 0, 10)) return 'bad reference settings';
     if (![r.trimStart, r.trimEnd, r.sourceDuration].every(t => t === undefined || num(t, 0, 36000))) return 'bad trim';
     if (!optText(r.label, 40) || ![r.instructions, r.keep, r.drop, r.description].every(t => optText(t, 4000))) return 'bad reference text';
-    if (r.who !== undefined && (!Array.isArray(r.who) || r.who.length > 32 || r.who.some(n => !Number.isInteger(n) || n < 1 || n > 32))) return 'bad people';
-    if (r.whoAxis !== undefined && !['y', 'z', 'none'].includes(r.whoAxis)) return 'bad people axis';
-    if (r.boxes !== undefined && (!Array.isArray(r.boxes) || r.boxes.length > 32 || r.boxes.some(b => !b || !Number.isInteger(b.n) || b.n < 1 || b.n > 32 || !Array.isArray(b.box) || b.box.length !== 4 || b.box.some(c => !num(c, 0, 1))))) return 'bad people boxes';
+    const people = peopleProblem(r);
+    if (people) return people;
   }
   return undefined;
 }
@@ -261,6 +320,8 @@ export function roleOf(m: MovieManifest, path: string): MediaRole {
   }
   return (m.media ?? []).find(x => x.path === path)?.role ?? 'reference';
 }
+/** Where the user placed a medium themselves (binding for the planner): its scenes, unless the plan placed it there. */
+export const placedByUser = (m: MovieManifest, path: string): string[] => (m.media ?? []).find(x => x.path === path)?.placedBy === 'plan' ? [] : scenesUsing(m, path);
 /** The scenes a medium is used in (read from their inputs, so it never drifts from what a scene really holds). */
 export const scenesUsing = (m: MovieManifest, path: string): string[] => m.items.filter(i => i.kind === 'segment' && sceneFiles(i).includes(path)).map(i => i.id);
 /**
@@ -268,13 +329,16 @@ export const scenesUsing = (m: MovieManifest, path: string): string[] => m.items
  * MiniMax H3 does not mix frames with references in one take, so a scene that would mix them is refused and named in `refused`;
  * a frame or source role needs a picture or clip. Changed scenes get a new revision (made ones go outdated).
  */
-export function assignMedia(m: MovieManifest, path: string, scenes: readonly string[], role: MediaRole = 'reference', label?: string): { movie: MovieManifest; refused: string[] } {
+export function assignMedia(m: MovieManifest, path: string, scenes: readonly string[], role: MediaRole = 'reference', label?: string, director?: Omit<MediaDirector, 'label'>): { movie: MovieManifest; refused: string[] } {
   const item = (m.media ?? []).find(x => x.path === path);
   if (!item) throw new Error('This medium is not in the movie.');
   if ((role === 'first' || role === 'last') && item.media !== 'image') throw new Error('Only a picture can be a first or last frame.');
   if (role === 'source' && item.media !== 'video') throw new Error('Only a clip can be a source.');
   const want = new Set(scenes), refused: string[] = [];
-  let next: MovieManifest = { ...m, media: (m.media ?? []).map(x => x.path === path ? { path: x.path, media: x.media, ...(x.note ? { note: x.note } : {}), ...(role !== 'reference' ? { role } : {}), ...(label && role === 'reference' ? { label } : {}) } : x) };
+  // The Director options stay with a reference: given ones replace them; a new label starts its people afresh (as in Prompt Forge).
+  const kept: Omit<MediaDirector, 'label'> = director ?? (label === item.label ? (({ label: _l, ...rest }) => rest)(mediaDirector(item)) : item.instructions ? { instructions: item.instructions } : {});
+  const media: MovieMedia = { path: item.path, media: item.media, ...(item.note ? { note: item.note } : {}), ...(role !== 'reference' ? { role } : {}), ...(role === 'reference' ? mediaDirector({ path, media: item.media, ...kept, label }) : {}), ...(item.everywhere && role === 'reference' ? { everywhere: true as const } : {}) };
+  let next: MovieManifest = { ...m, media: (m.media ?? []).map(x => x.path === path ? media : x) };
   for (const scene of next.items.filter(i => i.kind === 'segment')) {
     const v = scene.inputs ?? {};
     const without: SceneInputs = {
@@ -285,12 +349,103 @@ export function assignMedia(m: MovieManifest, path: string, scenes: readonly str
     if (want.has(scene.id)) {
       const frames = !!(without.first || without.last), refs = !!without.refs?.length;
       if (role === 'reference' ? frames : refs) { refused.push(scene.id); }
-      else if (role === 'reference') inputs = { ...without, refs: [...(without.refs ?? []), { path, media: item.media, mediaMode: 'video' as const, second: 0, strength: 1, ...(label ? { label } : {}), ...(item.note ? { description: item.note.slice(0, 4000) } : {}) }].slice(0, MOVIE_LIMITS.sceneRefs) };
+      else if (role === 'reference') {
+        // Already a reference there: updated in its place, keeping what the scene set itself (strength, trims, keep/drop).
+        const had = (v.refs ?? []).find(r => r.path === path);
+        const own = had ? Object.fromEntries(Object.entries(had).filter(([k]) => !(DIRECTOR_KEYS as readonly string[]).includes(k) && k !== 'description')) as unknown as SceneRef : undefined;
+        inputs = had ? { ...without, refs: (v.refs ?? []).map(r => r.path === path ? { ...mediaRef(media), ...own! } : r) } : { ...without, refs: [...(without.refs ?? []), mediaRef(media)].slice(0, MOVIE_LIMITS.sceneRefs) };
+      }
       else inputs = { ...without, [role]: { path, media: item.media } };
     }
     if (JSON.stringify(inputs) !== JSON.stringify(scene.inputs ?? {})) next = setSceneInputs(next, scene.id, inputs);
   }
   return { movie: next, refused };
+}
+/**
+ * Puts every medium marked *in every scene* into every scene as a reference (locked scenes excepted). MiniMax H3 does not mix frames with
+ * references in one take, so a scene's first/last frame pictures become references of that scene; a scene with no room left under
+ * H3's reference counts (12 items, 9 pictures, 3 clips, 3 sounds) is skipped and named in `skipped`. Changed scenes get a new revision.
+ */
+export function ensureEverywhere(m: MovieManifest, only?: (scene: MovieItem) => boolean): { movie: MovieManifest; skipped: { scene: string; path: string }[] } {
+  const keep = (m.media ?? []).filter(x => x.everywhere);
+  const skipped: { scene: string; path: string }[] = [];
+  if (!keep.length) return { movie: m, skipped };
+  let next = m;
+  // A made scene's clip already exists with the references it had; it goes back to *not made* only when the user asks for it.
+  for (const scene of m.items.filter(i => i.kind === 'segment' && !i.locked && i.state !== 'done' && (!only || only(i)))) {
+    const v = scene.inputs ?? {};
+    const missing = keep.filter(x => !sceneFiles(scene).includes(x.path) || v.first?.path === x.path || v.last?.path === x.path);
+    if (!missing.length) continue;
+    const asRef = (p: SceneMedia): SceneRef => { const x = (m.media ?? []).find(y => y.path === p.path); return x ? mediaRef(x) : { path: p.path, media: p.media, mediaMode: 'video', second: 0, strength: 1 }; };
+    const refs: SceneRef[] = [...(v.refs ?? [])];
+    for (const f of [v.first, v.last]) if (f && !refs.some(r => r.path === f.path)) refs.push(asRef(f));
+    for (const x of missing) {
+      if (refs.some(r => r.path === x.path)) continue;
+      const kinds = [...refs.map(r => r.media), x.media];
+      const n = (k: string) => kinds.filter(y => y === k).length;
+      if (kinds.length > 12 || n('image') > 9 || n('video') > 3 || n('audio') > 3 || refs.length >= MOVIE_LIMITS.sceneRefs) { skipped.push({ scene: scene.id, path: x.path }); continue; }
+      refs.unshift(asRef(x));
+    }
+    next = setSceneInputs(next, scene.id, { ...(v.source ? { source: v.source } : {}), refs });
+  }
+  return { movie: next, skipped };
+}
+/** Marks a medium *in every scene* (a reference; a picture without a Director label gets the first free character label) or takes the mark off (it stays where it is). */
+export function setEverywhere(m: MovieManifest, path: string, on: boolean): { movie: MovieManifest; skipped: { scene: string; path: string }[] } {
+  const item = (m.media ?? []).find(x => x.path === path);
+  if (!item) throw new Error('This medium is not in the movie.');
+  if (!on) return { movie: { ...m, media: (m.media ?? []).map(x => x.path === path ? (({ everywhere: _e, ...rest }) => rest)(x) : x) }, skipped: [] };
+  const used = new Set((m.media ?? []).map(x => x.label).filter(Boolean));
+  const label = item.label ?? (item.media === 'image' ? [1, 2, 3, 4, 5, 6, 7, 8].map(n => `character-${n}`).find(l => !used.has(l)) : undefined);
+  // A reference the user keeps everywhere (their placement, binding) with its Director options; a new label starts its people afresh.
+  const media = (m.media ?? []).map(x => x.path === path ? { path: x.path, media: x.media, ...(x.note ? { note: x.note } : {}), ...mediaDirector(label === x.label ? x : { path, media: x.media, instructions: x.instructions, label }), everywhere: true as const } : x);
+  return ensureEverywhere({ ...m, media });
+}
+/** One setting applied to several media at once (the media pool's multi-selection). */
+export type MediaBulk =
+  | { kind: 'role'; role: MediaRole } | { kind: 'label'; label?: string } | { kind: 'instructions'; text: string }
+  | { kind: 'scene'; scene: string } | { kind: 'auto' } | { kind: 'everywhere'; on: boolean } | { kind: 'remove' };
+/**
+ * Applies one setting to every selected medium that can take it, through the same rules as one medium's panel: a role only where the
+ * medium can be that (a frame needs a picture, a source a clip), a label only on pictures used as references, what to take from it
+ * only on references. `skipped` = media that could not take it, `refused` = scenes that refused a reference (frames there), `full` =
+ * scenes without room for *Keep in every scene*.
+ */
+export function bulkMedia(m: MovieManifest, paths: readonly string[], action: MediaBulk): { movie: MovieManifest; skipped: string[]; refused: string[]; full: string[] } {
+  let next = m;
+  const skipped: string[] = [], refused = new Set<string>(), full = new Set<string>();
+  for (const path of paths) {
+    const x = (next.media ?? []).find(y => y.path === path);
+    if (!x) continue;
+    const role = roleOf(next, path), used = scenesUsing(next, path);
+    const keep = (({ label: _l, ...rest }) => rest)(mediaDirector(x));
+    const run = (scenes: readonly string[], r: MediaRole, label?: string, director?: Omit<MediaDirector, 'label'>) => { const out = assignMedia(next, path, scenes, r, label, director); next = out.movie; out.refused.forEach(id => refused.add(id)); };
+    switch (action.kind) {
+      case 'role':
+        if ((action.role === 'first' || action.role === 'last') && x.media !== 'image' || action.role === 'source' && x.media !== 'video' || role === action.role) { if (role !== action.role) skipped.push(path); break; }
+        run(used, action.role, action.role === 'reference' ? x.label : undefined, action.role === 'reference' ? keep : undefined); break;
+      case 'label':
+        if (x.media !== 'image' || role !== 'reference') { skipped.push(path); break; }
+        run(used, 'reference', action.label, x.instructions ? { instructions: x.instructions } : {}); break;
+      case 'instructions':
+        if (role !== 'reference') { skipped.push(path); break; }
+        run(used, 'reference', x.label, { ...keep, instructions: action.text.trim() ? action.text.slice(0, 4000) : undefined }); break;
+      case 'scene': run([...new Set([...used, action.scene])], role, x.label, keep); break;
+      case 'auto': run([], role, x.label, keep); break;
+      case 'everywhere': { if (role !== 'reference' || !!x.everywhere === action.on) { if (role !== 'reference') skipped.push(path); break; } const out = setEverywhere(next, path, action.on); next = out.movie; out.skipped.forEach(s => full.add(s.scene)); break; }
+      case 'remove': next = dropMedia(next, path); break;
+    }
+  }
+  return { movie: next, skipped, refused: [...refused], full: [...full] };
+}
+/**
+ * The *Keep / Remake* switch of a made scene: Remake marks it for *Make the movie* to make again (nothing changes yet — the clip and
+ * the film stay until the new clip is there); Keep takes the mark off. Only a made, unlocked scene can be marked.
+ */
+export function setRemake(m: MovieManifest, id: string, on: boolean): MovieManifest {
+  const scene = m.items.find(i => i.id === id && i.kind === 'segment');
+  if (!scene || !!scene.remake === on || (on && (scene.state !== 'done' || scene.locked))) return m;
+  return { ...m, items: m.items.map(i => i.id !== id ? i : on ? { ...i, remake: true as const } : (({ remake: _r, ...rest }) => rest)(i)) };
 }
 /** Every file a scene uses (frames, source, references), in order, without repeats. */
 export const sceneFiles = (i: MovieItem): string[] => [...new Set([i.inputs?.first?.path, i.inputs?.last?.path, i.inputs?.source?.path, ...(i.inputs?.refs ?? []).map(r => r.path)].filter((p): p is string => !!p))];
@@ -301,6 +456,11 @@ const sceneDeps = (m: MovieManifest) => [m.items.find(i => i.kind === 'story')?.
 /** Adds an empty scene after `afterId` (or at the end) with the given length; the final film then depends on it and goes stale. */
 export function addScene(m: MovieManifest, seconds: number, afterId?: string): MovieManifest {
   if (m.items.filter(i => i.kind === 'segment').length >= 60) throw new Error('A movie holds at most 60 scenes.');
+  const { movie: added, id } = addSceneOnly(m, seconds, afterId);
+  // Only the new scene takes the media kept in every scene; the others stay exactly as they are.
+  return ensureEverywhere(added, i => i.id === id).movie;
+}
+function addSceneOnly(m: MovieManifest, seconds: number, afterId?: string): { movie: MovieManifest; id: string } {
   const used = new Set(m.items.map(i => i.id)); let k = 1; while (used.has(`seg-${k}`)) k++;
   const scene = newItem(`seg-${k}`, 'segment', '', sceneDeps(m), '', { seconds, continuous: false });
   const at = afterId ? m.items.findIndex(i => i.id === afterId) : -1;
@@ -308,7 +468,7 @@ export function addScene(m: MovieManifest, seconds: number, afterId?: string): M
   let next: MovieManifest = { ...m, items };
   const all = next.items.filter(i => i.kind === 'segment').map(i => i.id);
   next = next.items.some(i => i.id === 'final') ? reviseItem(next, 'final', { deps: all }, true) : { ...next, items: [...next.items, newItem('final', 'assemble', 'Film', all)] };
-  return withTotal(next);
+  return { movie: withTotal(next), id: scene.id };
 }
 /** Removes a scene (never a locked one); what was built from it goes stale and a following continued scene becomes a cut. */
 export function removeScene(m: MovieManifest, id: string): MovieManifest {
@@ -321,6 +481,63 @@ export function removeScene(m: MovieManifest, id: string): MovieManifest {
   if (after?.continuous && (at === 0 || !scenes[at - 1])) next = reviseItem(next, after.id, { continuous: false }, true);
   if (!next.items.some(i => i.kind === 'segment')) next = { ...next, items: next.items.filter(i => i.id !== 'final') };
   return withTotal(next);
+}
+/** Moves a pool medium to position `to` (clamped). Only the order changes: the planner's ids (m1, m2, …) follow it, nothing goes stale. */
+export function moveMedia(m: MovieManifest, path: string, to: number): MovieManifest {
+  const pool = [...(m.media ?? [])], from = pool.findIndex(x => x.path === path);
+  if (from < 0) return m;
+  const at = Math.max(0, Math.min(pool.length - 1, Math.round(to)));
+  if (at === from) return m;
+  const [x] = pool.splice(from, 1); pool.splice(at, 0, x);
+  return { ...m, media: pool };
+}
+/** The scene ids of the group a scene moves with: the scene that starts its seamless chain and every scene continuing it. */
+export function sceneGroup(m: MovieManifest, id: string): string[] {
+  const scenes = m.items.filter(i => i.kind === 'segment'), at = scenes.findIndex(i => i.id === id);
+  if (at < 0) return [];
+  let start = at; while (start > 0 && scenes[start].continuous) start--;
+  let end = at; while (end + 1 < scenes.length && scenes[end + 1].continuous) end++;
+  return scenes.slice(start, end + 1).map(i => i.id);
+}
+/**
+ * Moves a scene — together with the seamless chain it belongs to, because a continued scene is made from the clip before it — so that the
+ * group starts before scene `beforeId`'s group (or at the end when `beforeId` is null). Made clips stay valid: cuts are made on their own
+ * and a chain moves whole. The joined film and the scored film go outdated; in H3 music-reference mode every made cut whose place in
+ * the film changes goes outdated too (its slice of the track moved). Locked scenes may move (their content does not change).
+ */
+export function moveScene(m: MovieManifest, id: string, beforeId: string | null): MovieManifest {
+  const scenes = m.items.filter(i => i.kind === 'segment');
+  const group = sceneGroup(m, id);
+  if (!group.length) throw new Error(`Unknown scene ${id}.`);
+  if (beforeId !== null && group.includes(beforeId)) return m;
+  const rest = scenes.filter(i => !group.includes(i.id));
+  // A drop inside another chain lands before that whole chain.
+  let at = rest.length;
+  if (beforeId !== null) {
+    const target = sceneGroup(m, beforeId)[0];
+    at = rest.findIndex(i => i.id === target);
+    if (at < 0) throw new Error(`Unknown scene ${beforeId}.`);
+  }
+  const moved = group.map(g => scenes.find(i => i.id === g)!);
+  const order = [...rest.slice(0, at), ...moved, ...rest.slice(at)];
+  if (order.every((s, n) => s.id === scenes[n].id)) return m;
+  const starts = (list: MovieItem[]) => { const out = new Map<string, number>(); let t = 0; for (const s of list) { out.set(s.id, t); t += s.seconds ?? 0; } return out; };
+  const before = starts(scenes), after = starts(order);
+  const music = m.items.find(i => i.kind === 'music'), score = m.items.find(i => i.kind === 'score');
+  const referenceMode = score?.mix?.mode === 'h3-reference' && !!music?.file;
+  // Scenes in their new order, put back where the scenes were in the item list (other items keep their places).
+  let k = 0;
+  const items = m.items.map(i => i.kind === 'segment' ? order[k++] : i);
+  let next: MovieManifest = { ...m, items };
+  // The first scene of a group never continues what now stands before it.
+  const head = next.items.find(i => i.id === group[0])!;
+  if (head.continuous) next = reviseItem(next, head.id, { continuous: false }, true);
+  if (referenceMode) next = { ...next, items: next.items.map(i => i.kind === 'segment' && i.state === 'done' && Math.abs((before.get(i.id) ?? 0) - (after.get(i.id) ?? 0)) > 1e-6 ? { ...i, state: 'stale' as const } : i) };
+  const all = order.map(i => i.id);
+  if (next.items.some(i => i.id === 'final')) next = reviseItem(next, 'final', { deps: all }, true);
+  // The film is joined in scene order: a made film (and what was built from it) is outdated even when its dependency list already matched.
+  const stale = new Set(['final', ...downstream(next, 'final')]);
+  return { ...next, items: next.items.map(i => stale.has(i.id) && i.state === 'done' ? { ...i, state: 'stale' as const } : i) };
 }
 /** Replaces a scene's inputs (empty parts dropped); a change is a new revision and stales what was built from the scene. */
 export function setSceneInputs(m: MovieManifest, id: string, inputs: SceneInputs): MovieManifest {
@@ -454,6 +671,12 @@ export function setShotLoras(m: MovieManifest, id: string, loras: readonly Movie
   return reviseItem(m, id, { loras: clean.length ? clean : undefined });
 }
 const hasKind = (m: MovieManifest, kind: MovieItemKind) => m.items.find(i => i.kind === kind);
+/** Whether the film gets music (*Add music to the film* in step 1). Off — also for movies from before the switch — means no track is made or mixed. */
+export const musicOn = (m: MovieManifest): boolean => !!hasKind(m, 'music')?.enabled;
+/** The lyrics that are actually sung: only for a song (`vocals`); instrumental music never sends the kept lyrics. */
+export const sungLyrics = (item: MovieItem | undefined): string => item?.vocals ? item.lyrics?.trim() ?? '' : '';
+/** A track Movie Maker generated itself (not a file you chose): it is made again when its settings changed. */
+export const generatedTrack = (item: MovieItem | undefined): boolean => !!item?.file && item.revisions.some(r => r.result?.outputId === item.file);
 /** Adds the score item (film + music → scored film) once the movie has both a final item and a music item. */
 function ensureScore(m: MovieManifest): MovieManifest {
   const final = m.items.find(i => i.id === 'final'), music = hasKind(m, 'music');
@@ -464,7 +687,8 @@ function ensureScore(m: MovieManifest): MovieManifest {
 export function setMusicFile(m: MovieManifest, path: string | null): MovieManifest {
   let next = m;
   if (!hasKind(next, 'music')) next = { ...next, items: [...next.items, newItem('music', 'music', 'Music', ['brief'])] };
-  next = reviseItem(next, hasKind(next, 'music')!.id, { file: path ?? undefined }, true);
+  // Choosing a track is asking for music: the film gets it (switched on); removing it leaves the switch as it is.
+  next = reviseItem(next, hasKind(next, 'music')!.id, { file: path ?? undefined, ...(path ? { enabled: true as const } : {}) }, true);
   return ensureScore(next);
 }
 /** Changes mix settings (clamped to the limits); the scored film becomes outdated. Needs the score item. */
@@ -481,11 +705,11 @@ export function setMix(m: MovieManifest, patch: Partial<MovieMix>): MovieManifes
   };
   return reviseItem(m, score.id, { mix }, true);
 }
-/** Records a finished result on the current revision and marks the item done. */
+/** Records a finished result on the current revision and marks the item done (a *Remake* mark is fulfilled by it). */
 export function completeItem(m: MovieManifest, id: string, result: MovieResult): MovieManifest {
   const cur = m.items.find(i => i.id === id);
   const before = cur?.revisions.find(r => r.n === cur.revision)?.result?.outputId;
-  const next = replaceItem(m, id, i => ({ ...i, state: 'done', revisions: i.revisions.map(r => r.n === i.revision ? { ...r, result } : r) }));
+  const next = replaceItem(m, id, ({ remake: _r, ...i }) => ({ ...i, state: 'done', revisions: i.revisions.map(r => r.n === i.revision ? { ...r, result } : r) }));
   // A remade item (a new clip for the same text) outdates what was built from the old one, e.g. the stitched film.
   if (before === undefined || before === result.outputId) return next;
   const stale = new Set(downstream(next, id));

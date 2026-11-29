@@ -5,7 +5,7 @@
 import { assemblyPlan } from './movieAssemble.ts';
 import { chainHandoff, chainOf } from './movieChainRun.ts';
 import { chains } from './movieChains.ts';
-import type { MovieItemState, MovieManifest, MovieMix } from './movieManifest.ts';
+import { generatedTrack, musicOn, sungLyrics, type MovieItemState, type MovieManifest, type MovieMix } from './movieManifest.ts';
 import { shotHandoff, type ShotEnv } from './movieSegments.ts';
 
 export type MovieStep =
@@ -30,7 +30,8 @@ export function nextMovieStep(m: MovieManifest, caps: MovieRunCaps): MovieStep {
   if (!scenes.length) return { kind: 'blocked', why: 'noScenes' };
   const failed = scenes.find(s => s.state === 'failed');
   if (failed) return { kind: 'blocked', why: 'failed', id: failed.id };
-  const todo = scenes.find(s => s.state !== 'done');
+  // Not made, outdated, or a made scene switched to *Remake*.
+  const todo = scenes.find(s => s.state !== 'done' || s.remake);
   if (todo) {
     const chain = chains(m).find(c => c.ids.includes(todo.id));
     return { kind: 'scene', id: chain?.ids[0] ?? todo.id, chain: !!chain && chain.ids.length > 1 };
@@ -40,8 +41,9 @@ export function nextMovieStep(m: MovieManifest, caps: MovieRunCaps): MovieStep {
     if (!caps.canStitch) return { kind: 'blocked', why: 'noFilmRecipe' };
     return assemblyPlan(m).ok ? { kind: 'film' } : { kind: 'blocked', why: 'failed' };
   }
-  const music = m.items.find(i => i.kind === 'music'), score = m.items.find(i => i.kind === 'score');
-  if (music && !music.file && music.text.trim()) {
+  // Music only when *Add music to the film* is on; a generated track whose settings changed since is made again (a chosen file is kept).
+  const music = musicOn(m) ? m.items.find(i => i.kind === 'music') : undefined, score = m.items.find(i => i.kind === 'score');
+  if (music && (!music.file || (generatedTrack(music) && music.state !== 'done')) && music.text.trim()) {
     if (music.state === 'failed') return { kind: 'blocked', why: 'failed', id: music.id };
     return caps.musicModel ? { kind: 'music' } : { kind: 'blocked', why: 'noMusicModel' };
   }
@@ -228,7 +230,7 @@ export function canApplySceneStep(
 const musicSig = (m: MovieManifest, seconds: number, modelPath: string): string => {
   const mu = m.items.find(i => i.kind === 'music');
   return JSON.stringify(mu ? {
-    file: mu.file ?? null, text: mu.text, preset: mu.preset ?? null, lyrics: mu.lyrics ?? null,
+    file: mu.file ?? null, text: mu.text, preset: mu.preset ?? null, lyrics: sungLyrics(mu) || null, vocals: !!mu.vocals, enabled: !!mu.enabled,
     bpm: mu.bpm ?? null, language: mu.language ?? null, loras: mu.loras ?? [],
     renderSource: m.render?.source ?? 'movie', modelPath, seconds,
   } : null);

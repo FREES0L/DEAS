@@ -36,7 +36,11 @@ test('JSON is pulled out of fenced or chatty answers, and garbage is refused', (
   assert.deepEqual(extractJson('{"a":2}'), { a: 2 });
   assert.throws(() => extractJson('no json'), /no JSON/);
   assert.throws(() => extractJson('{"a":'), /no JSON|not valid/);
-  assert.deepEqual(parsePlannerAnswer('{', base(), limits).errors.length, 1);
+  assert.ok(parsePlannerAnswer('{', base(), limits).errors.length >= 1);
+  // A small model's broken brackets are repaired: closers in the wrong order, a missing last brace, trailing commas.
+  assert.deepEqual(extractJson('{"a":[{"b":1}]]'), { a: [{ b: 1 }] });
+  assert.deepEqual(extractJson('{"s":[{"t":"x"},{"t":"y"}]'), { s: [{ t: 'x' }, { t: 'y' }] });
+  assert.deepEqual(extractJson('{"s":[1,2,],"q":"a } ] b",}'), { s: [1, 2], q: 'a } ] b' });
 });
 
 test('a valid suggestion passes; invalid ones are rejected with specific errors', () => {
@@ -44,8 +48,12 @@ test('a valid suggestion passes; invalid ones are rejected with specific errors'
   const ok = checkPlan(good(), m, limits);
   assert.deepEqual([ok.errors, ok.warnings, ok.plan!.segments.length], [[], [], 3]);
   const bad = (f: (p: StoryPlan) => void) => { const p = good(); f(p); return checkPlan(p, m, limits).errors.join(' | '); };
-  assert.match(bad(p => { p.segments[1].seconds = 30; }), /outside 5–15s/);
-  assert.match(bad(p => { p.segments[1].seconds = 7.25; }), /multiple of 0.1s/);
+  // A wrong length is put on the grid with a warning instead of refusing the plan.
+  const snap = (v: number) => { const p = good(); p.segments[1].seconds = v; const c = checkPlan(p, m, limits); return [c.errors.length, c.plan?.segments[1].seconds, c.warnings.join(' ')] as const; };
+  assert.deepEqual(snap(30).slice(0, 2), [0, 15]);
+  assert.match(snap(30)[2], /Segment 2: 30 s became 15 s \(MiniMax H3 takes 5–15 s in 0.1 s steps\)/);
+  assert.deepEqual(snap(7.25).slice(0, 2), [0, 7.3]);
+  assert.deepEqual(snap(2).slice(0, 2), [0, 5]);
   assert.match(bad(p => { p.segments[0].continuous = true; }), /Segment 1 cannot continue/);
   assert.match(bad(p => { p.segments[0].dialogue = [{ speaker: '', line: 'hi' }]; }), /speaker name/);
   assert.match(bad(p => { p.segments[0].prompt = ' '; }), /"prompt" must be text/);
@@ -113,10 +121,14 @@ test('a suggestion never drops a scene holding inputs; locked scenes, revisions 
 
 test('the suggestion sets up the music bed style when there is no track or own text yet', () => {
   const plan = { ...good(), music: 'slow warm piano and strings, no vocals' };
-  const c = checkPlan({ ...good(), music: { style: '  slow warm piano and strings, no vocals ' } }, base(), limits);
+  const on = withMusic(base(), { enabled: true });
+  const c = checkPlan({ ...good(), music: { style: '  slow warm piano and strings, no vocals ' } }, on, limits);
   assert.equal(c.plan!.music, 'slow warm piano and strings, no vocals');
-  assert.match(plannerRequest(base(), limits, 'suggest').system, /"music.style" describes an instrumental music bed/);
-  assert.doesNotMatch(plannerRequest(base(), limits, 'write').system, /music/);
+  assert.match(plannerRequest(on, limits, 'suggest').system, /"music.style" describes an instrumental music bed/);
+  assert.doesNotMatch(plannerRequest(on, limits, 'write').system, /music/);
+  // Music is optional: with *Add music to the film* off the planner is not asked for any and an answer's music is not taken.
+  assert.doesNotMatch(plannerRequest(base(), limits, 'suggest').system, /music/);
+  assert.equal(checkPlan({ ...good(), music: { style: 'x' } }, base(), limits).plan!.music, undefined);
   const out = applyPlan(base(), plan);
   assert.equal(out.items.find(i => i.kind === 'music')!.text, 'slow warm piano and strings, no vocals');
   assert.equal(planDiff(base(), plan).music, 'set');
@@ -124,7 +136,7 @@ test('the suggestion sets up the music bed style when there is no track or own t
   const own = { ...out, items: out.items.map(i => i.kind === 'music' ? { ...i, text: 'my text' } : i) };
   assert.equal(applyPlan(own, { ...plan, music: 'other' }).items.find(i => i.kind === 'music')!.text, 'my text');
   assert.equal(planDiff(own, plan).music, 'kept');
-  assert.match(checkPlan({ ...good(), music: { style: 5 } }, base(), limits).warnings[0], /music.style/);
+  assert.match(checkPlan({ ...good(), music: { style: 5 } }, on, limits).warnings[0], /music.style/);
 });
 
 test('a locked story keeps its text and new scenes get fresh ids before the film', () => {
@@ -205,7 +217,7 @@ test('media the user placed are binding: the request says so, the plan cannot mo
   m = assignMedia(m, '/p/anna.png', ['seg-2'], 'reference').movie;
   assert.match(plannerRequest(m, limits, 'suggest').user, /m1\. picture \(no description\) \(already placed by the user in scene 2; keep it there, do not place it\)/);
   const c = checkPlan({ lore: 'L', segments: [{ title: 'A', prompt: 'x', seconds: 5, continuous: false, inputs: [{ media: 'm1', role: 'reference' }] }, { title: 'B', prompt: 'y', seconds: 5, continuous: false }] }, m, limits);
-  assert.match(c.warnings.join(' '), /m1 is placed by you; the plan's placement is ignored/);
+  assert.doesNotMatch(c.warnings.join(' '), /m1/, 'the user\'s own placement is kept without a report');
   assert.deepEqual(c.plan!.segments.map(s => s.inputs), [[{ media: 1, role: 'reference' }], [{ media: 1, role: 'reference' }]], 'only the Auto sound is placed by the fallback');
   const out = applyPlan(m, c.plan!);
   assert.deepEqual(out.items.filter(i => i.kind === 'segment').map(i => i.inputs?.refs?.map(r => r.path)), [['/p/rain.wav'], ['/p/anna.png', '/p/rain.wav']], 'the user\'s picture stays in scene 2, the sound joins it');
@@ -217,21 +229,24 @@ import { newItem, type MovieItem } from '../src/lib/movieManifest.ts';
 const withMusic = (m: MovieManifest, music: Partial<MovieItem>): MovieManifest => ({ ...m, items: [...m.items, { ...newItem('music', 'music', 'Music', ['brief']), ...music }] });
 
 test('the planner asks for an instrumental bed with a tempo; lyrics only when the movie asks for a song, and a chosen style is kept', () => {
-  let r = plannerRequest(base(), limits);
+  let r = plannerRequest(withMusic(base(), { enabled: true }), limits);
   assert.match(r.system, /"music"\?: \{"style": string, "bpm"\?: number\}/);
   assert.match(r.system, /instrumental music bed/);
   assert.doesNotMatch(r.system, /"lyrics"/);
-  r = plannerRequest(withMusic(base(), { text: 'noir jazz, instrumental', vocals: true, language: 'de' }), limits);
+  r = plannerRequest(withMusic(base(), { enabled: true, text: 'noir jazz, instrumental', vocals: true, language: 'de' }), limits);
   assert.match(r.system, /"lyrics": string/);
-  assert.match(r.system, /short song lyrics in German with section tags/);
+  assert.match(r.system, /song lyrics in German with section tags like \[Verse\] and \[Chorus\], at most about 70 sung words/);
+  assert.match(r.system, /never the word "instrumental" when lyrics are wanted/);
+  // The track is always as long as the film: a legacy separate track length is ignored.
+  assert.doesNotMatch(plannerRequest(withMusic(base(), { enabled: true, trackSeconds: 9 }), limits).system, /about 9 s/);
   assert.match(r.system, /The music style is chosen by the user: "noir jazz, instrumental"\. Repeat it unchanged in "music.style" and write the lyrics for it\./);
   // Lyrics in an answer are only taken when they were asked for; a tempo out of ACE-Step's range is a warning.
   const answer = { ...good(), music: { style: 'synthwave', bpm: 112.4, lyrics: '[Verse]\nNeon rain' } };
-  const sung = checkPlan(answer, withMusic(base(), { vocals: true }), limits);
+  const sung = checkPlan(answer, withMusic(base(), { enabled: true, vocals: true }), limits);
   assert.deepEqual([sung.plan?.music, sung.plan?.musicBpm, sung.plan?.musicLyrics], ['synthwave', 112, '[Verse]\nNeon rain']);
-  const plain = checkPlan(answer, base(), limits);
+  const plain = checkPlan(answer, withMusic(base(), { enabled: true }), limits);
   assert.deepEqual([plain.plan?.music, plain.plan?.musicLyrics], ['synthwave', undefined]);
-  const fast = checkPlan({ ...good(), music: { style: 'x', bpm: 900 } }, base(), limits);
+  const fast = checkPlan({ ...good(), music: { style: 'x', bpm: 900 } }, withMusic(base(), { enabled: true }), limits);
   assert.ok(fast.plan && fast.plan.musicBpm === undefined && fast.warnings.some(w => /music.bpm/.test(w)));
 });
 
@@ -269,7 +284,7 @@ test('the proposal lists every scene with its status, the scene it replaces, rem
 });
 
 test('the music-only request sends the story and scenes, never media; its answer fills empty fields unless replace', () => {
-  const m = withMusic(applyPlan(base(), good()), { vocals: true, lyrics: 'mine' });
+  const m = withMusic(applyPlan(base(), good()), { enabled: true, vocals: true, lyrics: 'mine' });
   const r = musicRequest(m);
   assert.match(r.system, /film composer/);
   assert.match(r.user, /Story:\nAnna chases Ben\./);
@@ -284,4 +299,39 @@ test('the music-only request sends the story and scenes, never media; its answer
   assert.equal(replaced.lyrics, '[Verse] new');
   assert.deepEqual(parseMusicAnswer('{"music": {}}', m).errors[0], 'The answer has no usable music.');
   assert.match(parseMusicAnswer('nope', m).errors[0], /no JSON object/);
+});
+
+test('a new suggested plan places again what the previous plan placed, follows a changed media order, and keeps the user\'s own placements unless asked', async () => {
+  const { addMedia, assignMedia, addScene, moveMedia, placedByUser, manifestProblem, completeItem } = await import('../src/lib/movieManifest.ts');
+  const { withoutPlanPlacements } = await import('../src/lib/movieStory.ts');
+  let m = addMedia(base(), [{ path: '/p/a.png', media: 'image' }, { path: '/p/b.png', media: 'image' }]);
+  const plan = (inputs: [string, string]): StoryPlan => ({ lore: 'L', segments: [
+    { title: 'One', prompt: 'x', seconds: 5, continuous: false, dialogue: [], inputs: [{ media: Number(inputs[0].slice(1)) - 1, role: 'reference' }] },
+    { title: 'Two', prompt: 'y', seconds: 5, continuous: false, dialogue: [], inputs: [{ media: Number(inputs[1].slice(1)) - 1, role: 'reference' }] },
+  ] });
+  m = applyPlan(m, plan(['m1', 'm2']), { replan: true });
+  const refs = (x: MovieManifest) => x.items.filter(i => i.kind === 'segment').map(i => i.inputs?.refs?.map(r => r.path));
+  assert.deepEqual(refs(m), [['/p/a.png'], ['/p/b.png']]);
+  assert.deepEqual(m.media!.map(x => x.placedBy), ['plan', 'plan']);
+  assert.equal(manifestProblem(m), undefined);
+  assert.deepEqual(placedByUser(m, '/p/a.png'), [], 'a plan placement does not bind the next plan');
+  // The user swaps the media order; the planner sees nothing pinned, and the next plan moves them.
+  m = moveMedia(m, '/p/b.png', 0);
+  assert.doesNotMatch(plannerRequest(withoutPlanPlacements(m, { replan: true }), limits, 'suggest').user, /already placed/);
+  const again = applyPlan(m, plan(['m1', 'm2']), { replan: true });
+  assert.deepEqual(refs(again), [['/p/b.png'], ['/p/a.png']], 'the old placements left and the new ones follow the new order');
+  // A placement the user made is binding: it stays and is not marked as the plan's …
+  let mine = assignMedia(m, '/p/a.png', ['seg-1'], 'reference').movie;
+  assert.equal(mine.media!.find(x => x.path === '/p/a.png')!.placedBy, undefined);
+  const kept = applyPlan(mine, plan(['m1', 'm1']), { replan: true });
+  assert.ok(refs(kept)[0]!.includes('/p/a.png'));
+  // … unless "Place my media again" gives it back to the planner.
+  const view = withoutPlanPlacements(mine, { replan: true, rePlaceMine: true });
+  assert.deepEqual(placedByUser(view, '/p/a.png'), []);
+  const moved = applyPlan(mine, plan(['m1', 'm2']), { replan: true, rePlaceMine: true });
+  assert.deepEqual(refs(moved), [['/p/b.png'], ['/p/a.png']]);
+  // Made scenes keep their media.
+  mine = completeItem(mine, 'seg-1', { outputId: '/out/1.mp4' });
+  const made = applyPlan(mine, plan(['m1', 'm2']), { replan: true, rePlaceMine: true });
+  assert.deepEqual(refs(made)[0], ['/p/a.png']);
 });

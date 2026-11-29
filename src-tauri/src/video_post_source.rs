@@ -172,6 +172,7 @@ mod tests {
             audio_streams: 1,
             subtitle_streams: 0,
             blockers: vec![],
+            join_blockers: vec![],
             timing_verified: false,
             processing_ready: false,
         }

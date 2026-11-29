@@ -5,7 +5,8 @@ export interface LlmConfig { provider: LlmProvider; baseUrl: string; apiKey?: st
 export interface LlmModelRef { id: string; provider: LlmProvider }
 export interface LlmModel extends LlmModelRef { name: string }
 export interface LlmModels { models: LlmModel[]; warnings: string[] }
-export interface LlmRequest { model: LlmModelRef; system: string; prompt: string; maxTokens: number; temperature: number }
+/** `contextTokens`: the window the request needs (4096, 8192, 16384 or 32768); absent = 4096. `json`: the answer must be one JSON object (Ollama and the local runner constrain decoding). */
+export interface LlmRequest { model: LlmModelRef; system: string; prompt: string; maxTokens: number; temperature: number; contextTokens?: number; json?: boolean }
 export interface LlmResult { text: string; backend: LlmProvider }
 export const defaultLlmConfig: LlmConfig = { provider: 'local', baseUrl: 'http://127.0.0.1:11434' };
 

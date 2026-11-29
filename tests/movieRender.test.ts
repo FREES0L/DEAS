@@ -40,15 +40,16 @@ test('the movie\'s Steps/CFG belong to the default model; a scene with another m
   assert.deepEqual(shotSampling(m, shot('seg-1'), 'minimax-h3', turbo.name, turbo.name)?.steps, 8);
 });
 
-test('canvas: the movie\'s resolution choice on its aspect, exactly as Generate computes it; Generate\'s own settings hand over only the aspect', () => {
+test('canvas: the movie\'s resolution choice on its aspect, exactly as Generate computes it; a legacy Generate source is read as the movie\'s own', () => {
   const m = film();
   assert.deepEqual(movieRender(m), { source: 'movie', resolution: 'model' });
   assert.deepEqual(renderCanvas(m, 'minimax-h3'), { size: { width: 1152, height: 672 } });
   assert.deepEqual(renderCanvas(setRender(m, { resolution: '720p' }), 'minimax-h3'), { size: { width: 1248, height: 736 } });
   assert.deepEqual(movieSize('9:16', '1080p', 'minimax-h3'), { width: 1088, height: 1888 });
   assert.deepEqual(renderCanvas(setBrief(setRender(m, { resolution: '720p' }), { aspect: 'auto' }), 'minimax-h3'), { aspect: 'auto', resolution: '720p' });
-  assert.deepEqual(renderCanvas(setRender(m, { source: 'generate', resolution: '720p' }), 'minimax-h3'), { aspect: '16:9' });
-  assert.deepEqual(renderSampling(setRender(m, { source: 'generate' }), undefined, 'minimax-h3', turbo.name, turbo.name), {});
+  // Since 0.3.58 resolution, Steps and CFG are always the movie's own: an older movie saved with Generate's settings uses them too.
+  assert.deepEqual(renderCanvas(setRender(m, { source: 'generate', resolution: '720p' }), 'minimax-h3'), { size: { width: 1248, height: 736 } });
+  assert.deepEqual(renderSampling(setRender(m, { source: 'generate' }), undefined, 'minimax-h3', turbo.name, turbo.name), { sampling: { steps: 8, cfg: 1, sampler: 'res_multistep', scheduler: 'simple' } });
   // Every offered choice gives a canvas on H3's 32-px grid.
   for (const r of MOVIE_RESOLUTIONS) { const s = movieSize('16:9', r, 'minimax-h3'); assert.ok(!s || (s.width % 32 === 0 && s.height % 32 === 0), r); }
   assert.equal(movieSize('16:9', 'fixed', 'minimax-h3'), undefined);
@@ -64,8 +65,8 @@ test('shot and chain hand-overs carry the canvas and the sampling of the model t
   assert.ok('handoff' in chain);
   if ('handoff' in chain) assert.deepEqual([chain.handoff.model.name, chain.handoff.sampling?.steps, chain.handoff.sampling?.cfg], [base.name, 30, 3]);
   m = setRender(m, { source: 'generate' });
-  const plain = shotHandoff(m, 'seg-1', turbo, true, src, env);
-  assert.ok('handoff' in plain && plain.handoff.sampling === undefined && plain.handoff.size === undefined && plain.handoff.aspect === '16:9');
+  const legacy = shotHandoff(m, 'seg-1', turbo, true, src, env);
+  assert.ok('handoff' in legacy && legacy.handoff.sampling?.steps === 8 && legacy.handoff.size?.width === 1152, 'a legacy Generate source hands over the movie\'s own values');
 });
 
 test('render settings and shot sampling are validated, clamped, and a shot\'s own values make a made shot outdated', () => {

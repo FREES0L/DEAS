@@ -1,11 +1,15 @@
 import { invoke } from '@tauri-apps/api/core';
 import { discoverLlmModels, generateLlm, type LlmConfig, type LlmModel, type LlmModelRef } from './llm';
 import type { MovieManifest, SegmentLimits } from './movieManifest';
-import { musicRequest, parseMusicAnswer, parsePlannerAnswer, plannerRequest, type MusicCheck, type PlanCheck, type PlanMode } from './movieStory';
+import { musicRequest, parseMusicAnswer, plannerRequest, type MusicCheck, type PlanMode } from './movieStory';
+import { answerTokens, inputChars, outlineMusicRequest, outlineRequest, parseOutline, parseReview, parseScene, reviewRequest, sceneRequest, type ContinuityIssue, type Outline, type OutlineCheck, type SceneCheck, type SceneContext, type WrittenScene } from './moviePlanSteps';
 
-/** The planner's request must fit a 4096-token window together with its answer; refuse a longer brief instead of silently truncating it. */
-export const PLANNER_MAX_CHARS = 6000;
-export type MovieNotice = 'plan-remote' | 'plan-failed' | 'plan-invalid' | 'plan-applied' | 'join-blocked' | 'join-failed' | 'join-done' | 'join-cancelled' | 'submission-stale';
+/** Answer budgets of the stepped planner: the outline holds short beats only, the music its style and lyrics. */
+const OUTLINE_TOKENS = 4095, MUSIC_TOKENS = 2048;
+/** Request characters the outline / music step may use with this context window. */
+export const outlineBudget = (context: number) => inputChars(context, answerTokens(context, OUTLINE_TOKENS));
+export const musicBudget = (context: number) => inputChars(context, answerTokens(context, MUSIC_TOKENS));
+export type MovieNotice = 'plan-remote' | 'plan-failed' | 'plan-invalid' | 'plan-applied' | 'join-blocked' | 'join-failed' | 'join-done' | 'join-cancelled' | 'join-fallback' | 'submission-stale';
 const note = (operation: MovieNotice) => void invoke('native_logs_movie_notice', { operation }).catch(() => undefined);
 export const logMovieNotice = note;
 
@@ -25,14 +29,55 @@ export function plannerPayload(m: MovieManifest, limits: SegmentLimits, mode: Pl
   const r = plannerRequest(m, limits, mode);
   return { ...r, chars: r.system.length + r.user.length };
 }
-/** One explicit completion with the chosen model, parsed and validated; throws only when the request itself failed. */
-export async function requestPlan(root: string, model: LlmModelRef, m: MovieManifest, limits: SegmentLimits, mode: PlanMode = 'suggest'): Promise<PlanCheck> {
-  const r = plannerRequest(m, limits, mode);
+/** Step 1 of the stepped planner: the outline (bible, cast sheet, one beat per scene), sized for `context`. */
+export async function requestOutline(root: string, model: LlmModelRef, m: MovieManifest, limits: SegmentLimits, mode: PlanMode, context: number): Promise<OutlineCheck> {
+  const r = outlineRequest(m, limits, mode);
+  let check: OutlineCheck = { errors: [], warnings: [] };
+  // An unusable outline is asked once more with what was wrong (small models sometimes break the JSON or a rule).
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const prompt = attempt === 0 ? r.user : `${r.user}\n\nYour previous answer could not be used: ${check.errors.slice(0, 6).join(' ')} Answer again with the JSON object only.`;
+    let text: string;
+    try { text = (await generateLlm(root, { model: { id: model.id, provider: model.provider }, system: r.system, prompt, maxTokens: answerTokens(context, OUTLINE_TOKENS), temperature: 0.4, contextTokens: context, json: true })).text; }
+    catch (e) { note('plan-failed'); throw e; }
+    check = parseOutline(text, m, limits, mode);
+    if (check.outline) return check;
+  }
+  note('plan-invalid');
+  return check;
+}
+/** Step 2: one scene in full. An unusable answer is asked once more (with what was wrong) before it counts as failed. */
+export async function requestScene(root: string, model: LlmModelRef, c: SceneContext, context: number): Promise<SceneCheck> {
+  const r = sceneRequest(c, context);
+  let last: SceneCheck = { errors: [] };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const prompt = attempt === 0 ? r.user : `${r.user}\n\nYour previous answer could not be used: ${last.errors.join(' ')} Answer again with the JSON object only.`;
+    let text: string;
+    try { text = (await generateLlm(root, { model: { id: model.id, provider: model.provider }, system: r.system, prompt, maxTokens: r.maxTokens, temperature: 0.5, contextTokens: context, json: true })).text; }
+    catch (e) { note('plan-failed'); throw e; }
+    last = parseScene(text, r.promptMax);
+    if (last.scene) return last;
+  }
+  note('plan-invalid');
+  return last;
+}
+/** Step 3: one continuity review over scenes `from`..`to`; an unusable answer yields no issues and the reason (the plan still goes on). */
+export async function requestReview(root: string, model: LlmModelRef, o: Outline, written: readonly (WrittenScene | null)[], from: number, to: number, context: number): Promise<{ issues: ContinuityIssue[]; errors: string[] }> {
+  const r = reviewRequest(o, written, from, to);
   let text: string;
-  try { text = (await generateLlm(root, { model: { id: model.id, provider: model.provider }, system: r.system, prompt: r.user, maxTokens: 4095, temperature: 0.4 })).text; }
+  try { text = (await generateLlm(root, { model: { id: model.id, provider: model.provider }, system: r.system, prompt: r.user, maxTokens: answerTokens(context, r.maxTokens), temperature: 0.2, contextTokens: context, json: true })).text; }
   catch (e) { note('plan-failed'); throw e; }
-  const check = parsePlannerAnswer(text, m, limits, mode);
-  if (!check.plan) note('plan-invalid');
+  const res = parseReview(text, from, to);
+  if (res.errors.length) note('plan-invalid');
+  return res;
+}
+/** Step 4: the music of a stepped plan (style, tempo and — when asked for — lyrics following the scenes). */
+export async function requestOutlineMusic(root: string, model: LlmModelRef, m: MovieManifest, o: Outline, context: number): Promise<MusicCheck> {
+  const r = outlineMusicRequest(m, o);
+  let text: string;
+  try { text = (await generateLlm(root, { model: { id: model.id, provider: model.provider }, system: r.system, prompt: r.user, maxTokens: answerTokens(context, MUSIC_TOKENS), temperature: 0.6, contextTokens: context, json: true })).text; }
+  catch (e) { note('plan-failed'); throw e; }
+  const check = parseMusicAnswer(text, m);
+  if (!check.music) note('plan-invalid');
   return check;
 }
 /** Size of the music-only request, for the disclosure and the length bound. */
@@ -41,10 +86,10 @@ export function musicPayload(m: MovieManifest) {
   return { ...r, chars: r.system.length + r.user.length };
 }
 /** One explicit completion for the music only (style, tempo and — when asked for — lyrics), parsed and validated. */
-export async function requestMusic(root: string, model: LlmModelRef, m: MovieManifest): Promise<MusicCheck> {
+export async function requestMusic(root: string, model: LlmModelRef, m: MovieManifest, context?: number): Promise<MusicCheck> {
   const r = musicRequest(m);
   let text: string;
-  try { text = (await generateLlm(root, { model: { id: model.id, provider: model.provider }, system: r.system, prompt: r.user, maxTokens: 2048, temperature: 0.6 })).text; }
+  try { text = (await generateLlm(root, { model: { id: model.id, provider: model.provider }, system: r.system, prompt: r.user, maxTokens: context ? answerTokens(context, MUSIC_TOKENS) : 2048, temperature: 0.6, ...(context ? { contextTokens: context } : {}), json: true })).text; }
   catch (e) { note('plan-failed'); throw e; }
   const check = parseMusicAnswer(text, m);
   if (!check.music) note('plan-invalid');

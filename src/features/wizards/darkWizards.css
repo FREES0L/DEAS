@@ -63,7 +63,7 @@
 .movie-card.is-selected { outline: 2px solid var(--blue); outline-offset: -2px; }
 .movie-card-main { display: grid; width: 100%; padding: 0; border: 0; background: none; text-align: left; color: inherit; }
 .movie-card-placeholder { width: 100%; height: 100%; display: grid; place-items: center; font-size: 1.4rem; }
-.movie-card-flags { position: absolute; right: .45rem; top: .45rem; display: flex; gap: 3px; }
+.movie-card-flags { position: absolute; right: .45rem; top: 2.1rem; display: flex; gap: 3px; }
 .movie-flag { padding: .1rem .3rem; border-radius: .3rem; font-size: .65rem; background: var(--panel); }
 .movie-card-rename-button { position: absolute; right: 4px; bottom: 4px; }
 .movie-card-rename { position: absolute; left: 6px; right: 6px; bottom: 6px; }
@@ -138,4 +138,90 @@
 .movie-idea-head :is(input, select), .movie-music-row :is(input, select) { height: 32px; box-sizing: border-box; }
 .movie-check { display: inline-flex; align-items: center; gap: 6px; }
 .movie-check input { width: auto; margin: 0; }
-.movie-card-remove { position: absolute; left: 4px; top: 4px; }
+.movie-card-remove { position: absolute; right: 4px; top: 4px; }
+/* Reordering: where a dragged medium or scene would land. */
+.movie-media-card.is-drop-target, .movie-media-added-item.is-drop-target { outline: 2px dashed var(--blue); outline-offset: -2px; }
+.movie-card.is-drop-before { box-shadow: inset 4px 0 0 var(--blue); }
+.movie-card.is-drop-after { box-shadow: inset -4px 0 0 var(--blue); }
+.movie-card-main, .movie-media-main, .movie-media-added-main { touch-action: none; }
+/* The media overlay's list of what is already in the movie. */
+.movie-media-added { display: grid; gap: 6px; margin-top: 12px; min-width: 0; }
+.movie-media-added-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 40vh; overflow: auto; }
+.movie-media-added-item { position: relative; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px; }
+.movie-media-added-main { display: grid; grid-template-columns: 1.6em 48px minmax(0, 1fr); align-items: center; gap: 8px; text-align: left; min-width: 0; }
+.movie-media-added-art { width: 48px; height: 36px; overflow: hidden; display: grid; }
+.movie-media-added-art img, .movie-media-added-art video { width: 100%; height: 100%; object-fit: cover; }
+/* The stepped plan's outline. */
+.movie-outline-scenes { margin: 0; padding-left: 1.6em; display: grid; gap: 4px; max-height: 50vh; overflow: auto; }
+.movie-outline-cast { margin: 4px 0 0; padding-left: 1.2em; }
+.movie-media-added-item .movie-media-remove { position: static; }
+/* 0.3.58: every Movie Maker text button has the same height (the shared skin's paddings differ between action and ghost buttons). */
+.movie-maker :is(.action-button, .forge-ghost):not(.movie-icon-button) { min-height: 32px; padding-block: 0; padding-inline: 12px; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; line-height: 1.2; }
+/* Checkboxes and radios sit left of their text, never stretched like text inputs. */
+.movie-maker :is(input[type="checkbox"], input[type="radio"]) { width: auto; margin: 0; padding: 0; flex: none; }
+.movie-maker label:has(> :is(input[type="checkbox"], input[type="radio"])) { display: flex; align-items: center; justify-content: flex-start; gap: 6px; text-align: left; }
+/* One remove glyph for scene cards, media cards and the media overlay list: same size, opaque theme background. */
+.movie-x { display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; padding: 0; border-radius: .4rem; border: 1px solid var(--line-strong); background: var(--panel); color: var(--chalk); font-size: .8rem; line-height: 1; cursor: pointer; }
+.movie-x:hover:not(:disabled) { border-color: var(--blue); }
+.movie-x:disabled { opacity: .5; cursor: not-allowed; }
+/* *Keep in every scene*: a compact, prominent box right under the medium. */
+.movie-media-everywhere { display: grid; gap: 2px; padding: 6px 10px; border: 1px solid var(--blue); border-left-width: 4px; border-radius: 6px; background: rgb(var(--blue-rgb) / 0.08); }
+.movie-media-everywhere .forge-note { font-size: 11px; line-height: 1.35; }
+.movie-media-use > label { justify-self: start; }
+/* Music: the switch, the instrumental/song choice, and notes directly under the field they belong to. */
+.movie-music-switch { font-size: .85rem; }
+.movie-music-kind { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 4px 10px 6px; border: 1px solid var(--line); border-radius: 6px; }
+.movie-music-kind > legend { padding: 0 4px; }
+.movie-music-kind > label, .movie-media-everywhere > label { font-size: 12px; }
+.movie-field-with-note { display: grid; gap: 4px; align-content: start; min-width: 0; }
+/* Film length and Scenes on one line, the hint under them. */
+.movie-plan-wanted { display: grid; gap: 4px; }
+.movie-inline-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.movie-inline-fields > .forge-field { flex: 0 0 auto; }
+/* The finished film in step 4. */
+.movie-result { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: 6px; }
+.movie-result .movie-player video { max-height: 40vh; }
+/* 0.3.59: text fields in the movie panels behave like Generate's prompt field — a fixed starting height of a few lines, then
+   scrolling, and a corner handle to make them taller (the detached-editor skin makes its one textarea fill the window; not here). */
+.wb-prompt-overlay.movie-panel textarea { flex: none; box-sizing: border-box; width: 100%; height: calc(1.4em * 4 + 18px); min-height: calc(1.4em * 2 + 18px); max-height: 60vh; margin: 0; padding: 8px 10px; border: 1px solid rgb(var(--ink-rgb) / 0.125); border-radius: 4px; background: var(--field); font-size: 13px; line-height: 1.4; resize: vertical; overflow-y: auto; }
+.wb-prompt-overlay.movie-panel textarea[data-movie-seg-prompt] { height: calc(1.4em * 7 + 18px); }
+/* Open a medium and see its settings: the preview stays compact so the note, Use in and As fit without scrolling. */
+.movie-panel.is-media .movie-player :is(img, video) { max-height: 30vh; }
+.movie-panel-more { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 2; padding: 4px 14px; border-radius: 999px; border: 1px solid var(--blue); background: var(--panel); color: var(--chalk); font-size: 12px; box-shadow: 0 4px 14px rgb(var(--shadow-rgb) / 0.5); cursor: pointer; }
+.movie-panel-body { padding-bottom: 40px; }
+/* A reference medium's Prompt Forge options: what to take from it and, for characters, People & order. */
+.movie-media-director { display: grid; gap: 6px; }
+.movie-media-director input[type="text"] { width: 100%; box-sizing: border-box; }
+.movie-media-director .people-box-picture { width: min(100%, 22rem); margin-inline: auto; }
+.movie-media-director .wb-ref-actions { flex-wrap: wrap; gap: 4px; }
+.movie-media-director .wb-ref-actions button:not(.wb-dock-action) { min-width: 1.9rem; height: 1.9rem; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: .4rem; background: var(--raised); color: var(--chalk); }
+.movie-media-director .wb-ref-actions button[aria-pressed="true"] { background: var(--ok-soft); border-color: var(--ok); }
+.movie-media-director .forge-people label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+/* 0.3.60: the label on a medium's card, and several media picked for one setting. */
+.movie-media-chip { justify-self: start; max-width: 100%; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.movie-media-chip.is-missing { border-color: var(--copper); color: var(--copper); }
+.movie-media-pick { position: absolute; left: 6px; top: 6px; z-index: 1; display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: .4rem; border: 1px solid var(--line-strong); background: var(--panel); cursor: pointer; }
+.movie-media-card .library-family-badge { left: 2.4rem; }
+.movie-media-card.is-picked { outline: 2px solid var(--ok); outline-offset: -2px; }
+.movie-media-bulk { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 8px 10px; border: 1px solid var(--ok); border-left-width: 4px; border-radius: 6px; background: rgb(var(--ok-rgb, 80 160 120) / 0.06); }
+.movie-media-bulk-count { align-self: center; }
+.movie-media-bulk > .forge-field { flex: 0 1 12rem; min-width: 9rem; }
+.movie-media-bulk-take { display: flex; align-items: flex-end; gap: 6px; flex: 1 1 18rem; }
+.movie-media-bulk-take > .forge-field { flex: 1; }
+.movie-media-bulk-note { flex-basis: 100%; }
+/* 0.3.61: Keep / Remake switch under a made scene's card. */
+.movie-timeline > li:not(.movie-boundary) { display: flex; flex-direction: column; gap: 4px; }
+.movie-remake-switch { display: flex; width: 100%; padding: 2px; gap: 2px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--field); color: var(--muted); font-size: .72rem; cursor: pointer; }
+.movie-remake-option { flex: 1; padding: 2px 6px; border-radius: 999px; text-align: center; white-space: nowrap; }
+.movie-remake-switch:not(.is-remake) .is-keep { background: var(--ok-soft); color: var(--chalk); }
+.movie-remake-switch.is-remake { border-color: var(--copper); }
+.movie-remake-switch.is-remake .is-remake { background: rgb(var(--copper-rgb) / 0.3); color: var(--chalk); }
+.movie-remake-switch:hover:not(:disabled) { border-color: var(--blue); }
+.movie-remake-switch:disabled { opacity: .5; cursor: not-allowed; }
+.movie-card.is-remake { border-top-color: var(--copper); }
+/* What Movie Maker is working on: in its header (kept in view while scrolling) and on its wizard entry. Static, no animation. */
+.movie-maker > .movie-head { position: sticky; top: -18px; z-index: 5; margin-top: -18px; padding-block: 18px 6px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.movie-working { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border: 1px solid var(--ok); border-radius: 999px; background: var(--ok-soft); color: var(--chalk); font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.movie-working-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.wizards-pick .movie-working { justify-self: start; margin-top: 4px; }
+.movie-forge { display: grid; gap: 4px; padding: 6px 10px; border: 1px solid var(--line); border-left: 3px solid var(--copper); border-radius: 6px; }

@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { completeItem, newMovie, setBrief, setMix, setMusicFile } from './movieManifest';
 import { applyPlan } from './movieStory';
-import { mixPlan, recordScore } from './movieMusic';
+import { MUSIC_FAMILIES, isRestrictedMusicFamily, lyricsFit, musicHandoff, musicSeconds, recordGeneratedMusic, setMusicFields, setMusicLoras, setMusicOn, setMusicPrompt, styleText, mixPlan, recordScore } from './movieMusic';
 
 const film = (done: boolean) => {
   let m = applyPlan(setBrief(newMovie('m', 'F'), { story: 's' }), { lore: 'l', segments: [{ title: 'A', prompt: 'a', seconds: 5, continuous: false, dialogue: [] }] });
@@ -28,8 +28,6 @@ it('the scored film is recorded on the score item', () => {
   expect(() => recordScore(newMovie('x', 'x'), { path: '/p', seconds: 1, ducked: false })).toThrow(/no score/);
 });
 
-import { MUSIC_FAMILIES, isRestrictedMusicFamily, musicHandoff, musicSeconds, recordGeneratedMusic, setMusicLoras, setMusicPrompt } from './movieMusic';
-
 it('the bed is as long as the made film, else the planned shots, else the target', () => {
   const planned = film(false);
   expect(musicSeconds(planned)).toBe(5);
@@ -44,7 +42,7 @@ it('the hand-over is an instrumental text-to-music draft from the music prompt, 
   expect(musicHandoff(film(true), model, true)).toEqual({ blocked: 'wizards.movie.music.needPrompt' });
   const m = setMusicPrompt(film(true), '  calm piano  ');
   const r = musicHandoff(m, model, false);
-  expect(r).toEqual({ handoff: { wizard: 'movie', strategy: 'music', pipeline: 't2m', source: 'movie', model, positive: '', run: false, music: { style: 'calm piano', lyrics: '', seconds: 5 }, loras: [] } });
+  expect(r).toEqual({ handoff: { wizard: 'movie', strategy: 'music', pipeline: 't2m', source: 'movie', model, positive: '', run: false, music: { style: 'instrumental, calm piano', lyrics: '', seconds: 5 }, loras: [] } });
   expect(setMusicPrompt(m, '  calm piano  ')).toBe(m); // unchanged text is not a new revision
   expect(setMusicPrompt(newMovie('x', 'x'), 'a').items.map(i => i.id)).toEqual(['brief', 'music']);
   expect(MUSIC_FAMILIES[0]).toBe('ace-step-1-5-turbo');
@@ -78,7 +76,6 @@ it('a generated track becomes the music file and result, makes the scored film o
   expect(recordGeneratedMusic(newMovie('x', 'x'), { state: 'failed' }).items.length).toBe(1);
 });
 
-import { setMusicFields } from './movieMusic';
 import { MUSIC_PRESETS } from './musicPresets';
 import { manifestProblem } from './movieManifest';
 
@@ -86,10 +83,10 @@ it('a preset rides in the model\'s dialect; lyrics, tempo and language go along 
   const p = MUSIC_PRESETS.find(x => x.id === 'noir-jazz')!;
   let m = setMusicFields(setMusicPrompt(film(true), p.ace), { preset: p.id, bpm: p.bpm });
   const yue = musicHandoff(m, { name: 'yue2.safetensors', path: '/m/y', family: 'yue2' }, false);
-  expect('handoff' in yue && yue.handoff.music).toEqual({ style: p.yue2, lyrics: '', seconds: 5 }); // YuE2 has no tempo control
+  expect('handoff' in yue && yue.handoff.music).toEqual({ style: p.yue2, lyrics: '', seconds: 5 }); // YuE2 has no tempo control; the preset's own Instrumental/no vocals cue is kept as it is
   m = setMusicFields(m, { lyrics: '  [Verse]\nRain on the window  ', language: 'de', vocals: true });
   const ace = musicHandoff(m, { name: 'ace.safetensors', path: '/m/ace', family: 'ace-step-1-5-turbo' }, true, undefined, true);
-  expect('handoff' in ace && ace.handoff.music).toEqual({ style: p.ace, lyrics: '[Verse]\nRain on the window', seconds: 5, bpm: 85, language: 'de' });
+  expect('handoff' in ace && ace.handoff.music).toEqual({ style: p.ace.replace(', instrumental', ''), lyrics: '[Verse]\nRain on the window', seconds: 5, bpm: 85, language: 'de' }); // with lyrics the "instrumental" tag of the preset text is dropped
   expect('handoff' in ace && ace.handoff.sampling).toEqual({ steps: 8, cfg: 1, sampler: 'euler', scheduler: 'simple' });
   const xl = musicHandoff(m, { name: 'ace-xl.safetensors', path: '/m/xl', family: 'ace-step-1-5-xl-base' }, true, undefined, true);
   expect('handoff' in xl && xl.handoff.sampling).toEqual({ steps: 50, cfg: 6, sampler: 'euler', scheduler: 'simple' });
@@ -107,4 +104,66 @@ it('music settings are cleaned: empty clears, tempo clamped and whole, the music
   expect([mu.bpm, mu.lyrics, mu.vocals]).toEqual([undefined, undefined, undefined]);
   expect(setMusicFields(m, { lyrics: '' })).toBe(m);
   expect(manifestProblem(m)).toBeUndefined();
+});
+
+it('the style sent to the model always matches the lyrics: no "instrumental" with lyrics, none without; the track is as long as the film', () => {
+  let m = setMusicPrompt(newMovie('x', 'x'), 'hybrid action score, driving drums');
+  // No lyrics: the model is told plainly that no voice is wanted, even if the style text forgot to say so.
+  expect(styleText(m, 'ace-step-1-5-turbo')).toBe('instrumental, hybrid action score, driving drums');
+  m = setMusicFields(m, { lyrics: '[Verse]\nShe whispers low', vocals: true });
+  expect(styleText(m, 'ace-step-1-5-turbo')).toBe('hybrid action score, driving drums');
+  m = setMusicPrompt(m, 'epic trailer music, instrumental, massive percussion');
+  expect(styleText(m, 'ace-step-1-5-turbo')).toBe('epic trailer music, massive percussion');
+  m = setMusicFields(m, { lyrics: '' });
+  // Without lyrics a cue that is already there is left where it stands - and only one is needed, wherever that is.
+  expect(styleText(m, 'ace-step-1-5-turbo')).toBe('epic trailer music, instrumental, massive percussion');
+  expect(styleText(setMusicPrompt(m, 'epic trailer music, massive percussion'), 'ace-step-1-5-turbo')).toBe('instrumental, epic trailer music, massive percussion');
+  expect(styleText(setMusicPrompt(m, 'epic trailer music, massive percussion, no vocals'), 'ace-step-1-5-turbo')).toBe('epic trailer music, massive percussion, no vocals');
+  m = setMusicPrompt(m, 'instrumental');
+  expect(styleText(m, 'ace-step-1-5-turbo')).toBe('instrumental');
+  // The hand-over carries the matched style, so what the panel shows and what ACE-Step sings cannot drift apart.
+  const r = musicHandoff(m, { name: 'a', path: '/a', family: 'ace-step-1-5-turbo' }, true);
+  expect('handoff' in r && r.handoff.music?.style).toBe('instrumental');
+  // Track length: always the film's (the scenes here; a legacy separate track length is ignored).
+  const withScene = applyPlan(setBrief(m, { story: 's' }), { lore: 'l', segments: [{ title: 'A', prompt: 'a', seconds: 8, continuous: false, dialogue: [] }] });
+  expect(musicSeconds(withScene)).toBe(8);
+  expect(musicSeconds({ ...withScene, items: withScene.items.map(i => i.kind === 'music' ? { ...i, trackSeconds: 90 } : i) })).toBe(8);
+  expect(musicSeconds({ ...newMovie('w', 'w'), wanted: { seconds: 21 } })).toBe(21); // no scenes yet: the film length asked for
+  // Lyrics that cannot be sung in the film's time are reported, with the number of words that fit.
+  const sung = setMusicFields(withScene, { lyrics: Array.from({ length: 46 }, (_, n) => `word${n}`).join(' '), bpm: 140, vocals: true });
+  const fit = lyricsFit(sung)!;
+  expect([fit.key, fit.words, fit.seconds, fit.fits]).toEqual(['long', 46, 8, 22]); // at 140 BPM about 2.8 words fit in a second
+  expect(lyricsFit(withScene)).toBeUndefined();
+  expect(lyricsFit(m)).toBeUndefined();
+});
+
+it('music is optional (off by default) and either instrumental or a song: instrumental never sends the kept lyrics', () => {
+  let m = setMusicPrompt(newMovie('x', 'x'), 'warm piano');
+  expect(m.items.find(i => i.kind === 'music')!.enabled).toBeUndefined();
+  m = setMusicOn(m, true);
+  expect(m.items.find(i => i.kind === 'music')!.enabled).toBe(true);
+  expect(manifestProblem(m)).toBeUndefined();
+  m = setMusicFields(m, { lyrics: '[Verse]\nLa la', vocals: true });
+  const sent = (x: typeof m) => { const r = musicHandoff(x, { name: 'a', path: '/a', family: 'ace-step-1-5-turbo' }, true); return 'handoff' in r ? [r.handoff.music?.style, r.handoff.music?.lyrics] : r; };
+  expect(sent(m)).toEqual(['warm piano', '[Verse]\nLa la']);
+  m = setMusicFields(m, { vocals: false });
+  expect(sent(m)).toEqual(['instrumental, warm piano', '']);
+  expect(m.items.find(i => i.kind === 'music')!.lyrics).toBe('[Verse]\nLa la'); // kept for later
+  expect(lyricsFit(m)).toBeUndefined();
+  m = setMusicOn(m, false);
+  expect(m.items.find(i => i.kind === 'music')!.enabled).toBeUndefined();
+  // Lyrics written before the choice existed were sung: switching music on makes such a movie a song.
+  const legacy = { ...m, items: m.items.map(i => i.kind === 'music' ? { ...i, vocals: undefined } : i) };
+  expect(setMusicOn(legacy, true).items.find(i => i.kind === 'music')!.vocals).toBe(true);
+  // A chosen track is asking for music.
+  expect(setMusicFile(newMovie('y', 'y'), '/m.wav').items.find(i => i.kind === 'music')!.enabled).toBe(true);
+});
+
+it('changing what is sent makes a generated track outdated; a chosen file is never touched', () => {
+  let m = setMusicOn(setMusicPrompt(newMovie('x', 'x'), 'warm piano'), true);
+  m = recordGeneratedMusic(m, { state: 'succeeded', picture: { path: '/out/track.flac', audio: true } });
+  expect(m.items.find(i => i.kind === 'music')!.state).toBe('done');
+  expect(setMusicFields(m, { vocals: true }).items.find(i => i.kind === 'music')!.state).toBe('planned');
+  expect(setMusicFields(m, { bpm: 90 }).items.find(i => i.kind === 'music')!.state).toBe('planned');
+  expect(setMusicFields(m, { preset: 'cinematic-trailer' }).items.find(i => i.kind === 'music')!.state).toBe('done'); // the preset mark is not sent
 });

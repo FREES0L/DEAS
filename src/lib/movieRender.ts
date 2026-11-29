@@ -4,7 +4,7 @@
  *   and per model the starting Steps/CFG/sampler/scheduler from family data, including a declared variant (a turbo merge samples
  *   differently from the base model). The movie's Steps/CFG override the default model's values; a scene with its own model uses that
  *   model's values unless the scene sets its own. Everything is computed here and shown before it is handed over.
- * - `generate`: Generate's own settings for the model (resolution and sampling as Generate shows them); only the aspect is handed over.
+ * - `generate` (legacy, before 0.3.58): Generate's own settings; now read as `movie` (see `movieRender`).
  * Pure: no React, no IPC.
  */
 import families from '../families/builtin.json' with { type: 'json' };
@@ -17,7 +17,11 @@ const familyData = (id: string) => (families as FamilyData[]).find(f => f.id ===
 /** Generate's resolution choices a movie can use (no fixed size, no custom megapixels). */
 export const MOVIE_RESOLUTIONS: readonly string[] = ['model', ...Object.keys(resolutions)];
 export const RENDER_DEFAULT: Required<Pick<MovieRender, 'source' | 'resolution'>> = { source: 'movie', resolution: 'model' };
-export const movieRender = (m: MovieManifest) => ({ ...RENDER_DEFAULT, ...m.render });
+/**
+ * The movie's render settings. Since 0.3.58 a movie always uses its own resolution, Steps and CFG (always shown in step 1): a saved
+ * `source: 'generate'` from an older movie is read as `movie`, so what is shown is what every scene is made with.
+ */
+export const movieRender = (m: MovieManifest) => ({ ...RENDER_DEFAULT, ...m.render, source: 'movie' as const });
 
 /** The variant of a family a file name declares (family data `variants[].fileMatch`, whole words of the lower-cased name). */
 export function modelVariant(familyId: string, fileName: string): { id: string; evidence?: string } | undefined {
@@ -51,19 +55,16 @@ export function movieSize(aspect: string, resolution: string, familyId: string):
   return validCanvas(size) && size.width % grid === 0 && size.height % grid === 0 ? size : undefined;
 }
 /**
- * What a shot hands over for its canvas: a fixed size (movie source, fixed aspect), Generate's auto aspect with the movie's resolution
- * choice (movie source, auto), or only the aspect (Generate source: Generate keeps its own resolution).
+ * What a shot hands over for its canvas: a fixed size (fixed aspect), or Generate's auto aspect with the movie's resolution choice (auto).
  */
 export function renderCanvas(m: MovieManifest, familyId: string): { size: Size } | { aspect: string; resolution?: string } | Record<string, never> {
   const r = movieRender(m);
-  if (r.source === 'generate') return { aspect: m.aspect };
   if (m.aspect === 'auto') return { aspect: 'auto', resolution: r.resolution };
   const size = movieSize(m.aspect, r.resolution, familyId);
   return size ? { size } : {};
 }
-/** The sampling a shot hands over: none from Generate's source (Generate keeps its own). */
+/** The sampling a shot hands over: the movie's Steps/CFG (or the shot's own) with the model's sampler and scheduler. */
 export function renderSampling(m: MovieManifest, shot: MovieItem | undefined, familyId: string, modelName: string, defaultModelName: string): { sampling: Sampling } | Record<string, never> {
-  if (movieRender(m).source === 'generate') return {};
   const s = shotSampling(m, shot, familyId, modelName, defaultModelName);
   return s ? { sampling: s } : {};
 }

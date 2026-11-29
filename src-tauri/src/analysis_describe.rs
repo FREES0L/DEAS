@@ -46,6 +46,10 @@ const MAX_CAST: usize = 25;
 const MAX_LOOK: usize = 14;
 const MAX_TAGS: usize = 200;
 const MAX_IMAGE: usize = 24 << 20;
+/// Movie Maker's short description: one or two plain sentences a film planner can read many of at once.
+const BRIEF_SYSTEM: &str = "You look at one picture for a film planner. Answer in plain text only, without headings, lists or quotes.";
+const BRIEF_QUESTION: &str = "Describe this picture in one or two sentences, at most 40 words: who or what it shows, the look that identifies it (face, hair, clothing, colours, materials or setting), and end with whether it is best used as a character, a place, an object or a style reference.";
+const BRIEF_TOKENS: u32 = 160;
 const TIMEOUT: Duration = Duration::from_secs(900);
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -439,6 +443,7 @@ impl Sampling {
     }
 }
 
+#[allow(clippy::too_many_arguments)] // the brief flag rides along the shared path
 pub async fn describe(
     root: &Path,
     model: &str,
@@ -447,6 +452,7 @@ pub async fn describe(
     sampling: Sampling,
     stop: &AtomicBool,
     emit: &mut (dyn FnMut(DescribeEvent) + Send),
+    brief: bool,
 ) -> Result<Reading, String> {
     if model.trim().is_empty() {
         return Err("ANALYSIS_DESCRIBE: No model is selected. Pick one in the Model list, or set up an LLM under Backend → LLM.".into());
@@ -466,6 +472,9 @@ pub async fn describe(
         );
     }
     let config = crate::llm::read(root).map_err(|e| format!("ANALYSIS_DESCRIBE: {e}"))?;
+    if brief {
+        return describe_brief(&config, model, image, sampling, stop, emit).await;
+    }
     let dir = data_dir(root);
     let load_dir = dir.clone();
     let (instructions, forge) = tokio::task::spawn_blocking(move || {
@@ -565,6 +574,86 @@ pub async fn describe(
     ))
 }
 
+/// The short description (Movie Maker's media notes): same model, image and sampling path as Describe, a fixed short question, no
+/// tagger, cast list or section parsing — the whole answer is the description.
+async fn describe_brief(
+    config: &crate::llm::LlmConfig,
+    model: &str,
+    image: &str,
+    sampling: Sampling,
+    stop: &AtomicBool,
+    emit: &mut (dyn FnMut(DescribeEvent) + Send),
+) -> Result<Reading, String> {
+    if config.provider == Provider::Ollama && ollama_cannot_see(config, model).await {
+        return Err(format!("ANALYSIS_DESCRIBE: {model} {NO_VISION}"));
+    }
+    emit(DescribeEvent::Started { cast: vec![] });
+    let messages = vec![
+        json!({ "role": "system", "content": BRIEF_SYSTEM }),
+        chat::user_with_images(
+            BRIEF_QUESTION,
+            &[image.to_string()],
+            config.provider == Provider::Ollama,
+        ),
+    ];
+    let mut on_text = |piece: &str| {
+        emit(DescribeEvent::Text {
+            text: piece.to_string(),
+        })
+    };
+    let reply = chat::stream_round(
+        chat::Round {
+            config,
+            model,
+            messages: &messages,
+            tools: None,
+            temperature: Some(sampling.temperature),
+            top_p: None,
+            presence_penalty: (sampling.presence_penalty > 0.0)
+                .then_some(sampling.presence_penalty),
+            max_tokens: Some(BRIEF_TOKENS),
+            timeout: TIMEOUT,
+        },
+        &mut on_text,
+        stop,
+    )
+    .await
+    .map_err(|e| vision_error(model, e))?;
+    let stopped = stop.load(std::sync::atomic::Ordering::Relaxed);
+    let text = brief_text(&reply.content);
+    if text.is_empty() && !stopped {
+        return Err(format!("ANALYSIS_DESCRIBE: {model} returned no description. If it is not a vision model, pick one that can see pictures."));
+    }
+    Ok(Reading {
+        text: text.clone(),
+        description: text,
+        characters: vec![],
+        suggested: vec![],
+        unknown: vec![],
+        doubtful: String::new(),
+        cast: vec![],
+        stopped,
+    })
+}
+/// One paragraph without markdown emphasis, headings or a leading label, collapsed whitespace.
+pub(crate) fn brief_text(raw: &str) -> String {
+    let flat = raw
+        .lines()
+        .map(|l| l.trim().trim_start_matches('#').trim())
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace("**", "")
+        .replace("__", "");
+    let flat = flat
+        .strip_prefix("Description:")
+        .unwrap_or(&flat)
+        .trim()
+        .trim_matches('"')
+        .trim();
+    flat.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)] // Tauri commands take their IPC arguments flat.
 pub async fn native_analysis_describe(
@@ -576,6 +665,7 @@ pub async fn native_analysis_describe(
     presence_penalty: Option<f64>,
     request_id: String,
     on_event: tauri::ipc::Channel<DescribeEvent>,
+    brief: Option<bool>,
 ) -> Result<Reading, String> {
     let root = PathBuf::from(&root);
     if !root.is_dir() {
@@ -593,7 +683,17 @@ pub async fn native_analysis_describe(
         let _ = on_event.send(e);
     };
     let sampling = Sampling::from(temperature, presence_penalty);
-    let out = describe(&root, &model, &image, tags, sampling, &flag, &mut emit).await;
+    let out = describe(
+        &root,
+        &model,
+        &image,
+        tags,
+        sampling,
+        &flag,
+        &mut emit,
+        brief.unwrap_or(false),
+    )
+    .await;
     stop_flags()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -619,6 +719,19 @@ pub fn native_analysis_describe_cancel(request_id: String) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_brief_answer_is_one_plain_paragraph() {
+        assert_eq!(
+            brief_text("## Description:\n**A red-haired knight** in silver armour,\n\n  a character reference.\n"),
+            "A red-haired knight in silver armour, a character reference."
+        );
+        assert_eq!(
+            brief_text("\"A rainy neon street.\""),
+            "A rainy neon street."
+        );
+        assert_eq!(brief_text("  \n "), "");
+    }
 
     #[test]
     fn the_bundled_cast_list_names_frierens_cast() {

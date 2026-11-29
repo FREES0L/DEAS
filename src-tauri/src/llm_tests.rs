@@ -30,6 +30,8 @@ fn request() -> LlmRequest {
         prompt: "Prompt fixture".into(),
         max_tokens: 32,
         temperature: 0.2,
+        context_tokens: None,
+        json: false,
     }
 }
 fn config(provider: Provider, url: String) -> LlmConfig {
@@ -185,6 +187,16 @@ fn validates_requests_and_local_model_without_token_estimates() {
         bad.max_tokens = tokens;
         assert!(validate_request(&bad).is_err());
     }
+    for context in [Some(1024), Some(5000), Some(65536)] {
+        let mut bad = request();
+        bad.context_tokens = context;
+        assert!(validate_request(&bad).is_err(), "{context:?}");
+    }
+    for context in CONTEXTS {
+        let mut good = request();
+        good.context_tokens = Some(context);
+        assert!(validate_request(&good).is_ok());
+    }
     for text in [" ".to_string(), "\0".into(), "a".repeat(MAX_INPUT + 1)] {
         let mut bad = request();
         bad.prompt = text;
@@ -235,6 +247,7 @@ async fn actual_http_chat_payloads_and_prefixes() {
         assert_eq!(payload["messages"][0]["content"], request().system);
         assert_eq!(payload["messages"][1]["content"], request().prompt);
         assert_eq!(payload["stream"], false);
+        assert!(payload.get("format").is_none() && payload.get("response_format").is_none());
         if provider == Provider::Ollama {
             assert_eq!(payload["options"]["num_ctx"], 4096);
             assert_eq!(payload["options"]["num_predict"], 32);
@@ -242,6 +255,29 @@ async fn actual_http_chat_payloads_and_prefixes() {
             assert_eq!(payload["think"], false);
         } else {
             assert_eq!(payload["max_tokens"], 32);
+        }
+    }
+}
+#[tokio::test]
+async fn a_json_request_asks_ollama_for_json_and_leaves_openai_compatible_servers_alone() {
+    for provider in [Provider::Ollama, Provider::Openai] {
+        let body = if provider == Provider::Ollama {
+            json!({"message":{"role":"assistant","content":"{}"},"done":true})
+        } else {
+            json!({"choices":[{"message":{"role":"assistant","content":"{}"}}]})
+        };
+        let (url, server) = http_fixture(200, serde_json::to_vec(&body).unwrap(), "");
+        let cfg = config(provider, format!("{url}/v1"));
+        let mut req = request();
+        req.json = true;
+        req.context_tokens = Some(8192);
+        remote(&cfg, &req, Duration::from_secs(5)).await.unwrap();
+        let (_, payload) = server.join().unwrap();
+        if provider == Provider::Ollama {
+            assert_eq!(payload["format"], "json");
+            assert_eq!(payload["options"]["num_ctx"], 8192);
+        } else {
+            assert!(payload.get("format").is_none() && payload.get("response_format").is_none());
         }
     }
 }
@@ -516,7 +552,24 @@ with tempfile.TemporaryDirectory() as folder:
     assert calls[1]['messages'] == [{{'role':'system','content':'S'}},{{'role':'user','content':'P'}}]
     assert calls[1]['stream'] is False and calls[1]['max_tokens'] == 32
     assert calls[-1] == 'closed'
-    for field, value in [('maxTokens',0),('maxTokens',4096),('temperature',float('nan')),('prompt',' '),('prompt','\0')]:
+    assert 'response_format' not in calls[1]
+    calls.clear()
+    assert ns['generate']({{'modelPath':path, 'request':dict(payload['request'], json=True)}}) == {{'text':'fixture text'}}
+    assert calls[1]['response_format'] == {{'type':'json_object'}}
+    calls.clear()
+    wide = {{'modelPath':path, 'request':dict(payload['request'], contextTokens=16384)}}
+    assert ns['generate'](wide) == {{'text':'fixture text'}}
+    assert calls[0]['n_ctx'] == 16384, 'a CPU run takes the asked window'
+    calls.clear()
+    class Small(Fixture):
+        def __init__(self, **kwargs):
+            if kwargs['n_ctx'] > 8192: calls.append(('refused', kwargs['n_ctx'])); raise ValueError('no memory')
+            Fixture.__init__(self, **kwargs)
+    sys.modules['llama_cpp'] = types.SimpleNamespace(Llama=Small, llama_supports_gpu_offload=lambda: False)
+    assert ns['generate']({{'modelPath':path, 'request':dict(payload['request'], contextTokens=32768)}}) == {{'text':'fixture text'}}
+    assert calls[:3] == [('refused', 32768), ('refused', 16384), {{'model_path':path,'n_ctx':8192,'n_gpu_layers':0,'verbose':False}}], calls
+    sys.modules['llama_cpp'] = types.SimpleNamespace(Llama=Fixture, llama_supports_gpu_offload=lambda: False)
+    for field, value in [('maxTokens',0),('maxTokens',4096),('temperature',float('nan')),('prompt',' '),('prompt','\0'),('contextTokens',5000),('contextTokens','8192')]:
         bad = {{'modelPath':path, 'request':dict(payload['request'])}}
         bad['request'][field] = value
         try: ns['generate'](bad)
@@ -633,6 +686,8 @@ async fn live_gguf_smoke() {
         prompt: "Write one short image prompt describing a red apple on a wooden table.".into(),
         max_tokens: 32,
         temperature: 0.0,
+        context_tokens: None,
+        json: false,
     };
     let start = std::time::Instant::now();
     let result = generate(root, &cfg, &req).await.unwrap();

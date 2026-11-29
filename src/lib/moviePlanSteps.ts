@@ -1,0 +1,451 @@
+/**
+ * Movie Maker planning in steps: instead of one request that has to hold the whole film, the planner is asked several small questions —
+ * an outline (story bible, visual style, cast sheet, one short beat and a deliberate transition per scene), then every scene on its own
+ * (its full prompt, entry/exit and dialogue, up to MiniMax H3's prompt length) knowing the story so far, how the previous scene was
+ * written and ends, how it is joined to its neighbours (seamless / cut / blend) and what comes next, then a continuity review that has
+ * scenes with real breaks rewritten, then the music. Each request only carries what that step needs and is sized for the chosen
+ * context window, so the film's total text is no longer bounded by one request. Nothing here sends anything; `movieStoryRun.ts` does.
+ */
+import { MOVIE_LIMITS, mediaRoleText, type MovieItem, type MovieManifest, type SegmentLimits } from './movieManifest.ts';
+import { checkPlan, extractJson, musicSchema, musicInstructions, promptLimit, type PlanCheck, type PlanMode, type PlannedInput, type PlannedSegment, type StoryPlan } from './movieStory.ts';
+
+/** Context windows the planner can ask for (the native side accepts exactly these). */
+export const CONTEXT_CHOICES = [4096, 8192, 16384, 32768] as const;
+export type PlannerContext = typeof CONTEXT_CHOICES[number];
+export const DEFAULT_CONTEXT: PlannerContext = 8192;
+/** A conservative token estimate for planning text (English runs about 4 characters a token; this leaves room for other languages). */
+export const tokensOf = (chars: number) => Math.ceil(chars / 3);
+const MARGIN = 256;
+/** The answer budget of a step: half the window at most, never more than the native 4095 cap. */
+export const answerTokens = (context: number, wanted: number) => Math.max(256, Math.min(4095, wanted, Math.floor(context / 2)));
+/** Characters of request text that fit beside an answer of `answer` tokens. */
+export const inputChars = (context: number, answer: number) => Math.max(0, (context - answer - MARGIN) * 3);
+
+export interface CastEntry { name: string; look: string }
+/** The approved outline: the plan with one short beat per scene as its prompt, the visual style every scene shares and the cast sheet. */
+export interface Outline { plan: StoryPlan; cast: CastEntry[]; style?: string }
+export interface OutlineCheck { outline?: Outline; errors: string[]; warnings: string[] }
+/** What one scene step returns: the scene's full text. */
+export interface WrittenScene { prompt: string; entry?: string; exit?: string; dialogue: PlannedSegment['dialogue'] }
+export interface SceneCheck { scene?: WrittenScene; errors: string[] }
+/** How the film goes into a scene: the first scene has none. */
+export type Transition = 'first' | 'seamless' | 'cut' | 'blend';
+
+const NOTE_CHARS = 300;
+const BEAT_CHARS = 300;
+const STYLE_CHARS = 300;
+const clip = (s: string, n: number) => s.length > n ? `${s.slice(0, Math.max(0, n - 1)).trimEnd()}…` : s;
+const clean = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim();
+const segs = (m: MovieManifest) => m.items.filter(i => i.kind === 'segment');
+const mediaWord = (k: string) => k === 'image' ? 'picture' : k === 'video' ? 'clip' : 'sound';
+/** The transition into planned scene `n` (seamless / blend / cut; the first scene has none). */
+export const transitionOf = (s: Pick<PlannedSegment, 'continuous' | 'blend'> | undefined, n: number): Transition => n === 0 || !s ? 'first' : s.continuous ? 'seamless' : s.blend ? 'blend' : 'cut';
+const itemTransition = (i: MovieItem | undefined, n: number): Transition => n === 0 || !i ? 'first' : i.continuous ? 'seamless' : i.blend ? 'blend' : 'cut';
+const TRANSITION_WORD: Record<Transition, string> = { first: 'opening', seamless: 'seamless (the same take continues, no cut)', cut: 'hard cut', blend: 'crossfade' };
+
+/** What every scene step must keep in mind so the scenes form one film. */
+const CONTINUITY_RULES = [
+  'The film is one ongoing cinematic story, not a set of separate clips. This scene must follow plausibly from what has happened so far and lead into what comes next: cause and effect, the same people with the same looks and clothes, the same objects and places, consistent time of day, weather, light and screen direction, unless the story itself changes them. Do not restart the story, do not re-introduce people the audience already knows, and do not resolve what later scenes still need.',
+  'Write each person\'s look exactly as the cast sheet gives it whenever they are visible, and keep the visual style.',
+].join(' ');
+/** What the transition into this scene means for how it starts. */
+const TRANSITION_IN: Record<Transition, string> = {
+  first: 'This is the opening shot: establish the place, the time, the light and the people the story starts with.',
+  seamless: 'The transition into this scene is SEAMLESS: MiniMax H3 extends the previous clip, so this scene starts on exactly the frame the previous scene ends on — the same place, the same people in the same positions and clothes, the same light and the same camera, with no time jump and no new setup. Describe only what happens next and how the camera keeps moving. "entry" repeats how the previous scene ended.',
+  cut: 'The transition into this scene is a HARD CUT: a new camera setup (another angle, framing or a moment later). Keep everything the audience already knows consistent; make clear in the first sentence where we are and who is there, and let the action continue from what happened before.',
+  blend: 'The transition into this scene is a CROSSFADE: the picture and sound dissolve from the previous scene, which usually means a passage of time, a change of place or a memory. Open on a composition that dissolves well from how the previous scene ends (similar framing, colour or light), and make the time or place change clear.',
+};
+/** What the transition out of this scene means for how it ends. */
+const TRANSITION_OUT: Record<Exclude<Transition, 'first'>, string> = {
+  seamless: 'The next scene continues this shot SEAMLESSLY: end on a stable, clearly described state (who is where, doing what, the light and the camera) that the next scene can continue from, and put it in "exit".',
+  cut: 'The next scene follows after a HARD CUT: end on a clear story beat that leads into it.',
+  blend: 'The next scene follows with a CROSSFADE: end on a calm composition that can dissolve into it.',
+};
+
+// --- what the film should be: length and number of scenes ---------------------------------------------------------------------------
+
+/** The length and scene count a suggested plan aims for: what the user set, else the scenes' current total (30 s for none), scenes automatic. */
+export function wantedFor(m: MovieManifest): { seconds: number; scenes?: number } {
+  const sum = Math.round(segs(m).reduce((a, i) => a + (i.seconds ?? 0), 0) * 1000) / 1000;
+  return { seconds: m.wanted?.seconds ?? (sum > 0 ? sum : 30), ...(m.wanted?.scenes ? { scenes: m.wanted.scenes } : {}) };
+}
+/** Why a length/count cannot be planned with this model's scene limits (each scene min–max s, at most 60 scenes), or undefined. */
+export function wantedFit(w: { seconds: number; scenes?: number }, limits: SegmentLimits): { why: 'short' | 'long' | 'fewScenes' | 'manyScenes'; min: number; max: number } | undefined {
+  const lo = (w.scenes ?? 1) * limits.min, hi = (w.scenes ?? 60) * limits.max;
+  if (w.seconds < lo - 1e-9) return { why: w.scenes ? 'manyScenes' : 'short', min: lo, max: hi };
+  if (w.seconds > hi + 1e-9) return { why: w.scenes ? 'fewScenes' : 'long', min: lo, max: hi };
+  return undefined;
+}
+/** The message key for each reason a length/count cannot be planned. */
+export const WANTED_FIT_KEYS = { short: 'wizards.movie.plan.fit.short', long: 'wizards.movie.plan.fit.long', fewScenes: 'wizards.movie.plan.fit.fewScenes', manyScenes: 'wizards.movie.plan.fit.manyScenes' } as const;
+/**
+ * Scene lengths brought as close to `total` as the grid allows: each scene stays within min–max on the step grid, fixed scenes (made or
+ * locked ones that keep their length) are not changed, and the others are scaled in proportion to what the planner gave.
+ */
+export function fitLengths(seconds: readonly number[], total: number, limits: SegmentLimits, fixed: readonly (number | undefined)[] = []): number[] {
+  const step = limits.step ?? 0.1, uMin = Math.ceil(limits.min / step - 1e-9), uMax = Math.floor(limits.max / step + 1e-9);
+  const units = seconds.map((v, n) => fixed[n] !== undefined ? Math.round(fixed[n]! / step) : Math.min(uMax, Math.max(uMin, Math.round(v / step))));
+  const free = seconds.map((_, n) => fixed[n] === undefined);
+  const fixedUnits = units.reduce((a, u, n) => a + (free[n] ? 0 : u), 0);
+  const freeCount = free.filter(Boolean).length;
+  if (!freeCount) return units.map(u => Math.round(u * step * 1000) / 1000);
+  const want = Math.min(freeCount * uMax, Math.max(freeCount * uMin, Math.round(total / step) - fixedUnits));
+  const given = seconds.reduce((a, v, n) => a + (free[n] ? Math.max(v, step) : 0), 0);
+  const target = seconds.map((v, n) => free[n] ? Math.max(v, step) * want / given : 0);
+  for (let n = 0; n < units.length; n++) if (free[n]) units[n] = Math.min(uMax, Math.max(uMin, Math.round(target[n])));
+  let diff = want - units.reduce((a, u, n) => a + (free[n] ? u : 0), 0);
+  while (diff !== 0) {
+    let best = -1, gap = -Infinity;
+    for (let n = 0; n < units.length; n++) {
+      if (!free[n] || (diff > 0 ? units[n] >= uMax : units[n] <= uMin)) continue;
+      const g = diff > 0 ? target[n] - units[n] : units[n] - target[n];
+      if (g > gap) { gap = g; best = n; }
+    }
+    if (best < 0) break;
+    units[best] += diff > 0 ? 1 : -1; diff += diff > 0 ? -1 : 1;
+  }
+  return units.map(u => Math.round(u * step * 1000) / 1000);
+}
+
+// --- step 1: the outline ----------------------------------------------------------------------------------------------------------
+
+/** The outline request: the idea, short media notes and (writing) the user's scenes in short; the answer holds only short beats. */
+export function outlineRequest(m: MovieManifest, limits: SegmentLimits, mode: PlanMode): { system: string; user: string; chars: number } {
+  const brief = m.items.find(i => i.id === 'brief');
+  const scenes = segs(m), pool = m.media ?? [];
+  const sceneSchema = mode === 'write'
+    ? '{"title": string, "beat": string}'
+    : '{"title": string, "beat": string, "seconds": number, "transition": "cut" | "seamless" | "blend", "inputs"?: [{"media": string, "role": "reference" | "first" | "last"}]}';
+  const system = [
+    'You are a film planner. This is the first of several steps: plan the structure of the film only. Every scene is written out in full later, one at a time, so keep this answer short. Answer with one JSON object only, no prose and no code fence.',
+    `Schema: {"lore": string, "style": string, "cast": [{"name": string, "look": string}], "segments": [${sceneSchema}]}.`,
+    '"lore" is the story bible in at most 250 words: setting, era, tone, chronology. "style" is the one visual style of the whole film in at most 30 words (look, lens, colour, light, era); every scene uses it. "cast" names every recurring person, creature or place once; its "look" is the fixed appearance used in every scene (face, hair, clothing, colours; for a place its look and light) in at most 40 words.',
+    'The segments are the shots of one ongoing cinematic story with a beginning, a middle and an end: every beat follows from the one before (cause and effect), the same people and places carry through, time moves forward plausibly, and the last scene resolves the story. Each segment is one scene/shot; "beat" says in one or two sentences (at most 40 words) what happens and who is in it, using the cast names.',
+    mode === 'write'
+      ? `Plan exactly ${scenes.length} segments, one per given scene, in the given order, keeping what each scene is about and fitting each scene to the transition it already has (seamless = the same take continues in the same place and moment; hard cut = a new camera setup; crossfade = a passage of time or a change of place).`
+      : `Choose each segment's "transition" deliberately: "seamless" when the camera keeps rolling in the same place and moment (one continuous take split into parts, good for an ongoing action or movement), "cut" for a new camera setup — another angle, framing or a short jump within the action, "blend" for a crossfade that shows a passage of time, a change of place or a memory. The first segment's transition is ignored. Each segment is ${limits.min}-${limits.max} seconds in steps of ${limits.step ?? 0.1}; the segments' seconds must add up to the film's length given below${wantedFor(m).scenes ? `, in exactly ${wantedFor(m).scenes} segments` : ''}. Keep the given scenes that have inputs, in order.${pool.length ? ' Every listed medium must appear in "inputs" of the scene(s) it belongs to (its id like "m1"; "reference" for people, places, objects, style, clips and sound; "first"/"last" only for a picture that is the exact opening/closing frame; a scene takes either references or frames, not both). The media are listed in the order the user wants them in the story: unless the story needs otherwise, earlier media belong to earlier scenes.' : ''}${pool.some(x => x.everywhere) ? ' A medium marked IN EVERY SCENE is in every scene as a reference, so no scene uses "first"/"last" frames.' : ''}`,
+  ].join('\n');
+  const user = [
+    `Title: ${m.title}`, `Aspect: ${m.aspect}`, ...(mode === 'suggest' ? (() => { const w = wantedFor(m); return [`Film length: ${w.seconds} s in total`, w.scenes ? `Scenes: exactly ${w.scenes}` : `Scenes: as many as the story needs (each ${limits.min}–${limits.max} s; about ${Math.max(1, Math.round(w.seconds / 6))} for ${w.seconds} s)`]; })() : []), '', 'Story:', brief?.text ?? '',
+    ...(mode === 'suggest' && pool.length ? ['', 'Media:', ...pool.map((x, n) => {
+      const used = scenes.map((s, k) => (s.inputs && [s.inputs.first?.path, s.inputs.last?.path, s.inputs.source?.path, ...(s.inputs.refs ?? []).map(r => r.path)].includes(x.path) ? k + 1 : 0)).filter(Boolean);
+      return `m${n + 1}. ${mediaWord(x.media)}${mediaRoleText(x)}${x.note?.trim() ? ` — ${clip(x.note.trim(), NOTE_CHARS)}` : ' (no description)'}${x.everywhere ? ' (IN EVERY SCENE: the user keeps it in every scene as the main reference; do not place it, and write every scene so it is in it)' : used.length ? ` (already placed by the user in scene ${used.join(', ')}; keep it there, do not place it)` : ''}`;
+    })] : []),
+    ...(scenes.length ? ['', 'Scenes:', ...scenes.map((i, n) => `${n + 1}. ${i.seconds ?? 0}s${n > 0 ? `, ${TRANSITION_WORD[itemTransition(i, n)]}` : ''} — ${clip(i.text.trim() || i.title.trim() || '(no description yet)', BEAT_CHARS)}${i.inputs ? ' — has the user\'s inputs' : ''}`)] : []),
+  ].join('\n');
+  return { system, user, chars: system.length + user.length };
+}
+
+/** Validates an outline answer through the same plan checks (lengths, transitions, media placement) with the beats as prompts. */
+export function checkOutline(raw: unknown, m: MovieManifest, limits: SegmentLimits, mode: PlanMode): OutlineCheck {
+  const o = raw as { lore?: unknown; style?: unknown; cast?: unknown; segments?: unknown } | null;
+  if (!o || typeof o !== 'object') return { errors: ['The outline is not an object.'], warnings: [] };
+  const warnings: string[] = [];
+  const asPlan = { lore: o.lore, segments: Array.isArray(o.segments) ? o.segments.map((s: Record<string, unknown>) => s && typeof s === 'object' ? { ...s, prompt: s.beat ?? s.prompt } : s) : o.segments };
+  const check: PlanCheck = checkPlan(asPlan, m, limits, mode);
+  if (!check.plan) return { errors: check.errors, warnings: check.warnings };
+  const cast: CastEntry[] = [];
+  if (o.cast !== undefined) {
+    if (!Array.isArray(o.cast)) warnings.push('"cast" is not a list; the outline has no cast sheet.');
+    else for (const c of o.cast.slice(0, 40) as Record<string, unknown>[]) {
+      if (typeof c?.name !== 'string' || !clean(c.name) || c.name.length > 80 || typeof c.look !== 'string' || c.look.length > 600) { warnings.push('A cast entry without a usable name and look was left out.'); continue; }
+      if (!cast.some(x => x.name.toLowerCase() === clean(c.name as string).toLowerCase())) cast.push({ name: clean(c.name), look: clean(c.look) });
+    }
+  }
+  const style = typeof o.style === 'string' && clean(o.style) ? clip(clean(o.style).replace(/\s+/g, ' '), STYLE_CHARS) : undefined;
+  let plan = check.plan;
+  if (mode === 'suggest') {
+    // The wanted scene count is a requirement (a wrong one is asked again); the wanted length is reached as closely as the grid allows.
+    const w = wantedFor(m);
+    if (w.scenes && plan.segments.length !== w.scenes) return { errors: [`The outline has ${plan.segments.length} segments; exactly ${w.scenes} were asked for.`], warnings: check.warnings };
+    const old = segs(m), fixed = plan.segments.map((_, n) => old[n] && (old[n].locked || old[n].state === 'done') ? old[n].seconds : undefined);
+    const given = plan.segments.map(x => x.seconds), sum = given.reduce((a, v) => a + v, 0);
+    const fitted = fitLengths(given, w.seconds, limits, fixed), now = Math.round(fitted.reduce((a, v) => a + v, 0) * 1000) / 1000;
+    const changed = fitted.some((v, n) => Math.abs(v - given[n]) > 1e-9);
+    if (changed) plan = { ...plan, segments: plan.segments.map((x, n) => ({ ...x, seconds: fitted[n] })) };
+    if (!changed && Math.abs(now - w.seconds) > 1e-6) warnings.push(`The scenes make ${now} s; ${w.seconds} s cannot be reached with ${plan.segments.length} scene(s) of ${limits.min}–${limits.max} s.`);
+    else if (changed) {
+      warnings.push(Math.abs(now - w.seconds) < 1e-6 ? `Scene lengths adjusted to ${w.seconds} s in total (the planner gave ${Math.round(sum * 1000) / 1000} s).`
+        : `Scene lengths adjusted to ${now} s in total, as close to ${w.seconds} s as the scene limits allow (the planner gave ${Math.round(sum * 1000) / 1000} s).`);
+    }
+  }
+  // In a suggested plan the one length line above says it all; the per-scene grid notes would only repeat it.
+  const notes = mode === 'suggest' ? check.warnings.filter(x => !/ s became .* s \(MiniMax H3 takes/.test(x)) : check.warnings;
+  return { outline: { plan, cast, ...(style ? { style } : {}) }, errors: [], warnings: [...notes, ...warnings] };
+}
+export const parseOutline = (answer: string, m: MovieManifest, limits: SegmentLimits, mode: PlanMode): OutlineCheck => {
+  try { return checkOutline(extractJson(answer), m, limits, mode); } catch (e) { return { errors: [e instanceof Error ? e.message : String(e)], warnings: [] }; }
+};
+/** The story bible as the story item keeps it: the lore, the style line and the cast sheet (later steps and rewrites read it back). */
+export function bibleText(o: Pick<Outline, 'cast' | 'style'> & { plan: Pick<StoryPlan, 'lore'> }): string {
+  const style = o.style ? `\n\nStyle: ${o.style}` : '';
+  const cast = o.cast.length ? `\n\nCast:\n${o.cast.map(c => `- ${c.name}: ${c.look}`).join('\n')}` : '';
+  return `${o.plan.lore}${style}${cast}`.slice(0, MOVIE_LIMITS.text);
+}
+/** Reads a story text back into lore, style line and cast sheet (as `bibleText` wrote it; any other text is all lore). */
+export function parseBible(text: string): { lore: string; style?: string; cast: CastEntry[] } {
+  const castAt = text.search(/\n\nCast:\n/), styleAt = text.search(/\n\nStyle: /);
+  const cut = [castAt, styleAt].filter(n => n >= 0);
+  const lore = (cut.length ? text.slice(0, Math.min(...cut)) : text).trim();
+  const style = styleAt >= 0 ? text.slice(styleAt + 9).split('\n')[0].trim() || undefined : undefined;
+  const cast = castAt >= 0 ? text.slice(castAt + 8).split('\n').map(l => /^- ([^:]{1,80}): (.+)$/.exec(l.trim())).filter((x): x is RegExpExecArray => !!x).map(x => ({ name: x[1].trim(), look: x[2].trim() })) : [];
+  return { lore, ...(style ? { style } : {}), cast };
+}
+
+// --- step 2: one scene at a time ----------------------------------------------------------------------------------------------------
+
+/** What one scene step needs to know: the story so far, its neighbours and how it is joined to them. */
+export interface SceneContext {
+  title: string; aspect: string; lore: string; style?: string; cast: CastEntry[];
+  index: number; total: number;
+  scene: { title: string; beat: string; seconds: number; transition: Transition; inputs: string };
+  /** Beats of the scenes before the previous one, oldest first (cut from the oldest when they do not fit). */
+  storySoFar: { n: number; title: string; beat: string; transition: Transition }[];
+  previous?: { title: string; beat: string; transition: Transition; text?: string; exit?: string };
+  next?: { title: string; beat: string; transition: Exclude<Transition, 'first'>; text?: string; entry?: string };
+  /** Beats after the next scene (where the story is heading). */
+  later: { n: number; title: string; beat: string }[];
+  /** A continuity problem a reviewer found in an earlier version of this scene: the rewrite must fix it. */
+  fix?: string;
+}
+/** The prompt length one scene may use with this answer budget: H3's limit, or less when the window is small. */
+export const scenePromptMax = (answer: number) => Math.max(400, Math.min(promptLimit().maxChars, (answer - 300) * 3));
+/** Room the style prefix takes in the shot text (`withStyle`). */
+const styleRoom = (style?: string) => style ? style.length + 2 : 0;
+
+/** One scene's request. What does not fit the window is cut in this order: older story so far, the lore, the cast of people not in the scene. */
+export function sceneRequest(c: SceneContext, context: number): { system: string; user: string; chars: number; maxTokens: number; promptMax: number } {
+  const maxTokens = answerTokens(context, Math.ceil(promptLimit().maxChars / 3) + 600);
+  const promptMax = scenePromptMax(maxTokens) - styleRoom(c.style);
+  const system = [
+    'You write one scene (one shot) of a film for the MiniMax H3 video model, which makes picture and sound from your text. Answer with one JSON object only, no prose and no code fence.',
+    'Schema: {"prompt": string, "entry"?: string, "exit"?: string, "dialogue"?: [{"speaker": string, "line": string, "delivery"?: string}]}.',
+    '"prompt" describes in the present tense what happens in this scene, every visible person by name with their look from the cast sheet, the place, the light, the camera and the sound. Name every speaker in "dialogue.speaker" exactly as the prompt names that person. "entry"/"exit" say what the frame looks like when the scene starts/ends.',
+    CONTINUITY_RULES,
+    `Prompt, entry, exit and dialogue together stay under ${promptMax} characters. Write only this scene.`,
+  ].join('\n');
+  const t = c.scene.transition;
+  const head = [
+    `Film: ${c.title}`, `Aspect: ${c.aspect}`,
+    ...(c.style ? [`Visual style of the whole film: ${c.style}`] : []),
+    ...(c.previous ? ['', `Previous scene ${c.index} "${c.previous.title}"${c.index > 1 ? ` (${TRANSITION_WORD[c.previous.transition]})` : ''}: ${c.previous.beat}`,
+      ...(c.previous.text ? [`As it was written: ${clip(c.previous.text, 1500)}`] : []),
+      ...(c.previous.exit ? [`It ends with: ${c.previous.exit}`] : [])] : []),
+    '', `THIS SCENE ${c.index + 1} of ${c.total}: "${c.scene.title}", ${c.scene.seconds} s.`, TRANSITION_IN[t],
+    `What happens: ${c.scene.beat}`, `Inputs: ${c.scene.inputs}`,
+    ...(c.next ? ['', `Next scene "${c.next.title}" (${TRANSITION_WORD[c.next.transition]}): ${c.next.beat}`,
+      ...(c.next.text ? [`It is written as: ${clip(c.next.text, 800)}`] : []), ...(c.next.entry ? [`It starts with: ${c.next.entry}`] : []),
+      TRANSITION_OUT[c.next.transition]] : ['', 'This is the last scene: resolve the story.']),
+    ...(c.later.length ? ['', 'Later:', ...c.later.map(x => `${x.n}. "${x.title}": ${x.beat}`)] : []),
+    ...(c.fix ? ['', `A continuity review found this problem in an earlier version of this scene; fix it: ${c.fix}`] : []),
+  ].join('\n');
+  const budget = inputChars(context, maxTokens) - system.length - head.length - 80;
+  const named = (who: CastEntry) => [c.scene.title, c.scene.beat, c.previous?.beat ?? '', c.next?.beat ?? '', c.previous?.text ?? ''].some(x => x.toLowerCase().includes(who.name.toLowerCase()));
+  const castLines = (list: CastEntry[]) => list.length ? `Cast sheet (write each look exactly like this whenever the person is visible):\n${list.map(x => `- ${x.name}: ${x.look}`).join('\n')}` : '';
+  let cast = castLines(c.cast);
+  const soFarLine = (x: SceneContext['storySoFar'][number]) => `${x.n}. "${x.title}"${x.n > 1 ? ` (${TRANSITION_WORD[x.transition]})` : ''}: ${x.beat}`;
+  let soFar = c.storySoFar.map(soFarLine);
+  const size = () => cast.length + soFar.reduce((a, l) => a + l.length + 1, 0) + 40;
+  // Drop the oldest story first (but keep the very beginning), then the cast of people not in this part of the story.
+  while (soFar.length > 1 && size() + 200 > budget) soFar.splice(1, 1);
+  if (size() + 200 > budget) cast = castLines(c.cast.filter(named));
+  while (soFar.length && size() + 200 > budget) soFar.shift();
+  const loreRoom = Math.max(0, budget - size() - 20);
+  const user = [
+    `Story bible: ${clip(c.lore, loreRoom)}`,
+    ...(cast ? ['', cast] : []),
+    ...(soFar.length ? ['', 'Story so far:', ...soFar] : []),
+    '', head,
+  ].join('\n');
+  return { system, user, chars: system.length + user.length, maxTokens, promptMax };
+}
+
+/** Validates one scene answer: usable text, dialogue spoken by people the prompt names, and the whole shot text within `promptMax`. */
+export function checkScene(raw: unknown, promptMax: number): SceneCheck {
+  const errors: string[] = [];
+  const o = raw as Record<string, unknown> | null;
+  if (!o || typeof o !== 'object') return { errors: ['The scene is not an object.'] };
+  const str = (k: string, required: boolean) => {
+    const v = o[k];
+    if (v === undefined && !required) return undefined;
+    if (typeof v !== 'string' || (required && !clean(v))) { errors.push(`"${k}" must be text.`); return undefined; }
+    return clean(v);
+  };
+  const prompt = str('prompt', true), entry = str('entry', false), exit = str('exit', false);
+  const dialogue: WrittenScene['dialogue'] = [];
+  if (o.dialogue !== undefined) {
+    if (!Array.isArray(o.dialogue) || o.dialogue.length > MOVIE_LIMITS.dialogue) errors.push(`"dialogue" must be a list of at most ${MOVIE_LIMITS.dialogue} lines.`);
+    else for (const d of o.dialogue as Record<string, unknown>[]) {
+      if (typeof d?.speaker !== 'string' || !clean(d.speaker) || d.speaker.length > 80 || typeof d.line !== 'string' || !clean(d.line) || d.line.length > 1000 || (d.delivery !== undefined && (typeof d.delivery !== 'string' || d.delivery.length > 200))) { errors.push('A dialogue line needs a speaker (up to 80 characters) and a line (up to 1000).'); continue; }
+      dialogue.push({ speaker: clean(d.speaker), line: clean(d.line), ...(d.delivery ? { delivery: clean(d.delivery as string) } : {}) });
+    }
+  }
+  if (errors.length || !prompt) return { errors };
+  const total = shotLength({ prompt, entry, exit, dialogue });
+  if (total > promptMax) return { errors: [`The scene is ${total} characters; it must stay under ${promptMax}.`] };
+  if (entry && entry.length > 2000) return { errors: ['"entry" must be at most 2000 characters.'] };
+  if (exit && exit.length > 2000) return { errors: ['"exit" must be at most 2000 characters.'] };
+  return { scene: { prompt, ...(entry ? { entry } : {}), ...(exit ? { exit } : {}), dialogue }, errors: [] };
+}
+/** Length of the shot text H3 receives (`shotPrompt`): prompt, entry, the spoken lines, exit. */
+const shotLength = (w: WrittenScene) => [w.prompt, w.entry ? `At the start: ${w.entry}` : '', ...w.dialogue.map(d => `${d.speaker} says: "${d.line}"${d.delivery ? ` (${d.delivery})` : ''}.`), w.exit ? `At the end: ${w.exit}` : ''].filter(Boolean).join(' ').length;
+export const parseScene = (answer: string, promptMax: number): SceneCheck => {
+  try { return checkScene(extractJson(answer), promptMax); } catch (e) { return { errors: [e instanceof Error ? e.message : String(e)] }; }
+};
+
+/** What the planner is told about a scene's inputs in a scene step: kinds, roles and notes, never a file. */
+function plannedInputsLine(m: MovieManifest, list: readonly PlannedInput[] | undefined, own?: string): string {
+  const pool = m.media ?? [];
+  const parts = (list ?? []).filter(i => pool[i.media]).map(i => {
+    const x = pool[i.media], note = x.note?.trim() ? ` (${clip(x.note.trim(), NOTE_CHARS)})` : '';
+    return i.role === 'reference' ? `reference ${mediaWord(x.media)}${note}` : `${i.role} frame: a picture${note}`;
+  });
+  if (own) parts.unshift(own);
+  return parts.join('; ') || 'none (text only)';
+}
+/**
+ * The scene context of outline scene `n`, with what earlier scene steps wrote (the previous scene's text and exit keep a seamless or
+ * cut scene continuous) and, when rewriting after a review, the next scene's text too.
+ */
+export function outlineSceneContext(m: MovieManifest, o: Outline, n: number, written: readonly (WrittenScene | null)[], ownInputs: (n: number) => string | undefined = () => undefined, fix?: string): SceneContext {
+  const list = o.plan.segments, s = list[n], prev = list[n - 1], next = list[n + 1];
+  const nextTransition = transitionOf(next, n + 1);
+  return {
+    title: m.title, aspect: m.aspect, lore: o.plan.lore, ...(o.style ? { style: o.style } : {}), cast: o.cast, index: n, total: list.length,
+    scene: { title: s.title, beat: s.prompt, seconds: s.seconds, transition: transitionOf(s, n), inputs: plannedInputsLine(m, s.inputs, ownInputs(n)) },
+    storySoFar: list.slice(0, Math.max(0, n - 1)).map((x, k) => ({ n: k + 1, title: x.title, beat: x.prompt, transition: transitionOf(x, k) })),
+    ...(prev ? { previous: { title: prev.title, beat: prev.prompt, transition: transitionOf(prev, n - 1), ...(written[n - 1] ? { text: written[n - 1]!.prompt } : {}), ...(written[n - 1]?.exit ? { exit: written[n - 1]!.exit } : {}) } } : {}),
+    ...(next && nextTransition !== 'first' ? { next: { title: next.title, beat: next.prompt, transition: nextTransition, ...(written[n + 1] ? { text: written[n + 1]!.prompt } : {}), ...(written[n + 1]?.entry ? { entry: written[n + 1]!.entry } : {}) } } : {}),
+    later: list.slice(n + 2, n + 4).map((x, k) => ({ n: n + 3 + k, title: x.title, beat: x.prompt })),
+    ...(fix ? { fix } : {}),
+  };
+}
+
+// --- step 3: the continuity review ----------------------------------------------------------------------------------------------------
+
+export interface ContinuityIssue { scene: number; problem: string }
+/** Up to this many scenes are reviewed together; neighbouring windows share one scene so no seam goes unchecked. */
+const REVIEW_SCENES = 8;
+const REVIEW_TOKENS = 1024;
+/**
+ * A long text for the reviewer, cut at the last full sentence and marked, never mid-word: a reviewer shown a text that stops mid-sentence
+ * reports it as an incomplete scene (it did, for every scene, in 0.3.52).
+ */
+export function sentences(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max), end = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '), head.lastIndexOf('.\n'));
+  return `${end > max / 3 ? head.slice(0, end + 1) : head.slice(0, head.lastIndexOf(' ') > 0 ? head.lastIndexOf(' ') : max)} [shortened for this review]`;
+}
+const reviewLine = (o: Outline, written: readonly (WrittenScene | null)[], n: number) => {
+  const s = o.plan.segments[n], w = written[n];
+  return [`${n + 1}. "${s.title}" (${n === 0 ? 'opening' : TRANSITION_WORD[transitionOf(s, n)]}), ${s.seconds} s`,
+    ...(w?.entry ? [`   Starts: ${sentences(w.entry, 400)}`] : []), `   What happens: ${sentences(w?.prompt ?? s.prompt, 1500)}`, ...(w?.exit ? [`   Ends: ${sentences(w.exit, 400)}`] : [])].join('\n');
+};
+const reviewSystem = [
+  'You are the continuity supervisor of a film. Read the scenes in order and find only real continuity breaks: a person, object, place, time of day, weather, clothing or position that contradicts an earlier scene; a seamless scene that does not start exactly where the previous one ended; a hard cut or crossfade that makes the story jump in a way the audience cannot follow; a scene that restarts or repeats the story instead of moving it forward. Do not report style or taste. Long scene texts may be shortened for this review and are then marked "[shortened for this review]"; a shortened or brief text is never a problem, and how a scene ends is in "Ends".',
+  'Answer with one JSON object only, no prose and no code fence. Schema: {"issues": [{"scene": number, "problem": string}]}: "scene" is the number of the scene to rewrite, "problem" says in one sentence what is wrong and how it should be. An empty list means the scenes hold together.',
+].join('\n');
+/** The scene windows of a review, each sized for the window: [first, last] scene indices, neighbouring windows sharing a scene. */
+export function reviewWindows(o: Outline, written: readonly (WrittenScene | null)[], context: number): [number, number][] {
+  const budget = inputChars(context, answerTokens(context, REVIEW_TOKENS)) - reviewSystem.length - 400 - (o.style?.length ?? 0) - o.cast.reduce((a, c) => a + c.name.length + c.look.length + 4, 0);
+  const total = o.plan.segments.length, out: [number, number][] = [];
+  let start = 0;
+  while (start < total - 1 || (start === 0 && total === 1)) {
+    let end = start, size = reviewLine(o, written, start).length;
+    while (end + 1 < total && end - start + 1 < REVIEW_SCENES && size + reviewLine(o, written, end + 1).length + 1 <= budget) { end++; size += reviewLine(o, written, end).length + 1; }
+    out.push([start, end]);
+    if (end >= total - 1) break;
+    start = end > start ? end : end + 1;
+  }
+  return out;
+}
+/** One review request over scenes `from`..`to` (indices), with the style and the cast sheet. */
+export function reviewRequest(o: Outline, written: readonly (WrittenScene | null)[], from: number, to: number): { system: string; user: string; chars: number; maxTokens: number } {
+  const user = [
+    ...(o.style ? [`Visual style: ${o.style}`] : []),
+    ...(o.cast.length ? ['Cast sheet:', ...o.cast.map(c => `- ${c.name}: ${c.look}`)] : []),
+    '', `Scenes ${from + 1}–${to + 1} of ${o.plan.segments.length}:`,
+    ...Array.from({ length: to - from + 1 }, (_, k) => reviewLine(o, written, from + k)),
+  ].join('\n');
+  return { system: reviewSystem, user, chars: reviewSystem.length + user.length, maxTokens: REVIEW_TOKENS };
+}
+/** The issues of a review answer inside its window (one entry per scene; several problems are joined). */
+export function parseReview(answer: string, from: number, to: number): { issues: ContinuityIssue[]; errors: string[] } {
+  let raw: unknown;
+  try { raw = extractJson(answer); } catch (e) { return { issues: [], errors: [e instanceof Error ? e.message : String(e)] }; }
+  const list = (raw as { issues?: unknown } | null)?.issues;
+  if (!Array.isArray(list)) return { issues: [], errors: ['The review has no "issues" list.'] };
+  const by = new Map<number, string[]>();
+  for (const x of list.slice(0, 32) as Record<string, unknown>[]) {
+    const n = typeof x?.scene === 'number' ? Math.round(x.scene) : typeof x?.scene === 'string' ? Number.parseInt(x.scene, 10) : NaN;
+    if (!Number.isFinite(n) || n < from + 1 || n > to + 1 || typeof x.problem !== 'string' || !clean(x.problem)) continue;
+    // Not a continuity break: complaints about the review's own shortened texts.
+    if (/\b(incomplete|mid-?sentence|cut off|truncat|shortened|unfinished)/i.test(x.problem)) continue;
+    by.set(n, [...(by.get(n) ?? []), clip(clean(x.problem), 400)]);
+  }
+  return { issues: [...by].map(([scene, p]) => ({ scene, problem: p.join(' ') })), errors: [] };
+}
+
+// --- step 4: the music, and putting it together ---------------------------------------------------------------------------------------
+
+/** The music request of a stepped plan: the story bible and the scene beats with their times (lyrics can follow the scenes). */
+export function outlineMusicRequest(m: MovieManifest, o: Outline): { system: string; user: string; chars: number } {
+  const brief = m.items.find(i => i.id === 'brief');
+  let t = 0;
+  const lines = o.plan.segments.map((s, n) => { const from = t; t += s.seconds; return `${n + 1}. ${Math.round(from * 10) / 10}–${Math.round(t * 10) / 10} s — ${clip(s.prompt, BEAT_CHARS)}`; });
+  const system = ['You are a film composer. Answer with one JSON object only, no prose and no code fence.', `Schema: {"music": ${musicSchema(m)}}.`, ...musicInstructions(m),
+    'When there are lyrics, let their sections follow the scenes and their times.'].join('\n');
+  const user = [`Title: ${m.title}`, '', 'Story:', brief?.text ?? '', '', 'Story bible:', clip(bibleText(o), 3000), '', 'Scenes:', ...lines].join('\n');
+  return { system, user, chars: system.length + user.length };
+}
+/** The film's style at the start of a shot text, so every shot — cut or not — is rendered in the same look (once; never twice). */
+export function withStyle(prompt: string, style?: string): string {
+  if (!style || prompt.toLowerCase().includes(style.toLowerCase())) return prompt;
+  return `${style.replace(/[\s.]+$/, '')}. ${prompt}`;
+}
+
+/**
+ * The finished plan: the outline's structure with every scene's written text, validated once more against the movie as it is now (scene
+ * count when writing, lengths, media placement). Every shot text starts with the film's style; a seamless scene that left its start
+ * open starts where the previous scene ended. The bible (lore, style, cast sheet) becomes the story text; the music joins when suggested.
+ */
+export function composePlan(m: MovieManifest, o: Outline, written: readonly (WrittenScene | null)[], limits: SegmentLimits, mode: PlanMode, music?: Pick<StoryPlan, 'music' | 'musicLyrics' | 'musicBpm'>): PlanCheck {
+  const missing = written.map((w, n) => w ? -1 : n).filter(n => n >= 0);
+  if (written.length !== o.plan.segments.length || missing.length) return { errors: [`Scenes not written yet: ${missing.map(n => n + 1).join(', ')}.`], warnings: [] };
+  const raw = {
+    lore: bibleText(o),
+    segments: o.plan.segments.map((s, n) => {
+      const w = written[n]!, entry = w.entry ?? (s.continuous && n > 0 ? written[n - 1]!.exit : undefined);
+      return {
+        title: s.title, prompt: withStyle(w.prompt, o.style), seconds: s.seconds,
+        transition: transitionOf(s, n) === 'first' ? 'cut' : transitionOf(s, n), ...(s.blend ? { blend: s.blend } : {}),
+        ...(entry ? { entry } : {}), ...(w.exit ? { exit: w.exit } : {}),
+        dialogue: w.dialogue,
+        ...(s.inputs?.length ? { inputs: s.inputs.map(i => ({ media: `m${i.media + 1}`, role: i.role })) } : {}),
+      };
+    }),
+    ...(mode === 'suggest' && music && (music.music || music.musicLyrics || music.musicBpm) ? { music: { ...(music.music ? { style: music.music } : {}), ...(music.musicLyrics ? { lyrics: music.musicLyrics } : {}), ...(music.musicBpm ? { bpm: music.musicBpm } : {}) } } : {}),
+  };
+  return checkPlan(raw, m, limits, mode);
+}
+
+// --- a single scene rewritten on its own ----------------------------------------------------------------------------------------------
+
+/** The context of an existing scene for *Rewrite with the planner*: the story text as the bible, its transitions and neighbours' texts. */
+export function existingSceneContext(m: MovieManifest, id: string, inputs: string): SceneContext | undefined {
+  const list = segs(m), n = list.findIndex(i => i.id === id);
+  if (n < 0) return undefined;
+  const bible = parseBible(m.items.find(i => i.kind === 'story')?.text.trim() || m.items.find(i => i.id === 'brief')?.text.trim() || '');
+  const s = list[n], prev = list[n - 1], next = list[n + 1];
+  const beat = (i: MovieItem) => clip(i.text.trim() || i.title.trim() || '(no description yet)', BEAT_CHARS);
+  const name = (i: MovieItem, k: number) => i.title.trim() || `Scene ${k + 1}`;
+  const nextTransition = itemTransition(next, n + 1);
+  return {
+    title: m.title, aspect: m.aspect, lore: bible.lore, ...(bible.style ? { style: bible.style } : {}), cast: bible.cast, index: n, total: list.length,
+    scene: { title: name(s, n), beat: s.text.trim() || s.title.trim() || 'Invent a scene that fits between its neighbours.', seconds: s.seconds ?? 5, transition: itemTransition(s, n), inputs },
+    storySoFar: list.slice(0, Math.max(0, n - 1)).map((x, k) => ({ n: k + 1, title: name(x, k), beat: beat(x), transition: itemTransition(x, k) })),
+    ...(prev ? { previous: { title: name(prev, n - 1), beat: beat(prev), transition: itemTransition(prev, n - 1), ...(prev.text.trim() ? { text: prev.text.trim() } : {}), ...(prev.exit?.trim() ? { exit: prev.exit.trim() } : {}) } } : {}),
+    ...(next && nextTransition !== 'first' ? { next: { title: name(next, n + 1), beat: beat(next), transition: nextTransition, ...(next.text.trim() ? { text: next.text.trim() } : {}), ...(next.entry?.trim() ? { entry: next.entry.trim() } : {}) } } : {}),
+    later: list.slice(n + 2, n + 4).map((x, k) => ({ n: n + 3 + k, title: name(x, n + 2 + k), beat: beat(x) })),
+  };
+}

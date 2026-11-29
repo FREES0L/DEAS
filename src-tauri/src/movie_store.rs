@@ -102,32 +102,36 @@ fn scene_inputs_problem(v: &Value) -> Option<&'static str> {
             && ["instructions", "keep", "drop", "description"]
                 .iter()
                 .all(|k| opt_text(ro.get(*k), 4000))
-            && ro.get("who").is_none_or(|w| {
-                w.as_array().is_some_and(|a| {
-                    a.len() <= 32
-                        && a.iter()
-                            .all(|n| n.as_u64().is_some_and(|n| (1..=32).contains(&n)))
-                })
-            })
-            && ro
-                .get("whoAxis")
-                .is_none_or(|w| w.as_str().is_some_and(|w| ["y", "z", "none"].contains(&w)))
-            && ro.get("boxes").is_none_or(|b| {
-                b.as_array().is_some_and(|a| {
-                    a.len() <= 32
-                        && a.iter().all(|x| {
-                            x["n"].as_u64().is_some_and(|n| (1..=32).contains(&n))
-                                && x["box"].as_array().is_some_and(|c| {
-                                    c.len() == 4 && c.iter().all(|c| in_range(c, 0.0, 1.0))
-                                })
-                        })
-                })
-            });
+            && people_ok(ro);
         if !ok {
             return Some("bad scene inputs");
         }
     }
     None
+}
+
+/// Director people of a reference or a pool medium: characters 1–32 (`who`), their order axis and per-person boxes.
+fn people_ok(o: &serde_json::Map<String, Value>) -> bool {
+    o.get("who").is_none_or(|w| {
+        w.as_array().is_some_and(|a| {
+            a.len() <= 32
+                && a.iter()
+                    .all(|n| n.as_u64().is_some_and(|n| (1..=32).contains(&n)))
+        })
+    }) && o
+        .get("whoAxis")
+        .is_none_or(|w| w.as_str().is_some_and(|w| ["y", "z", "none"].contains(&w)))
+        && o.get("boxes").is_none_or(|b| {
+            b.as_array().is_some_and(|a| {
+                a.len() <= 32
+                    && a.iter().all(|x| {
+                        x["n"].as_u64().is_some_and(|n| (1..=32).contains(&n))
+                            && x["box"].as_array().is_some_and(|c| {
+                                c.len() == 4 && c.iter().all(|c| in_range(c, 0.0, 1.0))
+                            })
+                    })
+            })
+        })
 }
 
 /// Same rules as `movieManifest.ts::samplingProblem`: optional whole Steps 1–150 and CFG 0–30, the given extra keys, nothing else.
@@ -153,7 +157,7 @@ fn render_ok(v: &Value) -> bool {
         && v.get("resolution")
             .is_none_or(|r| r.as_str().is_some_and(|r| (1..=20).contains(&r.len())))
 }
-/// Music-only settings: lyrics, ACE-Step tempo and lyrics language, the preset id and the planner-writes-lyrics flag.
+/// Music-only settings: lyrics, ACE-Step tempo and lyrics language, the preset id, the song (vocals) flag and the music-on switch.
 fn music_settings_ok(i: &Value) -> bool {
     let lower = |v: &Value, lo: usize, hi: usize, digits: bool| {
         v.as_str().is_some_and(|s| {
@@ -169,6 +173,10 @@ fn music_settings_ok(i: &Value) -> bool {
         && i.get("language").is_none_or(|l| lower(l, 2, 8, false))
         && i.get("preset").is_none_or(|p| lower(p, 1, 60, true))
         && i.get("vocals").is_none_or(Value::is_boolean)
+        // Legacy track length (0.3.57 drafts; ignored, the track follows the film).
+        && i.get("trackSeconds").is_none_or(|v| v.as_u64().is_some_and(|v| (1..=600).contains(&v)))
+        // *Add music to the film*: only `true` is stored (absent = no music).
+        && i.get("enabled").is_none_or(|v| v.as_bool() == Some(true))
 }
 
 fn id_ok(s: &str) -> bool {
@@ -211,9 +219,28 @@ pub fn problem(m: &Value) -> Option<&'static str> {
                     media_ok(x)
                         && x.as_object().is_some_and(|o| {
                             o.keys().all(|k| {
-                                ["path", "media", "note", "role", "label"].contains(&k.as_str())
-                            })
+                                [
+                                    "path",
+                                    "media",
+                                    "note",
+                                    "role",
+                                    "label",
+                                    "placedBy",
+                                    "everywhere",
+                                    "instructions",
+                                    "who",
+                                    "whoAxis",
+                                    "boxes",
+                                ]
+                                .contains(&k.as_str())
+                            }) && people_ok(o)
                         })
+                        // The Director options every scene reference of this medium gets (as in Prompt Forge).
+                        && opt_text(x.get("instructions"), 4000)
+                        // `placedBy: "plan"`: the planner put it into scenes (a new plan may move it).
+                        && x.get("placedBy").is_none_or(|v| v.as_str() == Some("plan"))
+                        // `everywhere: true`: a reference the user keeps in every scene (a character held consistent).
+                        && x.get("everywhere").is_none_or(|v| v.as_bool() == Some(true))
                         && opt_text(x.get("note"), 2000)
                         && opt_text(x.get("label"), 40)
                         && x.get("role").is_none_or(|r| {
@@ -229,6 +256,18 @@ pub fn problem(m: &Value) -> Option<&'static str> {
     }
     if o.get("render").is_some_and(|r| !render_ok(r)) {
         return Some("bad render settings");
+    }
+    // What the user asks *Suggest the plan* for: total seconds (0–900] and/or a scene count (1–60); absent = automatic.
+    if o.get("wanted").is_some_and(|w| {
+        !w.as_object().is_some_and(|w| {
+            w.keys().all(|k| k == "seconds" || k == "scenes")
+                && w.get("seconds")
+                    .is_none_or(|s| s.as_f64().is_some_and(|s| s > 0.0 && s <= 900.0))
+                && w.get("scenes")
+                    .is_none_or(|n| n.as_u64().is_some_and(|n| (1..=60).contains(&n)))
+        })
+    }) {
+        return Some("bad wanted length");
     }
     let Some(items) = o
         .get("items")
@@ -336,9 +375,17 @@ pub fn problem(m: &Value) -> Option<&'static str> {
         {
             return Some("bad shot sampling");
         }
-        let music_keys = ["lyrics", "bpm", "language", "preset", "vocals"]
-            .iter()
-            .any(|k| i.get(*k).is_some());
+        let music_keys = [
+            "lyrics",
+            "bpm",
+            "language",
+            "preset",
+            "vocals",
+            "trackSeconds",
+            "enabled",
+        ]
+        .iter()
+        .any(|k| i.get(*k).is_some());
         if music_keys && (kind != "music" || !music_settings_ok(i)) {
             return Some("bad music settings");
         }
@@ -358,6 +405,8 @@ pub fn problem(m: &Value) -> Option<&'static str> {
             "entry",
             "exit",
             "model",
+            "remake",
+            "forged",
         ]
         .iter()
         .any(|k| i.get(*k).is_some());
@@ -399,6 +448,14 @@ pub fn problem(m: &Value) -> Option<&'static str> {
                 .any(|k| i.get(*k).is_some_and(|v| !text_ok(v)))
             {
                 return Some("bad scene state");
+            }
+            // The *Remake* switch of a made scene: only `true` is stored.
+            if i.get("remake").is_some_and(|r| r.as_bool() != Some(true)) {
+                return Some("bad remake mark");
+            }
+            // The text is a finished Prompt Forge prompt: only `true` is stored.
+            if i.get("forged").is_some_and(|r| r.as_bool() != Some(true)) {
+                return Some("bad Prompt Forge mark");
             }
             if i.get("model").is_some_and(|m| {
                 !m.as_str()

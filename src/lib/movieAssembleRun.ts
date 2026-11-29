@@ -1,12 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
 import { readCurrentWorkbench, runWorkbenchJob, stopWorkbenchJob, waitForWorkbenchJob, type JobStatus } from './jobs';
-import { inspectVideoPostPath, uploadVideoPostSource } from './videoPost';
+import { inspectVideoPostPath, joinBlockersOf, uploadVideoPostSource } from './videoPost';
 import type { AssembleDeps, AssemblyJob } from './movieAssemble';
 
 /** The real backend/native steps of the assembly: the same inspect → upload → pack preflight → `h3-join` job as Continuity's Join clips. */
 export function realAssembleDeps(endpoint: string, onJob: (job: JobStatus) => void): AssembleDeps {
   return {
-    inspect: async path => { const v = await inspectVideoPostPath(path); return v ? { sourceId: v.sourceId, blockers: v.blockers, durationSeconds: v.durationSeconds } : null; },
+    inspect: async path => { const v = await inspectVideoPostPath(path); return v ? { sourceId: v.sourceId, blockers: joinBlockersOf(v), durationSeconds: v.durationSeconds } : null; },
     upload: sourceId => uploadVideoPostSource(endpoint, sourceId),
     preflight: async names => {
       const reply = await fetch(`${endpoint}/df_h3_continuity/assembly/preflight`, { method: 'POST', headers: { 'content-type': 'application/json' },

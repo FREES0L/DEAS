@@ -28,7 +28,7 @@ export function MoviePlanPreview({ movie, plan, options }: { movie: MovieManifes
         <strong>{shown.title}</strong>
         <span className={`movie-plan-badge is-${r.status}`}>{t(`wizards.movie.plan.row.${r.status}`)}</span>
         <span className="forge-note">{t('wizards.movie.plan.rowLength', { seconds: seconds(shown.seconds), actual: seconds(h3ActualSeconds(shown.seconds, shown.continuous && r.n > 1)) })}</span>
-        {r.n > 1 && <span className="forge-note">{t(shown.continuous ? 'wizards.movie.transition.seamless' : 'wizards.movie.transition.cut')}</span>}
+        {r.n > 1 && <span className="forge-note" data-movie-plan-transition>{shown.continuous ? t('wizards.movie.transition.seamless') : shown.blend ? t('wizards.movie.transition.blend', { seconds: String(shown.blend) }) : t('wizards.movie.transition.cut')}</span>}
       </div>
       <p className="movie-plan-text" data-movie-plan-prompt>{shown.prompt}</p>
       {shown.entry && <p className="forge-note"><b>{t('wizards.movie.plan.entry')}</b> {shown.entry}</p>}

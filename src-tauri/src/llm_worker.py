@@ -149,9 +149,11 @@ def generate(payload):
     path = payload["modelPath"]
     if not isinstance(path, str) or not os.path.isabs(path) or not path.lower().endswith(".gguf") or not os.path.isfile(path):
         raise ValueError("Invalid model")
-    n_ctx = 4096
+    wanted = request.get("contextTokens", 4096)
+    if type(wanted) is not int or wanted not in (4096,) + SESSION_CONTEXTS:
+        raise ValueError("Invalid context")
     tokens, temperature = request["maxTokens"], request["temperature"]
-    if type(tokens) is not int or not 1 <= tokens < n_ctx:
+    if type(tokens) is not int or not 1 <= tokens < 4096:
         raise ValueError("Invalid token budget")
     if type(temperature) not in (int, float) or not math.isfinite(temperature) or not 0 <= temperature <= 2:
         raise ValueError("Invalid temperature")
@@ -160,11 +162,28 @@ def generate(payload):
         raise ValueError("Invalid prompt")
     llama_cpp = load_llama()
     layers = -1 if llama_cpp.llama_supports_gpu_offload() else 0
-    model = llama_cpp.Llama(model_path=path, n_ctx=n_ctx, n_gpu_layers=layers, verbose=False)
+    # The asked window, else the largest smaller one that fits the free memory; 4096 always remains as the last try.
+    larger = ()
+    if wanted > 4096:
+        try:
+            larger = fitting_contexts(path) if layers else SESSION_CONTEXTS
+        except MemoryError:
+            larger = ()
+    contexts = sorted({n for n in larger if 4096 < n <= wanted}, reverse=True) + [4096]
+    model = None
+    for n_ctx in contexts:
+        try:
+            model = llama_cpp.Llama(model_path=path, n_ctx=n_ctx, n_gpu_layers=layers, verbose=False)
+            break
+        except Exception:
+            if n_ctx == contexts[-1]:
+                raise
     try:
+        # `json`: constrain decoding to one JSON object (planner steps); small models otherwise unbalance brackets.
+        extra = {"response_format": {"type": "json_object"}} if request.get("json") is True else {}
         result = model.create_chat_completion(
             messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-            max_tokens=tokens, temperature=temperature, stream=False, seed=random.getrandbits(32),
+            max_tokens=tokens, temperature=temperature, stream=False, seed=random.getrandbits(32), **extra,
         )
         text = result["choices"][0]["message"]["content"]
         if not isinstance(text, str) or not text.strip() or "\0" in text or len(text.encode("utf-8")) > MAX_OUTPUT:

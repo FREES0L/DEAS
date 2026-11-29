@@ -14,6 +14,8 @@ export interface VideoPostInspection {
   audioStreams: number;
   subtitleStreams: number;
   blockers: string[];
+  /** The blockers that matter for joining clips (untagged colour and an unreported field order are tolerated there). */
+  joinBlockers?: string[];
   timingVerified: false;
   processingReady: false;
 }
@@ -37,11 +39,15 @@ function validateInspection(value: VideoPostInspection | null): VideoPostInspect
     || ![value.fpsNumerator, value.fpsDenominator, value.audioStreams, value.subtitleStreams].every(n => Number.isSafeInteger(n) && n >= 0)
     || !(value.durationSeconds === null || (Number.isFinite(value.durationSeconds) && value.durationSeconds >= 0))
     || !Array.isArray(value.blockers) || !value.blockers.every(code => typeof code === 'string')
+    || !(value.joinBlockers === undefined || (Array.isArray(value.joinBlockers) && value.joinBlockers.every(code => typeof code === 'string' && value.blockers.includes(code))))
     || value.timingVerified !== false || value.processingReady !== false) {
     throw new Error('Invalid native video inspection');
   }
   return value;
 }
+
+/** What keeps a clip out of a join: the native join blockers (a subset of `blockers`), or every blocker from an older native side. */
+export const joinBlockersOf = (v: Pick<VideoPostInspection, 'blockers' | 'joinBlockers'>): string[] => v.joinBlockers ?? v.blockers;
 
 /** Copies the retained inspected source into the backend input folder; returns the LoadVideo file name for a `video-enhance` intent. */
 export async function uploadVideoPostSource(baseUrl: string, sourceId: string): Promise<string> {

@@ -51,10 +51,11 @@ export interface Reading { text: string; description: string; characters: string
 export type DescribeEvent = { type: 'started'; cast: [string, number][] } | { type: 'text'; text: string };
 /** Describe's sampling, PromptForge's sliders: temperature 0-1.5 and presence penalty 0-2. */
 export interface DescribeSampling { temperature: number; presencePenalty: number }
-export function describePicture(root: string, model: string, image: string, tags: string[], sampling: DescribeSampling, requestId: string, onEvent: (e: DescribeEvent) => void) {
+/** `brief`: one or two sentences (Movie Maker's media notes) instead of Media Analysis' full reading; tags are then ignored. */
+export function describePicture(root: string, model: string, image: string, tags: string[], sampling: DescribeSampling, requestId: string, onEvent: (e: DescribeEvent) => void, brief = false) {
   const channel = new Channel<DescribeEvent>();
   channel.onmessage = onEvent;
-  return invoke<Reading>('native_analysis_describe', { root, model, image, tags, temperature: sampling.temperature, presencePenalty: sampling.presencePenalty, requestId, onEvent: channel });
+  return invoke<Reading>('native_analysis_describe', { root, model, image, tags, temperature: sampling.temperature, presencePenalty: sampling.presencePenalty, requestId, onEvent: channel, ...(brief ? { brief: true } : {}) });
 }
 export const cancelDescribe = (requestId: string) => invoke<boolean>('native_analysis_describe_cancel', { requestId });
 

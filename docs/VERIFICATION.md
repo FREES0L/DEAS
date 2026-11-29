@@ -1,4 +1,48 @@
 # DEAS verification — native baseline, optional capabilities and languages
+
+## Movie Maker: scene prompts by Prompt Forge's MiniMax H3 Director (0.3.62, 2026-11-29)
+
+- **Scope:** UX-22d7c (H3 part) in [the plan](PLAN.md).
+- **Offline gates:** `tsc --noEmit`; `npm run test:core` 279 pass; full `vitest run` 2595 pass (new: `src/lib/movieForge.test.ts` — writer per family, brief with seamless join/states/lines, REF2VA labelled pictures + Cast from notes + unreadable media, I2VA output frame, T2VA, forged prompt handed over verbatim; MovieMaker fixture — one `native_forge` `h3` request per written scene with mode, labelled reference, *what to take*, Cast card, Forge tab's Detail/Creativity/Shots, duration and canvas; proposal and scene carry the Director prompt; Generate gets it unchanged; per-scene *Write with Prompt Forge*; the no-backend warning); `cargo test --lib -- movie` 26 pass (`forged` mark); `cargo clippy --all-targets -- -D warnings` clean; `npm run test:layout` pass.
+- **Not verified:** a real Director call with the owner's LLM server and media (not run: it would use the owner's LLM/GPU), and its prompt quality.
+- **Built:** `artifacts/deas-linux-amd64`, version 0.3.62, SHA-256 `3345beb29d2282de38b805cf742cd103654dfcbebc1c555f51b5225e9bc9e064`.
+
+## Movie Maker: Keep / Remake switch, working indicator, "Make it again now" (0.3.61, 2026-11-29)
+
+- **Scope:** UX-22d7n in [the plan](PLAN.md).
+- **Offline gates:** `tsc --noEmit`; `npm run test:core` 279 pass (new: remake mark picked by `nextMovieStep`, cleared by the new clip, validation); full `vitest run` 2590 pass (extended *Make the movie* fixture: working indicator text, switch starts nothing, *Make the movie · 1 scene(s) to make*, only the marked scene remade and re-joined, *Make it again now* with its note); `cargo test --lib -- movie` 26 pass; `cargo clippy --all-targets -- -D warnings` clean; `npm run test:layout` pass; Chromium screenshot of the switches and the counted button.
+- **Built:** `artifacts/deas-linux-amd64`, version 0.3.61, SHA-256 `d5576f02a669db9cdaeaca6f4bad05955b8a2ffedd39bd242e970bf54f7af138`.
+
+## Movie Maker: label on media cards and one setting for several media (0.3.60, 2026-11-29)
+
+- **Scope:** UX-22d7m in [the plan](PLAN.md).
+- **Offline gates:** `tsc --noEmit`; `npm run test:core` 278 pass (new: `bulkMedia` scene/label/instructions/role/everywhere/auto/remove with skipped media and refused scenes); full `vitest run` 2590 pass (new fixture: card chips for group/custom/automatic, box + Shift + Ctrl selection, bulk label/what-to-take/scene, skipped count); `npm run test:layout` pass; Chromium screenshot of the bulk bar and chips (simulated IPC).
+- **Not verified:** native WebKitGTK look.
+- **Built:** `artifacts/deas-linux-amd64`, version 0.3.60, SHA-256 `4e591b11ff4117387581fd5befb818408909edb00413c9f9cddcb0c957cb0866`.
+
+## Movie Maker: Prompt Forge Director options on media, panel text fields and fold hint (0.3.59, 2026-11-29)
+
+- **Scope:** UX-22d7l in [the plan](PLAN.md).
+- **Offline gates:** `tsc --noEmit`; `npm run test:core` 277 pass (new: medium Director options into hand/plan/everywhere references, label change resets people, in-place update keeps scene strength, planner text, validation); full `vitest run` 2588 pass + 1 load-only timeout (`Workbench.dials` — passes alone, untouched area); new UI fixtures: Custom requires *What to take from it*, People & order turns *character-1* + person 2 into *group-12* in the scene reference, the *More settings below* bar; `cargo test --lib -- movie` 25 pass (Director fields on pool media); `cargo clippy --all-targets -- -D warnings` clean; `npm run test:layout` pass. Chromium screenshots (simulated IPC) of the media panel with *Custom* and with *People & order*.
+- **Not verified:** native WebKitGTK look; *Find people* with a real vision model from the movie panel.
+- **Built:** `artifacts/deas-linux-amd64`, version 0.3.59, SHA-256 `3b723de0cbd2b57b1d9422f127d1a7db6e92fc19224130b8a162499d22b7045d`.
+
+## Movie Maker: optional music, finished film fallback and view, always-shown render settings, layout (0.3.58, 2026-11-29)
+
+- **Scope:** owner report 2026-11-29 (UX-22d7k in [the plan](PLAN.md)).
+- **Missing-film evidence:** the owner's output folder never held an `H3_Joined*` file; the two all-cut runs of 2026-11-28 (16:22–16:27, 7 scenes; 20:41–20:44, 6 scenes) ended after their last scene — the second copied its six clips into Input at 20:44:48 with no job output after — while the blended run (18:56) produced `film.mp4` through the native stitch. The pack's `assembly.preflight` and `DaSiWaH3ClipAssemble` both succeed on those exact six uploaded clips offline (36.67 s, 880 frames) and on a throwaway CPU backend on a free port with the app's `--enable-cors-header tauri://localhost` (preflight 200 incl. CORS preflight, join job `success`). The in-app failure between submission and job was not reproduced (owner backend restarted, no history); the fix is the FFmpeg fallback plus a logged/visible reason.
+- **Offline gates:** `npm run typecheck`; `npm run test:core` 276 pass (new: backend-join fallback incl. stop/no-fallback, both-failed message and single clip; music off/on and generated-track regeneration in `nextMovieStep`; planner music only when on; legacy `source: 'generate'` read as the movie's own; track length follows the film); full `vitest run` 2586 pass (new MovieMaker fixtures: fallback note, `join-fallback` notice, step-4 finished film with Open/Show in folder, music switch, instrumental/song choice, style note placed under its box, film length drives the track length, no Settings dropdown); `cargo test --lib -- movie logs::` 35 pass (new: `enabled` music field, `join-fallback` notice); `cargo clippy --all-targets -- -D warnings` clean; `npm run test:layout` pass. Chromium screenshot of step 1–3 with music on (simulated IPC): every Movie Maker text button 32 px high, checkboxes left of their text.
+- **Not verified:** the native WebKitGTK look, a real FFmpeg fallback run inside the app, and the root cause of the in-app backend join failure.
+- **Built:** `artifacts/deas-linux-amd64`, version 0.3.58, SHA-256 `2f52f8dc758c7e103b6d361344532b9504f5d20087c785da36a8a34c12886f3e`.
+
+## Movie Maker: wanted length and scene count, media kept in every scene, music text honesty (0.3.57, 2026-11-28)
+
+Owner requests: (a) control the number of scenes and the film's total length for *Suggest the plan*; (b) a way to say which media **must** be referenced in every scene, because the character reference was too weak and the person changed between scenes; (c) the ACE-Step track did not match the lyrics the planner showed.
+
+- **The music mismatch was measured, not guessed.** The owner's job record (`~/.local/share/com.dasiwa.deas/recent-generation-history.json`, prompt `14b9baf2`, ACE-Step 1.5 Turbo) shows the submitted intent: `style` = the planner's text *including the word "instrumental"*, `lyrics` = the planner's 46-word verse/chorus/outro, `maxDuration` = 8 s (the film). `ffprobe` on the produced FLAC: 8.000 s. So nothing was lost or rewritten on the way — the text itself asked for two contradictory things (instrumental style + lyrics) and 46 sung words in 8 seconds. Fixed by matching the vocals cue to the lyrics for every hand-over, showing what is sent, adding a track length of its own, stating the lyric/length mismatch, and telling the composer the track length and the word budget.
+- **Offline verification:** `npm run typecheck`; `npm run test:core` 275 pass (new: `wanted` manifest round-trip and limits, `fitLengths` proportional grid snapping with fixed scenes, exact scene-count requirement, `lyricsFit`, planner wording); `npx vitest run src` 2583 pass (new MovieMaker fixtures: *Film length*/*Scenes* fields, impossible count refused before sending, lengths adjusted with one note; *Keep in every scene* placing the picture in every scene and marking the card; *Sent to the model as* and the fit notice); `cargo test --lib -- movie` 25 pass (new: `wanted` header validation, `everywhere` media field, `trackSeconds` music field); `cargo clippy --lib --all-targets -- -D warnings` clean. The 22 unrelated Rust failures on this host (`settings`, `install`, `agent_api::transport`, `jobs::job_outputs`) are the pre-existing `/tmp` group-writable environment failures, untouched by this change; two Workbench fixtures time out only under full-suite load and pass alone.
+- **Built:** `artifacts/deas-linux-amd64`, version 0.3.57, SHA-256 `64323dc822a0d1b6c55b648a55a997f72858ac1e9e5492319983c17ad5169cba`.
+- **Not covered (owner acceptance):** a real planned film at a chosen length/scene count; whether one always-present reference actually holds a character's face across cuts on the 9B planner + H3 setup (no per-reference strength control was built); a re-run of the music with the matched style and a longer track; the words-per-second estimate (2–2.8) is a rough average, not a measurement of ACE-Step 1.5's singing rate.
 ## Release 0.3.50 (published)
 
 - Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.50> — latest, not a draft, pinned with `--target` to the built source commit `d31a1ff3d094f0b7fa2bc64b510eed4977a2e6ce` (tree `c19ccaf63c4ad64ded013a790ee2cd802ccf3950`). Local tag `v0.3.50` at that commit; mirrored to Gitea (`refs/tags/v0.3.50`). Rolls up 0.3.49 (untagged, relabelled *shipped in 0.3.50*) and 0.3.50.

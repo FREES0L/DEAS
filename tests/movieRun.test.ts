@@ -25,6 +25,8 @@ test('Make the movie: scenes in order (a seamless run as one chain from its firs
   assert.equal(needsStitch(m), false);
   assert.deepEqual(nextMovieStep(m, caps), { kind: 'done' });
   m = setMusicPrompt(m, 'warm piano');
+  assert.deepEqual(nextMovieStep(m, caps), { kind: 'done' }, 'music is optional: off, nothing is made');
+  m = { ...m, items: m.items.map(i => i.kind === 'music' ? { ...i, enabled: true as const } : i) };
   assert.deepEqual(nextMovieStep(m, caps), { kind: 'music' });
   assert.deepEqual(nextMovieStep(m, { ...caps, musicModel: false }), { kind: 'blocked', why: 'noMusicModel' });
   m = setMusicFile(m, '/out/bed.flac');
@@ -32,6 +34,12 @@ test('Make the movie: scenes in order (a seamless run as one chain from its firs
   assert.deepEqual(nextMovieStep(setMix(m, { mode: 'h3-reference' }), caps), { kind: 'done' });
   m = completeItem(m, 'score', { outputId: '/out/film-scored.mp4' });
   assert.deepEqual(nextMovieStep(m, caps), { kind: 'done' });
+  // A track Movie Maker generated is made again once what it is sent changed; a chosen file is kept.
+  const gen = completeItem(m, 'music', { outputId: '/out/bed.flac' });
+  assert.deepEqual(nextMovieStep(gen, caps), { kind: 'done' });
+  assert.deepEqual(nextMovieStep({ ...gen, items: gen.items.map(i => i.kind === 'music' ? { ...i, state: 'planned' as const } : i) }, caps), { kind: 'music' });
+  const chosen = { ...m, items: m.items.map(i => i.kind === 'music' ? { ...i, state: 'planned' as const } : i) };
+  assert.deepEqual(nextMovieStep(chosen, caps), { kind: 'done' });
 });
 
 test('a failed scene stops the run instead of looping; no scenes is said plainly', () => {
@@ -202,4 +210,23 @@ test('completed intermediate chain steps stay recorded so a subsequent chain abo
   // Explicit step report and step-less fallback both resolve to the uncompleted continuation `seg-2`.
   assert.deepEqual(pendingTargetShot(afterStep0, { index: 1, shotId: 'seg-2', total: 2 }), { id: 'seg-2', stepIndex: 1 });
   assert.deepEqual(pendingTargetShot(afterStep0), { id: 'seg-2', stepIndex: 1 });
+});
+
+test('the Keep / Remake switch: a made scene marked Remake is made again by Make the movie and the mark goes with its new clip', async () => {
+  const { setRemake } = await import('../src/lib/movieManifest.ts');
+  let m = ['seg-1', 'seg-2', 'seg-3'].reduce(made, three());
+  m = completeItem(m, 'final', { outputId: '/out/film.mp4', seconds: 15 });
+  assert.deepEqual(nextMovieStep(m, caps), { kind: 'done' });
+  const marked = setRemake(m, 'seg-2', true);
+  assert.equal(manifestProblem(marked), undefined);
+  // Nothing is outdated yet: the clip and the film stay until the new clip exists.
+  assert.deepEqual([marked.items.find(i => i.id === 'seg-2')!.state, marked.items.find(i => i.id === 'final')!.state], ['done', 'done']);
+  assert.deepEqual(nextMovieStep(marked, caps), { kind: 'scene', id: 'seg-2', chain: false });
+  assert.equal(setRemake(marked, 'seg-2', false).items.find(i => i.id === 'seg-2')!.remake, undefined, 'Keep takes the mark off');
+  const remade = completeItem(marked, 'seg-2', { outputId: '/out/seg-2b.mp4', seconds: 5 });
+  assert.equal(remade.items.find(i => i.id === 'seg-2')!.remake, undefined);
+  assert.deepEqual(nextMovieStep(remade, caps), { kind: 'film' }, 'the film is joined again with the new clip');
+  // Only a made scene can be marked; a bad mark is refused.
+  assert.equal(setRemake(three(), 'seg-1', true).items.find(i => i.id === 'seg-1')!.remake, undefined);
+  assert.match(manifestProblem({ ...m, items: m.items.map(i => i.id === 'final' ? { ...i, remake: true as const } : i) }) ?? '', /remake/);
 });

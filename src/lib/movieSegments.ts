@@ -69,6 +69,8 @@ export const movieCanvas = (m: MovieManifest) => renderCanvas(m, SHOT_FAMILY);
 export type ShotHandoff = { handoff: Omit<WizardHandoff, 'n'>; skipped: number } | { blocked: string; detail?: string };
 /** Text of the scene as the model reads it: what happens and who is in it, the state it starts from and ends in, and the spoken lines. */
 export function shotPrompt(_m: MovieManifest, shot: MovieItem): string {
+  // A Prompt Forge prompt is finished: its states and lines are already written into it.
+  if (shot.forged) return shot.text.trim();
   const parts = [shot.text.trim()];
   if (shot.entry?.trim()) parts.push(`At the start: ${shot.entry.trim()}`);
   for (const d of shot.dialogue ?? []) parts.push(`${d.speaker} says: "${d.line}"${d.delivery ? ` (${d.delivery})` : ''}.`);
