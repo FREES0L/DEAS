@@ -22,7 +22,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
 import { isGguf, clipLoaderName, nativeImageReferenceEncoders, nativeImageReferenceLimit, safeComfyModel, animaLoraNode, type DiagnosticImageIntentV1, type RecipeAllowlist } from '../../lib/execution';
 import { autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob, stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readCurrentWorkbench, pollWorkbench, uploadMask, uploadInput, checkMusicSource, readH3Session, readRefMods, isImageIntent, type JobStatus, type H3ImportedVideo } from '../../lib/jobs';
-import { chunkCount, defaultVideoOutput, h3LatentChanged, h3LatentDefaults, h3RegenerateTargets, h3Scalings, isH3Video, isVideoEnhanceIntent, isVideoIntent, latentUpscaleSize, regenerateSize, videoFrames, type H3LatentAdvanced, type H3RegenerateTarget, type H3Scaling, type VideoFamily, type VideoIntentV1, type VideoOutput } from '../../lib/videoIntent';
+import { chunkCount, defaultVideoOutput, h3LatentChanged, h3LatentDefaults, h3RegenerateTargets, h3Scalings, isH3Video, isVideoEnhanceIntent, isVideoIntent, latentUpscaleSize, regenerateSize, regenerateSteps, videoFrames, type H3LatentAdvanced, type H3RegenerateTarget, type H3Scaling, type VideoFamily, type VideoIntentV1, type VideoOutput } from '../../lib/videoIntent';
 import { defaultAbc, defaultMusicGeneration, isMusicIntent, isMusicPipeline, musicBounds, musicMaxDuration, type AbcSettings, type MusicGenerationSettings, type MusicIntentV1, type MusicPlanning } from '../../lib/musicIntent';
 import { MusicPrompts, type MusicField } from './MusicPrompts';
 import { MusicSettings } from './MusicSettings';
@@ -121,9 +121,12 @@ interface LatentPref {enabled:boolean;model:string;scale:number;steps:number;den
 const defaultLatent:LatentPref={enabled:false,model:'',scale:2,steps:1,denoise:0.2};
 const isLatentPref=(v:unknown):v is LatentPref=>{const p=v as LatentPref;return !!p&&typeof p.enabled==='boolean'&&typeof p.model==='string'&&[p.scale,p.steps,p.denoise].every(Number.isFinite)&&p.denoise>=0&&p.denoise<=1&&(p.advanced?.sharpness===undefined||Number.isInteger(p.advanced.sharpness)&&p.advanced.sharpness>=1&&p.advanced.sharpness<=6);};
 /** H3 Hi-Res Regenerate card; `model` is the latent upscaler (the card's own diffusion model is not offered yet). */
-interface RegeneratePref {enabled:boolean;lora:string;target:H3RegenerateTarget;model:string;spatialTiling:boolean;strength?:number}
-const defaultRegenerate:RegeneratePref={enabled:false,lora:'',target:'2K',model:'',spatialTiling:true};
-const isRegeneratePref=(v:unknown):v is RegeneratePref=>{const p=v as RegeneratePref;return !!p&&typeof p.enabled==='boolean'&&typeof p.lora==='string'&&typeof p.model==='string'&&typeof p.spatialTiling==='boolean'&&h3RegenerateTargets.includes(p.target)&&(p.strength===undefined||Number.isFinite(p.strength)&&p.strength>=0&&p.strength<=2);};
+/** `denoise` is Hi-Res's own (0.3.63); a pref without it was saved while denoise was shared and tiling defaulted on. */
+interface RegeneratePref {enabled:boolean;lora:string;target:H3RegenerateTarget;model:string;spatialTiling:boolean;strength?:number;denoise?:number}
+const defaultRegenerate:RegeneratePref={enabled:false,lora:'',target:'2K',model:'',spatialTiling:false,denoise:1};
+/** Pre-0.3.63 prefs take the new defaults: own denoise 1 (full preset) and spatial tiling off. */
+const currentRegenerate=(p:RegeneratePref):RegeneratePref=>p.denoise===undefined?{...p,denoise:1,spatialTiling:false}:p;
+const isRegeneratePref=(v:unknown):v is RegeneratePref=>{const p=v as RegeneratePref;return !!p&&typeof p.enabled==='boolean'&&typeof p.lora==='string'&&typeof p.model==='string'&&typeof p.spatialTiling==='boolean'&&h3RegenerateTargets.includes(p.target)&&(p.strength===undefined||Number.isFinite(p.strength)&&p.strength>=0&&p.strength<=2)&&(p.denoise===undefined||Number.isFinite(p.denoise)&&p.denoise>=0&&p.denoise<=1);};
 const latentModels=(family:VideoFamily|undefined,allow:RecipeAllowlist|null)=>(family==='minimax-h3'?allow?.h3LatentUpscaleModels:allow?.latentUpscaleModels)?.filter(m=>{
  const file=m.split(/[/\\]/).pop()!.toLowerCase();
  return /\.(safetensors|sft)$/.test(m)&&(family==='minimax-h3'?!/ltx/i.test(m):file.startsWith('ltx')&&file.includes('spatial')&&file.includes('upscal'));
@@ -347,7 +350,8 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [streamDecode,setStreamDecode]=usePref('studio.run.streamDecode',false,isBoolean);
  const [h3Latent,setH3Latent]=usePref('studio.run.latent.h3',defaultLatent,isLatentPref);
  const [ltxLatent,setLtxLatent]=usePref('studio.run.latent.ltx',defaultLatent,isLatentPref);
- const [regeneratePref,setRegenerate]=usePref('studio.run.regenerate.h3',defaultRegenerate,isRegeneratePref);
+ const [storedRegenerate,setRegenerate]=usePref('studio.run.regenerate.h3',defaultRegenerate,isRegeneratePref);
+ const regeneratePref=useMemo(()=>currentRegenerate(storedRegenerate),[storedRegenerate]);
  const [latentDownload,setLatentDownload]=useState<VideoFamily|null>(null);
  const latentDialog=useRef<HTMLDialogElement>(null);
  const [visionDownload,setVisionDownload]=useState(false);
@@ -654,6 +658,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const regenerateLoras=(choices?.loras??[]).filter(l=>/regenerat/i.test(l));
  const regenerateLora=regeneratePref.lora||regenerateLoras[0]||'';
  const regenerateOriginal=regeneratePref.target==='Original';
+ const regenerateDenoise=regeneratePref.denoise??1;
+ const regenerateRefineSteps=regenerateSteps(regenerateDenoise);
  const regenerateModel=regeneratePref.model||latentChoices.find(m=>/3d_conv/i.test(m))||latentChoices[0]||'';
  const regenerateSharpness=!regenerateOriginal&&/2d_conv/i.test(regenerateModel);
  const sharedSharpness=h3Latent.advanced?.sharpness??1;
@@ -964,7 +970,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const regenerateProblems=!regenerateEnabled?[]:[...(!choices?[]:[
   ...[...(streamRequested?[]:['DEAS_VideoPostprocessGate']),'DaSiWaH3HiResRegenerate'].filter(n=>!choices.nodes.includes(n)).map(name=>t('studio.run.regenerate.nodeMissing',{name})),
   ...(!regenerateLoras.includes(regenerateLora)?[t('studio.run.regenerate.loraMissing')]:[]),
-   ...(!choices.h3RegenerateTuning&&(h3Latent.denoise!==1||regenerateSharpness&&sharedSharpness!==1)?[t('studio.run.regenerate.tuningMissing')]:[]),
+   ...(!choices.h3RegenerateTuning&&(regenerateDenoise!==1||regenerateSharpness&&sharedSharpness!==1)?[t('studio.run.regenerate.tuningMissing')]:[]),
    ...(regenerateOriginal&&!choices.h3RegenerateOriginal?[t('studio.run.regenerate.originalUnavailable')]:[]),
    ...(!regenerateOriginal&&!latentChoices.includes(regenerateModel)?[t('studio.run.latent.missing',{name:regenerateModel||t('studio.run.latent.model')})]:[])]),
   ...(!validCanvas(regenerateCanvas)?[t('studio.run.resolution.invalid')]:[])];
@@ -1260,7 +1266,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
     const mode=refs.length===0?'T2VA':refs.length===2?'FL2VA':refs[0].slot===0?'I2VA':'L2VA';
     intent={...base,family:vf,h3:{mode,audioVae,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,references:refs,...(cont?{continuity:cont.continuity}:{}),...(refs.length?scaling:{})}};
    }
-   if(vf==='minimax-h3'&&intent.family==='minimax-h3'&&regenerateEnabled)intent={...intent,latentUpscale:{model:regenerateOriginal?'interpolation':regenerateModel,regenerate:{lora:regenerateLora,target:regeneratePref.target,...((regeneratePref.strength??1)===1?{}:{strength:regeneratePref.strength}),...(h3Latent.denoise===1?{}:{denoise:h3Latent.denoise}),...(regenerateSharpness&&sharedSharpness!==1?{sharpness:sharedSharpness}:{}),...(regeneratePref.spatialTiling?{}:{spatialTiling:false})}}};
+   if(vf==='minimax-h3'&&intent.family==='minimax-h3'&&regenerateEnabled)intent={...intent,latentUpscale:{model:regenerateOriginal?'interpolation':regenerateModel,regenerate:{lora:regenerateLora,target:regeneratePref.target,...((regeneratePref.strength??1)===1?{}:{strength:regeneratePref.strength}),...(regenerateDenoise===1?{}:{denoise:regenerateDenoise}),...(regenerateSharpness&&sharedSharpness!==1?{sharpness:sharedSharpness}:{}),...(regeneratePref.spatialTiling?{}:{spatialTiling:false})}}};
    if(vf==='minimax-h3'&&intent.family==='minimax-h3'&&latentEnabled)intent={...intent,latentUpscale:{model:latentModel,scale:latentPref.scale,steps:latentPref.steps,denoise:latentPref.denoise,...(latentAdvanced?{advanced:latentAdvanced}:{})}};
    if(isH3Video(vf)&&faceRefine.auto)intent={...intent,faceRefine:faceRefineBlock};
    if(vf==='minimax-h3'&&streamDecode)intent={...intent,streamDecode:true};
@@ -2303,8 +2309,8 @@ const promptTools=forgeContext&&<>
    setStreamDecode(intent.streamDecode===true);
    if(intent.family==='minimax-h3'){
     const u=intent.latentUpscale;
-    setH3Latent(u&&!u.regenerate?{...defaultLatent,...u,enabled:true}:u?.regenerate?{...h3Latent,enabled:false,denoise:u.regenerate.denoise??1,advanced:{...h3Latent.advanced,sharpness:u.regenerate.sharpness??1}}:{...h3Latent,enabled:false});
-    setRegenerate(u?.regenerate?{...regeneratePref,enabled:true,model:u.regenerate.target==='Original'?regeneratePref.model:u.model,lora:u.regenerate.lora,target:u.regenerate.target,spatialTiling:u.regenerate.spatialTiling??true,strength:u.regenerate.strength}:{...regeneratePref,enabled:false});
+    setH3Latent(u&&!u.regenerate?{...defaultLatent,...u,enabled:true}:u?.regenerate?{...h3Latent,enabled:false,advanced:{...h3Latent.advanced,sharpness:u.regenerate.sharpness??1}}:{...h3Latent,enabled:false});
+    setRegenerate(u?.regenerate?{...regeneratePref,enabled:true,model:u.regenerate.target==='Original'?regeneratePref.model:u.model,lora:u.regenerate.lora,target:u.regenerate.target,spatialTiling:u.regenerate.spatialTiling??true,strength:u.regenerate.strength,denoise:u.regenerate.denoise??1}:{...regeneratePref,enabled:false});
    }
    if(intent.family==='ltx-2')setLtxLatent(intent.latentUpscale?{...defaultLatent,...intent.latentUpscale,enabled:true}:{...ltxLatent,enabled:false});
   }
@@ -2443,7 +2449,7 @@ const promptTools=forgeContext&&<>
   moss,
   latentSpikeGuard:videoFamily==='minimax-h3'&&latentEnabled&&!!(latentPref.advanced?.spikeGuard),
   regenerate:regenerateEnabled,
-  regenerateTilingOff:regenerateEnabled&&!regeneratePref.spatialTiling,
+  regenerateTiling:regenerateEnabled&&regeneratePref.spatialTiling,
   samVideoCuts,
   faceRefine:faceRefineAutoEnabled&&!faceRefineAutoUnavailable,
   faceRefinePrimaryOnly:faceRefineAutoEnabled&&!faceRefineAutoUnavailable&&!!faceRefine.primaryOnly,
@@ -2757,7 +2763,7 @@ const promptTools=forgeContext&&<>
          {isVideo&&isH3Video(videoFamily)&&<div className="wb-option"><label className="wb-option-row"><input data-stream-decode type="checkbox" checked={streamDecode} disabled={!streamDecode&&!!streamReason} aria-describedby="wb-stream-help" onChange={e=>setStreamDecode(e.target.checked)}/>{t('studio.run.streamDecode.label')}</label><small id="wb-stream-help">{streamReason||t('studio.run.streamDecode.hint')}</small></div>}
          <label className="wb-option"><span>{t('studio.run.latent.model')}</span><select data-latent-upscale-model value={latentModel} onChange={e=>setLatentPref({...latentPref,model:e.target.value})}>{!latentChoices.includes(latentModel)&&<option value={latentModel}>{latentModel||t('studio.run.latent.choose')}</option>}{latentChoices.map(m=><option key={m} value={m}>{m}</option>)}</select></label>
          <label className="wb-option"><span>{t('studio.run.upscale')}</span><input data-latent-upscale-scale type="number" min={1} max={8} step={0.25} disabled={videoFamily==='ltx-2'} value={videoFamily==='ltx-2'?2:latentPref.scale} onChange={e=>setLatentPref({...latentPref,scale:Number(e.target.value)})}/></label>
-         {videoFamily==='minimax-h3'&&<><label className="wb-option"><span>{t('studio.run.latent.steps')}</span><input data-latent-upscale-steps type="number" min={1} max={100} step={1} value={latentPref.steps} onChange={e=>setLatentPref({...latentPref,steps:Number(e.target.value)})}/><small>{t('studio.run.latent.stepsHint')}</small></label><label className="wb-option"><span>{t('studio.run.latent.denoise')}</span><input data-latent-upscale-denoise type="number" min={0} max={1} step={0.05} value={latentPref.denoise} title={t('studio.run.regenerate.denoiseHint')} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setLatentPref({...latentPref,denoise:clamp(n,0,1)});}}/></label></>}
+         {videoFamily==='minimax-h3'&&<><label className="wb-option"><span>{t('studio.run.latent.steps')}</span><input data-latent-upscale-steps type="number" min={1} max={100} step={1} value={latentPref.steps} onChange={e=>setLatentPref({...latentPref,steps:Number(e.target.value)})}/><small>{t('studio.run.latent.stepsHint')}</small></label><label className="wb-option"><span>{t('studio.run.latent.denoise')}</span><input data-latent-upscale-denoise type="number" min={0} max={1} step={0.05} value={latentPref.denoise} title={t('studio.run.latent.denoiseHint')} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setLatentPref({...latentPref,denoise:clamp(n,0,1)});}}/></label></>}
         </div>
          {videoFamily==='minimax-h3'&&(()=>{const a={...h3LatentDefaults,...latentPref.advanced};const set=(patch:H3LatentAdvanced)=>setLatentPref({...latentPref,advanced:{...latentPref.advanced,...patch}});
            const num=(k:'cfg'|'memoryBudgetMb'|'guardSensitivity'|'guardStrength'|'memoryReservePct'|'continuityMaskStrength',min:number,max:number,step:number,hint?:string)=><label className="wb-option" key={k}><span>{t(`studio.run.latent.${k}`)}</span><input data-latent-advanced={k} type="number" min={min} max={max} step={step} value={a[k]} onChange={e=>set({[k]:Number(e.target.value)})}/>{hint&&<small>{t(hint)}</small>}</label>;
@@ -2785,7 +2791,7 @@ const promptTools=forgeContext&&<>
          <div className="wb-option"><label className="wb-option-row"><input data-regenerate-enabled type="checkbox" checked={regenerateEnabled} disabled={latentEnabled} onChange={e=>setRegenerate({...regeneratePref,enabled:e.target.checked,lora:regenerateLora,model:regenerateModel})}/>{t(regenerateOriginal?'studio.run.regenerate.original':'studio.run.regenerate.enabled')}</label><small>{t(regenerateOriginal?'studio.run.regenerate.originalHint':'studio.run.regenerate.hint',{width:String(regenerateCanvas.width),height:String(regenerateCanvas.height)})}</small>{latentEnabled&&<small data-regenerate-latent-on>{t('studio.run.regenerate.latentOn')}</small>}</div>
          <label className="wb-option"><span>{t('studio.run.regenerate.lora')}</span><select data-regenerate-lora value={regenerateLora} onChange={e=>setRegenerate({...regeneratePref,lora:e.target.value})}>{!regenerateLoras.includes(regenerateLora)&&<option value={regenerateLora}>{regenerateLora||t('studio.run.regenerate.noLora')}</option>}{regenerateLoras.map(l=><option key={l} value={l}>{l}</option>)}</select></label>
          <label className="wb-option"><span>{t('studio.run.regenerate.strength')}</span><input data-regenerate-strength type="number" min={0} max={2} step={0.05} value={regeneratePref.strength??1} title={t('studio.run.regenerate.strengthHint')} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setRegenerate({...regeneratePref,strength:clamp(n,0,2)});}}/><small>{t('studio.run.regenerate.strengthHint')}</small></label>
-         <label className="wb-option"><span>{t('studio.run.regenerate.denoise')}</span><input data-regenerate-denoise type="number" min={0} max={1} step={0.05} value={h3Latent.denoise} title={t('studio.run.regenerate.denoiseHint')} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setH3Latent({...h3Latent,denoise:clamp(n,0,1)});}}/><small>{t('studio.run.regenerate.denoiseHint')}</small></label>
+         <label className="wb-option"><span>{t('studio.run.regenerate.denoise')}</span><input data-regenerate-denoise type="number" min={0} max={1} step={0.05} value={regenerateDenoise} title={t('studio.run.regenerate.denoiseHint')} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setRegenerate({...regeneratePref,denoise:clamp(n,0,1)});}}/><small>{t('studio.run.regenerate.denoiseHint')}</small><small data-regenerate-steps={regenerateRefineSteps} role={regenerateRefineSteps===0?'alert':undefined}>{t(regenerateRefineSteps>0?'studio.run.regenerate.steps':regenerateOriginal?'studio.run.regenerate.stepsNoneOriginal':'studio.run.regenerate.stepsNone',{count:String(regenerateRefineSteps)})}</small></label>
          <label className="wb-option"><span>{t('studio.run.regenerate.sharpness')}</span><input data-regenerate-sharpness type="number" min={1} max={6} step={1} disabled={!regenerateSharpness} value={sharedSharpness} title={t('studio.run.regenerate.sharpnessHint')} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n))setH3Latent({...h3Latent,advanced:{...h3Latent.advanced,sharpness:clamp(Math.round(n),1,6)}});}}/><small>{t('studio.run.regenerate.sharpnessHint')}</small></label>
          {!regenerateOriginal&&<label className="wb-option"><span>{t('studio.run.regenerate.model')}</span><select data-regenerate-model value={regenerateModel} onChange={e=>setRegenerate({...regeneratePref,model:e.target.value})}>{!latentChoices.includes(regenerateModel)&&<option value={regenerateModel}>{regenerateModel||t('studio.run.latent.choose')}</option>}{latentChoices.map(m=><option key={m} value={m}>{m}</option>)}</select></label>}
           <label className="wb-option"><span>{t('studio.run.regenerate.target')}</span><select data-regenerate-target value={regeneratePref.target} onChange={e=>setRegenerate({...regeneratePref,target:e.target.value as H3RegenerateTarget})}>{h3RegenerateTargets.map(o=><option key={o} value={o}>{o==='Original'?t('studio.run.regenerate.original'):o}</option>)}</select></label>

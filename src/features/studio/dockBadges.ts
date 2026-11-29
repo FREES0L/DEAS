@@ -45,7 +45,8 @@ export interface PostBadgeInput {
   moss?: boolean;
   latentSpikeGuard?: boolean;
   regenerate?: boolean;
-  regenerateTilingOff?: boolean;
+  /** Spatial tiling is an opt-in since 0.3.63 (default off), so turning it on counts. */
+  regenerateTiling?: boolean;
   samVideoCuts?: boolean;
   faceRefine?: boolean;
   faceRefinePrimaryOnly?: boolean;
@@ -63,7 +64,7 @@ export function postCategoryFunctions(p: PostBadgeInput): Record<PostCategoryId,
   return {
     audio: p.audio && p.audioMode !== 'off' ? ['audio'] : [],
     latent: [...(p.video && p.latent ? ['latent', ...(p.latentSpikeGuard ? ['latent.spikeGuard'] : [])] : []), ...(h3Video && p.streamDecode ? ['streamDecode'] : [])],
-    regenerate: h3Video && p.regenerate ? ['regenerate', ...(p.regenerateTilingOff ? ['regenerate.tilingOff'] : [])] : [],
+    regenerate: h3Video && p.regenerate ? ['regenerate', ...(p.regenerateTiling ? ['regenerate.tiling'] : [])] : [],
     'face-analysis': (h3Video || imageEligible && p.h3Image) && p.faceRefine ? ['faceRefine', ...(h3Video && p.samVideoCuts ? ['faceAnalysis.cuts'] : []), ...(p.faceRefinePrimaryOnly ? ['faceRefine.primaryOnly'] : [])] : [],
     sam: imageEligible && p.sam ? ['sam'] : [],
     refine: refineEligible && p.refine ? ['refine', ...(p.refineTiled ? ['refine.tiled'] : [])] : [],

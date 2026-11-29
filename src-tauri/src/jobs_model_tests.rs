@@ -336,6 +336,48 @@ fn model_check_second_encoder_uses_projection_slot_and_override_never_hides_corr
 }
 
 #[test]
+fn model_check_top_level_audio_vae_uses_audio_vae_slot() {
+    // Standalone `h3-face-refine` carries `audioVae` at the top level, not in a block.
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("vae");
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("minimax_h3_audio_vae_fp32.safetensors");
+    let mut head = json!({});
+    let mut end = 0u64;
+    for (key, shape) in [
+        ("latents_mean", vec![32u64]),
+        ("latents_std", vec![32]),
+        ("dec_in_proj.weight", vec![2048, 32, 1]),
+    ] {
+        let next = end + shape.iter().product::<u64>();
+        head[key] = json!({"dtype":"U8","shape":shape,"data_offsets":[end,next]});
+        end = next;
+    }
+    let header = serde_json::to_vec(&head).unwrap();
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend(header);
+    bytes.resize(bytes.len() + end as usize, 0);
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(
+        crate::model_families::detect_component("vae", &path),
+        Some("h3_audio_vae")
+    );
+    let name = "minimax_h3_audio_vae_fp32.safetensors";
+    let mut models = LocalModels {
+        roots: vec![root.path().into()],
+        selected: vec![("vaes".into(), name.into())],
+        context: json!({"recipeId":"h3-face-refine","family":"minimax-h3","vae":"video.safetensors","audioVae":name}),
+    };
+    assert!(models.validate().is_ok());
+    // The same file in the video VAE role is still refused.
+    models.context = json!({"family":"minimax-h3","vae":name});
+    assert!(models
+        .validate()
+        .unwrap_err()
+        .contains("MODEL_COMPONENT_MISMATCH"));
+}
+
+#[test]
 fn model_check_auxiliary_checkpoint_is_not_the_generation_family() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("checkpoints");

@@ -219,10 +219,14 @@ impl LocalModels {
                             || self.context["checkpoint"].as_str() == Some(name)
                             || self.context["model"].as_str() == Some(name)
                     });
+                // Component role key at the top level (standalone `h3-face-refine`) or
+                // one level down (`diffusion`/`ltx` blocks of generation intents).
                 let nested_name = |key: &str| {
-                    self.context
-                        .as_object()
-                        .is_some_and(|i| i.values().any(|v| v[key].as_str() == Some(name)))
+                    self.context[key].as_str() == Some(name)
+                        || self
+                            .context
+                            .as_object()
+                            .is_some_and(|i| i.values().any(|v| v[key].as_str() == Some(name)))
                 };
                 let slot = match field.as_str() {
                     "vaes" if nested_name("audioVae") => Some("audioVaes"),

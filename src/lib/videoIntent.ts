@@ -100,6 +100,8 @@ export function regenerateSize(width:number,height:number,target:H3RegenerateTar
  const edge=(n:number)=>roundHalfEven(n*short/min/32)*32;
  return {width:edge(width),height:edge(height)};
 }
+/** Mirror of native SplitSigmasDenoise on the 3-step Hi-Res preset: refine steps that actually run (0 = upscale only, no regeneration). */
+export const regenerateSteps=(denoise:number)=>roundHalfEven(3*denoise);
 /** Final canvas of a latent upscale block of either kind. */
 export const latentOutputSize=(family:VideoFamily,size:{width:number;height:number},u:H3LatentUpscale|H3RegenerateUpscale|LtxLatentUpscale)=>
  u.regenerate?regenerateSize(size.width,size.height,u.regenerate.target):latentUpscaleSize(family,size,u.scale??1);

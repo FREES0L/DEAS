@@ -38,6 +38,8 @@ test('H3 Hi-Res Regenerate stage shows upscaler, LoRA, target and the regenerate
  const stage=view.container.querySelector('[data-plan-stage="latentUpscale"]')!.textContent!;
  for(const text of ['up3d.safetensors','regen_h3.safetensors','1080P','1920 × 1088'])expect(stage).toContain(text);
  expect(stage).not.toContain('Upscale refine steps');
+ expect(view.container.querySelector('[data-plan-regenerate-steps]')?.getAttribute('data-plan-regenerate-steps')).toBe('3');
+ expect(stage).toContain('Spatial tiling');
  expect(view.container.querySelector('[data-plan-stage="output"]')?.textContent).toContain('1920 × 1088');
  view.rerender(<I18nProvider><GenerationMetadata job={{id:'v',baseUrl:'http://localhost',promptId:'p',state:'succeeded',error:null,generationReady:false,outputs:[],intent:video}}/></I18nProvider>);
  expect(view.container.textContent).toContain('1920 × 1088');
