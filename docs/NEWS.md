@@ -1,5 +1,47 @@
 # News
 
+## 0.3.62
+
+This release rolls up 0.3.51 to 0.3.62. It is almost all **Movie Maker**: the planner now works in steps so a whole film no longer has to fit into one request, the scenes are written as one continuous film, their real prompts come from Prompt Forge, music is optional, and the finished film arrives even when the backend's join job does not deliver.
+
+### The plan is made in steps
+
+**Suggest the plan** no longer asks for the whole film at once. First an **outline**: a story bible, one **visual style** for the whole film, a cast sheet with every recurring person's fixed look, and one short beat per scene — shown to you, and nothing is written further until you press **Approve outline · write the scenes**. Then **one request per scene**, each written as part of one continuous film: the story so far, the previous scene as it was actually written and how it ends, the next scenes' beats, and what its transition means (a *seamless* scene opens on exactly the frame the previous one ends on; a *blend* opens on a composition that dissolves well). Afterwards a **continuity review** reads neighbouring scenes and rewrites the ones that really contradict each other, and finally the music. Progress shows per scene, **Stop after this scene** pauses, and an unfinished plan survives closing the tab or restarting the app — **Continue writing** does only the missing scenes.
+
+- **Context window** (4,096–32,768 tokens, remembered per model) sits next to the planner model; the local runner opens it, Ollama gets it as `num_ctx`, and a request that does not fit is refused with its size instead of being cut short.
+- **Film length (s)** and **Scenes** say what the plan should aim for; an impossible combination for this model is refused before anything is sent, and lengths are put on the model's grid with a one-line note instead of throwing the plan away.
+- **Rewrite with the planner** rewrites a single scene from its neighbours and inputs, and shows the suggestion before it replaces anything.
+- Small models no longer break the plan with *The answer is not valid JSON*: local and Ollama requests are constrained to JSON, damaged answers are repaired and asked for once more with the reason.
+
+### Scene prompts are written by Prompt Forge
+
+The planner still decides the story, the scenes, their lengths and transitions and where the media go — but each scene's real prompt is now written by **Prompt Forge's MiniMax H3 Director**, exactly as the Prompt Forge tab writes one for a Generate run: the scene's mode (REF2VA / I2VA / FL2VA / L2VA / T2VA), its references with labels, people and *what to take from it*, your media notes as Cast cards, the scene's length and the movie canvas. Such a prompt goes to Generate as it is, and the scene panel says it was written by Prompt Forge; **Write with Prompt Forge** writes one scene again from its current text and media. A scene Forge cannot write keeps the planner's text, and the proposal says so.
+
+### Your media carry their settings everywhere
+
+- A reference medium has Prompt Forge's whole **Label** list, **What to take from it** and, for a character label, **People & order** — and those settings now ride into *every* scene that medium is used in, including scenes the plan placed (before, a planned placement dropped even the label).
+- **Keep in every scene** holds a person or object as a reference in every scene and gives it a Director label, so the model knows which reference it is; a scene with no room left under H3's reference counts is skipped and named rather than silently dropping one of your media.
+- **Select several media** (box on the card, Ctrl/⌘+click, Shift for a range) and one bar applies a single setting to all of them, naming what could not be applied.
+- A medium's card shows what it is set to (*Characters 1 + 2*, *Custom: the coat*), drag a medium or a scene card to reorder (or **Alt+←/→**; a seamless chain moves as a whole), and *Add media* lists what is already in the movie.
+
+### Music is optional and says what it will really be sent as
+
+**Add music to the film** (off by default, also for older movies) — off, the film keeps only the sound MiniMax H3 makes itself. **What music** chooses **Instrumental music only** or **Song: music and sung lyrics**, and the track is always as long as the film. The style sent to ACE-Step is matched to the lyrics so a song is never labelled instrumental, with **Sent to the model as: …** shown when it differs from your text, and Movie Maker states when the lyrics cannot be sung in that time. A generated track is made again when its settings changed; a music file you chose is never replaced.
+
+### The finished film arrives even when the backend join does not
+
+When the backend's *Join clips* job is refused, fails, or never produces a file, the same clips are stitched natively with FFmpeg as hard cuts and the note says why — only when both fail is no film made, with both reasons. Step 4 now shows **The finished film** with **Open the film** and **Show in folder**, and the messages of every step appear there. A join also accepts DEAS' own H3 outputs, which carry no colour or field-order tags (interlaced, HDR, rotated and variable-rate clips are still refused).
+
+### Making scenes again, and less friction
+
+- A **Keep / Remake** switch under a made scene's card marks it for the next **Make the movie** (the button then reads *Make the movie · n scene(s) to make*) without touching the existing clip or film; a scene's own **Make it again now** starts right away.
+- The Movie Maker header and its entry in the wizard list show **Working: …** while anything is being made, even while another wizard is open.
+- Resolution, Steps and CFG are always shown — the *Settings* dropdown that could quietly hand every shot to Generate's values is gone.
+- Panel text fields start small, scroll and grow at the corner, a **▾ More settings below** bar appears when settings are below the fold, and every Movie Maker button has the same height.
+- The two planner buttons say what they do: **Plan from my scenes** and **Approve outline · write the scenes (n)**.
+
+[Movie Maker guide →](DARK-WIZARDS.md#movie-maker)
+
 ## 0.3.50
 
 Two community contributions, plus the follow-ups they needed: imported wildcard folders in Studio, and a Movie Maker that never applies a result to the wrong thing.
