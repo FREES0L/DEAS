@@ -125,7 +125,7 @@ fn write_index(index_dir: &Path, root: &Path) -> IndexSource {
     };
     let index = json!({
         "schema": crate::downloads::models::index::SCHEMA,
-        "detector": env!("CARGO_PKG_VERSION"),
+        "detector": crate::downloads::models::index::detector(),
         "roots": roots,
         "records": [
             // Image families: the self-contained loader and the split one with its two

@@ -29,7 +29,7 @@ test('LoRA declarations offer only native-valid recipe families with LoRA signat
  mount({...model,category:'loras',detectedFamily:'sdxl'});open();
  const ids=[...screen.getByLabelText('Model family').querySelectorAll('option')].map(o=>o.value);
  expect(ids).toEqual(['',...families.filter(f=>['checkpoint','diffusion'].includes(f.loader)&&f.lora.length>0).map(f=>f.id)]);
- expect(ids).not.toContain('moss-image');expect(ids).not.toContain('sam3');
+ expect(ids).toContain('moss-image');expect(ids).not.toContain('sam3');
 });
 test('failed saves stay open, report error and allow retry without duplicate busy writes',async()=>{
  mount({...model,detectedFamily:'anima'});open();expect(screen.getByLabelText('Model family')).toHaveProperty('value','anima');

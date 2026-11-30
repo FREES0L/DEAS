@@ -353,6 +353,83 @@ def validate_h3(vae, video):
     return shape
 
 
+def publish(decode, shape, audio, depth, *, house, codec, container, frame_rate, quality,
+            save_metadata, filename_prefix, save_output, crop_to_audio, audio_codec, audio_bitrate,
+            save_first_frame, save_last_frame, seed, prompt, extra_pnginfo, interrupt,
+            log_tag='DEAS H3 Streaming Video Save'):
+    """Encode `decode(sink)` with the house codec/container candidates and publish the first
+    validated file under the house naming; returns the node result (empty IMAGE, filename).
+
+    `decode` runs again for each candidate that fails after encoding (see encode_stream)."""
+    import torch
+    import folder_paths
+    output_dir = folder_paths.get_output_directory() if save_output else folder_paths.get_temp_directory()
+    prefix = house._format_filename_prefix(filename_prefix, seed=seed)
+    directory, name, counter, subfolder, _ = folder_paths.get_save_image_path(prefix, output_dir, shape[4], shape[3])
+    metadata = house._metadata_file(prompt, extra_pnginfo) if save_metadata else None
+    available = house._available_encoders()
+    errors = []
+    animated = house._animated_image_settings(container)
+    candidates = []
+    if animated:
+        for encoder in house._animated_image_encoder_candidates(container):
+            candidates.append((container, container, encoder, None))
+    else:
+        pairs = [(selected, target) for selected in house._codec_candidates(codec)
+                 for target in (house._auto_container_candidates(selected, container) if codec == 'Auto' else house._container_candidates(selected, container))]
+        if ('H.264', 'MP4') not in pairs:
+            pairs.append(('H.264', 'MP4'))
+        for selected, target in pairs:
+            for encoder in house._ENCODER_NAMES[selected]:
+                for audio_encoder in house._audio_encoder_candidates(audio_codec, target) if audio is not None else (None,):
+                    candidates.append((selected, target, encoder, audio_encoder))
+    for attempt, (selected, target, encoder, audio_encoder) in enumerate(candidates):
+        if encoder not in available or (audio_encoder is not None and audio_encoder not in available):
+            continue
+        # The final candidate publishes even when only the metadata round-trip failed: after
+        # an expensive decode a file without container provenance still beats no file, and
+        # the warning names exactly what is missing.
+        lenient_metadata = attempt == len(candidates) - 1
+        active_audio = None if animated else audio
+        active_depth = 8 if target == 'Animated WebP' else depth
+        extension = animated[0] if animated else house._CONTAINER_EXTENSIONS[target]
+        path = Path(directory) / house._output_filename(name, counter, extension, active_audio is not None)
+        try:
+            exports = encode_stream(decode, shape, path, house.helper_pyav_video,
+                container_name=target, encoder=encoder, frame_rate=frame_rate,
+                bit_depth=active_depth, quality=quality, audio=active_audio,
+                audio_encoder=audio_encoder, audio_bitrate=audio_bitrate,
+                metadata=None if animated else metadata, interrupt=interrupt,
+                crop_to_audio=False if animated else crop_to_audio,
+                save_first_frame=save_first_frame, save_last_frame=save_last_frame,
+                metadata_strict=not lenient_metadata or bool(animated),
+                on_warning=lambda note: print(f'[{log_tag}] WARN published '
+                                              f'without full container provenance: {note}',
+                                              flush=True))
+        except (CodecFailure, ValidationFailure) as error:
+            reason = f'{selected}/{target}/{encoder}/{audio_encoder}: {error}'
+            if isinstance(error, ValidationFailure):
+                print(f'[{log_tag}] readback check rejected this candidate, '
+                      f'trying the next one: {reason} (stage: {error.stage}, diagnosis: '
+                      f'{error.diagnosis})', flush=True)
+            errors.append(reason)
+            continue
+        output_type = 'output' if save_output else 'temp'
+        mime = animated[2] if animated else {'MP4': 'video/mp4', 'WebM': 'video/webm', 'MKV': 'video/x-matroska'}[target]
+        asset = {'filename': path.name, 'subfolder': subfolder, 'type': output_type,
+                 'format': mime, 'codec': selected, 'bit_depth': active_depth,
+                 'container': target, 'width': shape[4], 'height': shape[3], 'fps': frame_rate}
+        ui = {'images': [{'filename': Path(endpoint).name, 'subfolder': subfolder,
+              'type': output_type, 'format': 'image/png', 'width': shape[4], 'height': shape[3]}
+              for endpoint in exports]}
+        if animated:
+            ui['images'].insert(0, asset)
+        else:
+            ui['gifs'] = [asset]
+        return {'ui': ui, 'result': (torch.empty((0, shape[3], shape[4], 3)), str(path))}
+    raise RuntimeError('No usable H3 streaming encoder: ' + ' | '.join(errors))
+
+
 class DEAS_H3StreamVideoSave:
     @classmethod
     def INPUT_TYPES(cls):
@@ -450,71 +527,13 @@ class DEAS_H3StreamVideoSave:
                 decode(probe)
                 depth = house.detect_bit_depth(values)
                 del values
-        output_dir = folder_paths.get_output_directory() if save_output else folder_paths.get_temp_directory()
-        prefix = house._format_filename_prefix(filename_prefix, seed=seed)
-        directory, name, counter, subfolder, _ = folder_paths.get_save_image_path(prefix, output_dir, shape[4], shape[3])
-        metadata = house._metadata_file(prompt, extra_pnginfo) if save_metadata else None
-        available = house._available_encoders()
-        errors = []
-        animated = house._animated_image_settings(container)
-        candidates = []
-        if animated:
-            for encoder in house._animated_image_encoder_candidates(container):
-                candidates.append((container, container, encoder, None))
-        else:
-            pairs = [(selected, target) for selected in house._codec_candidates(codec)
-                     for target in (house._auto_container_candidates(selected, container) if codec == 'Auto' else house._container_candidates(selected, container))]
-            if ('H.264', 'MP4') not in pairs:
-                pairs.append(('H.264', 'MP4'))
-            for selected, target in pairs:
-                for encoder in house._ENCODER_NAMES[selected]:
-                    for audio_encoder in house._audio_encoder_candidates(audio_codec, target) if audio is not None else (None,):
-                        candidates.append((selected, target, encoder, audio_encoder))
-        for attempt, (selected, target, encoder, audio_encoder) in enumerate(candidates):
-            if encoder not in available or (audio_encoder is not None and audio_encoder not in available):
-                continue
-            # The final candidate publishes even when only the metadata round-trip failed: after
-            # an expensive decode a file without container provenance still beats no file, and
-            # the warning names exactly what is missing.
-            lenient_metadata = attempt == len(candidates) - 1
-            active_audio = None if animated else audio
-            active_depth = 8 if target == 'Animated WebP' else depth
-            extension = animated[0] if animated else house._CONTAINER_EXTENSIONS[target]
-            path = Path(directory) / house._output_filename(name, counter, extension, active_audio is not None)
-            try:
-                exports = encode_stream(decode, shape, path, house.helper_pyav_video,
-                    container_name=target, encoder=encoder, frame_rate=frame_rate,
-                    bit_depth=active_depth, quality=quality, audio=active_audio,
-                    audio_encoder=audio_encoder, audio_bitrate=audio_bitrate,
-                    metadata=None if animated else metadata, interrupt=check_export,
-                    crop_to_audio=False if animated else crop_to_audio,
-                    save_first_frame=save_first_frame, save_last_frame=save_last_frame,
-                    metadata_strict=not lenient_metadata or bool(animated),
-                    on_warning=lambda note: print(f'[DEAS H3 Streaming Video Save] WARN published '
-                                                  f'without full container provenance: {note}',
-                                                  flush=True))
-            except (CodecFailure, ValidationFailure) as error:
-                reason = f'{selected}/{target}/{encoder}/{audio_encoder}: {error}'
-                if isinstance(error, ValidationFailure):
-                    print(f'[DEAS H3 Streaming Video Save] readback check rejected this candidate, '
-                          f'trying the next one: {reason} (stage: {error.stage}, diagnosis: '
-                          f'{error.diagnosis})', flush=True)
-                errors.append(reason)
-                continue
-            output_type = 'output' if save_output else 'temp'
-            mime = animated[2] if animated else {'MP4': 'video/mp4', 'WebM': 'video/webm', 'MKV': 'video/x-matroska'}[target]
-            asset = {'filename': path.name, 'subfolder': subfolder, 'type': output_type,
-                     'format': mime, 'codec': selected, 'bit_depth': active_depth,
-                     'container': target, 'width': shape[4], 'height': shape[3], 'fps': frame_rate}
-            ui = {'images': [{'filename': Path(endpoint).name, 'subfolder': subfolder,
-                  'type': output_type, 'format': 'image/png', 'width': shape[4], 'height': shape[3]}
-                  for endpoint in exports]}
-            if animated:
-                ui['images'].insert(0, asset)
-            else:
-                ui['gifs'] = [asset]
-            return {'ui': ui, 'result': (torch.empty((0, shape[3], shape[4], 3)), str(path))}
-        raise RuntimeError('No usable H3 streaming encoder: ' + ' | '.join(errors))
+        return publish(decode, shape, audio, depth, house=house, codec=codec, container=container,
+                       frame_rate=frame_rate, quality=quality, save_metadata=save_metadata,
+                       filename_prefix=filename_prefix, save_output=save_output,
+                       crop_to_audio=crop_to_audio, audio_codec=audio_codec,
+                       audio_bitrate=audio_bitrate, save_first_frame=save_first_frame,
+                       save_last_frame=save_last_frame, seed=seed, prompt=prompt,
+                       extra_pnginfo=extra_pnginfo, interrupt=check_export)
 
     @classmethod
     def IS_CHANGED(cls, **kwargs):

@@ -253,7 +253,7 @@ fn stage(id: &str, class: &str) -> &'static str {
         "DaSiWaH3HiResRegenerate" => "h3-regenerate",
         "DaSiWaH3TiledUpscale" | "LTXVLatentUpsampler" => "latent-upscale",
         "DaSiWaH3DeropePrepare" | "DaSiWaH3DeropeRecover" => "de-rope",
-        "DEAS_H3FaceRefine" => "face-refine",
+        "DEAS_H3FaceRefine" | "DEAS_H3FaceRefineStreamSave" => "face-refine",
         "DEAS_SAM3VideoWindow" | "SAM3_Detect" | "SAM3_VideoTrack" | "SAM3_TrackToMask" => {
             "segmentation"
         }
@@ -275,6 +275,7 @@ fn stage(id: &str, class: &str) -> &'static str {
         | "SaveImage"
         | "SaveVideo"
         | "DEAS_H3StreamVideoSave"
+        | "DEAS_SourceVideoStreamSave"
         | "DaSiWa_EnhancedVideoCombine"
         | "SaveAudioAdvanced" => "save",
         "YuE2GenerateMusic" => "music-tokens",
@@ -498,6 +499,8 @@ mod tests {
             ("DRK", "SamplerCustomAdvanced", "de-rope"),
             ("DRR", "DaSiWaH3DeropeRecover", "de-rope"),
             ("FR", "DEAS_H3FaceRefine", "face-refine"),
+            ("7", "DEAS_H3FaceRefineStreamSave", "face-refine"),
+            ("B7", "DEAS_SourceVideoStreamSave", "save"),
             ("PM", "ImageUpscaleWithModel", "image-upscale"),
             ("R5", "KSampler", "image-refine"),
             ("R5", "SamplerCustomAdvanced", "image-refine"),

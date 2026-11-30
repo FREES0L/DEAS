@@ -572,8 +572,13 @@ class NodeTests(unittest.TestCase):
     def test_streaming_node_retries_readback_failures_and_relaxes_only_on_the_last_candidate(self):
         source = (HERE / 'h3_stream_video.py').read_text()
         tree = ast.parse(source)
-        node = next(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)
-                    and n.name == 'DEAS_H3StreamVideoSave')
+        # The candidate loop is shared by the H3 and the face-refine streaming savers.
+        node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                    and n.name == 'publish')
+        saver = next(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)
+                     and n.name == 'DEAS_H3StreamVideoSave')
+        self.assertTrue(any(isinstance(c, ast.Call) and getattr(c.func, 'id', None) == 'publish'
+                            for c in ast.walk(saver)), 'the H3 saver publishes through publish()')
         retrying = [handler for handler in ast.walk(node) if isinstance(handler, ast.ExceptHandler)
                     and isinstance(handler.type, ast.Tuple)
                     and {'CodecFailure', 'ValidationFailure'} <= {getattr(e, 'id', None)

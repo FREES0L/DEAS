@@ -36,6 +36,13 @@ test('MOSS verifies each emitted node and exact component choice',()=>{
  for(const node of imageNodes) assert.throws(()=>compileRecipe(image,{...allow,nodes:imageNodes.filter(n=>n!==node)}),new RegExp(node));
 });
 
+test('MOSS LoRAs chain through the generic model-only loader',()=>{
+ const result=compileRecipe({...intent,loras:[{name:'MOSS/style.safetensors',strength:0.8}]},{...allow,nodes:[...nodes,'LoraLoaderModelOnly','LoraLoader'],loras:['MOSS/style.safetensors']});
+ assert.equal(result.graph.L1.inputs.lora_name,'MOSS/style.safetensors');
+ assert.deepEqual(result.graph['5'].inputs.model,['L1',0]);
+ assert.throws(()=>compileRecipe({...intent,loras:[{name:'MOSS/style.safetensors',strength:0.8}]},{...allow,nodes:[...nodes,'LoraLoaderModelOnly','LoraLoader']}),/loras|LoRA/i);
+});
+
 test('MOSS rejects /8-only canvases and unproved combinations but accepts aligned resize',()=>{
  for(const image of [false,true]) {
   const base={...intent,...(image?{inputImage:'ref.png',denoise:0.37}:{})};
@@ -46,7 +53,6 @@ test('MOSS rejects /8-only canvases and unproved combinations but accepts aligne
   {refine:{width:1024,height:1024,denoise:0.5}},
   {inputLayers:[{image:'ref.png',x:0,y:0,width:512,height:768}]},
   {sigmas:Array.from({length:21},(_,n)=>(20-n)/20)},
-  {loras:[{name:'style.safetensors',strength:1}]},
   {options:{vaeTile:512}},
   {inputResize:{width:512,height:768,crop:'disabled',pad:{left:0,right:0,top:0,bottom:0}}},
  ]) assert.throws(()=>compileRecipe({...image,...extra},allow),/MOSS-Image supports plain/);

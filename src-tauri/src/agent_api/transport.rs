@@ -1869,7 +1869,7 @@ mod tests {
         };
         let index = json!({
             "schema": crate::downloads::models::index::SCHEMA,
-            "detector": env!("CARGO_PKG_VERSION"),
+            "detector": crate::downloads::models::index::detector(),
             "roots": roots,
             "records": records,
         });

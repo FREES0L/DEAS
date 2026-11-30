@@ -91,8 +91,20 @@ def reclaim_host_memory(target, measure=None):
     return available
 
 
+def window_estimate(width, height, count, max_objects):
+    """Incremental host bytes of one admitted window (see window_plan)."""
+    # Incremental host estimate: acquisition/copies, union + RGB mask, encode staging;
+    # packed 1008-square tracker masks including stack/copy, plus per-object working masks.
+    pixels = int(width) * int(height)
+    # TrackToMask unpacks the whole window before float conversion/interpolation.
+    estimated = count * (pixels * 68 + 1008 * 1008 * 8 + 128) + count * max_objects * 1008 * 126 * 3 + max_objects * 1008 * 1008 * 16
+    # Shot mode adds a CPU union destination and bounded float64 RGB scoring tiles.
+    return estimated + 128 * 128 * 3 * 8 * 3
+
+
 def window_plan(width, height, fps, frames, seconds, start, duration, max_objects, available, reclaim=None):
-    values = (width, height, fps, frames, seconds, start, duration, max_objects, available)
+    """(frames, estimate, budget) of a frame-exact window; available=None checks metadata only."""
+    values = (width, height, fps, frames, seconds, start, duration, max_objects) + (() if available is None else (available,))
     if any(isinstance(v, bool) or not math.isfinite(v) for v in values):
         raise ValueError("SAM3_VIDEO_WINDOW: finite numeric metadata and window required")
     if (width <= 0 or height <= 0 or int(width) != width or int(height) != height
@@ -110,13 +122,9 @@ def window_plan(width, height, fps, frames, seconds, start, duration, max_object
     if abs(first - round(first)) > 1e-6 or abs(count - round(count)) > 1e-6 or round(count) < 1:
         raise ValueError("SAM3_VIDEO_WINDOW: start and duration must align to source frames")
     count = int(round(count))
-    # Incremental host estimate: acquisition/copies, union + RGB mask, encode staging;
-    # packed 1008-square tracker masks including stack/copy, plus per-object working masks.
-    pixels = int(width) * int(height)
-    # TrackToMask unpacks the whole window before float conversion/interpolation.
-    estimated = count * (pixels * 68 + 1008 * 1008 * 8 + 128) + count * max_objects * 1008 * 126 * 3 + max_objects * 1008 * 1008 * 16
-    # Shot mode adds a CPU union destination and bounded float64 RGB scoring tiles.
-    estimated += 128 * 128 * 3 * 8 * 3
+    estimated = window_estimate(width, height, count, max_objects)
+    if available is None:
+        return count, estimated, None
     budget = int(available * BUDGET_SHARE)
     if reclaim is not None and estimated > budget:
         # Free ComfyUI's caches before refusing: the shortfall is usually the previous run.
@@ -224,100 +232,124 @@ class SAM3VideoWindow:
         return float("nan")
 
     def window(self, video, model, start_seconds, duration_seconds, max_objects, include_audio=False):
-        import av
-        import folder_paths
-        import comfy.model_management as mm
-        from comfy_api.latest import InputImpl
         from comfy.model_base import SAM3
-
-        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
-               for v in (start_seconds, duration_seconds)):
-            raise ValueError("SAM3_VIDEO_WINDOW: finite numeric window required")
+        from comfy_api.latest import InputImpl
         if not isinstance(video, InputImpl.VideoFromFile):
             raise ValueError("SAM3_VIDEO_WINDOW: a Core LoadVideo file is required")
         if not isinstance(getattr(model, "model", None), SAM3):
             raise ValueError("SAM3_VIDEO_WINDOW: selected checkpoint is not a Core SAM3 model")
-        path = video.get_stream_source()
-        if not isinstance(path, str):
-            raise ValueError("SAM3_VIDEO_WINDOW: managed input file required")
-        root = os.path.realpath(folder_paths.get_input_directory())
-        real = os.path.realpath(path)
-        if os.path.dirname(real) != root or not os.path.isfile(real):
-            raise ValueError("SAM3_VIDEO_WINDOW: source must be a top-level managed input file")
-        source_stat = os.stat(real)
-        identity = source_identity(source_stat)
-        with open(real, "rb") as source, av.open(source, mode="r") as container:
-            if source_identity(os.fstat(source.fileno())) != identity:
-                raise ValueError("SAM3_VIDEO_WINDOW: source changed during metadata admission")
-            if len(container.streams.video) != 1:
-                raise ValueError("SAM3_VIDEO_WINDOW: exactly one video stream required")
-            stream = container.streams.video[0]
-            if (not stream.average_rate or not stream.frames or stream.duration is None
-                    or not stream.time_base or stream.start_time not in (0, None)):
-                raise ValueError("SAM3_VIDEO_WINDOW: complete zero-origin frame metadata required before decode")
-            width, height = stream.width, stream.height
-            fps = Fraction(stream.average_rate)
-            frames = stream.frames
-            seconds = float(stream.duration * stream.time_base)
-        # Window times are absolute in the full source file, not an inherited input trim.
-        if start_seconds == 0 and duration_seconds == 0:
-            duration_seconds = seconds
-        window_plan(width, height, fps, frames, seconds, start_seconds, duration_seconds,
+        return (open_window(video, start_seconds, duration_seconds, max_objects, include_audio),)
+
+
+def source_file(video):
+    """Admitted top-level managed input file of a Core LoadVideo value, with its stat identity."""
+    import folder_paths
+    from comfy_api.latest import InputImpl
+    if not isinstance(video, InputImpl.VideoFromFile):
+        raise ValueError("SAM3_VIDEO_WINDOW: a Core LoadVideo file is required")
+    path = video.get_stream_source()
+    if not isinstance(path, str):
+        raise ValueError("SAM3_VIDEO_WINDOW: managed input file required")
+    root = os.path.realpath(folder_paths.get_input_directory())
+    real = os.path.realpath(path)
+    if os.path.dirname(real) != root or not os.path.isfile(real):
+        raise ValueError("SAM3_VIDEO_WINDOW: source must be a top-level managed input file")
+    return real
+
+
+def open_window(video, start_seconds, duration_seconds, max_objects, include_audio=False, admit=True):
+    """Admitted, frame-exact Core decode of [start, start+duration) of a managed input video.
+
+    The returned VideoFromFile decodes only when get_components() is called and re-checks the
+    source identity and the host-memory budget then; `.source` carries the probed metadata.
+    admit=False checks the window against the source metadata but not yet against free memory
+    (a chunked reader admits each of its own windows instead).
+    """
+    import av
+    import comfy.model_management as mm
+    from comfy_api.latest import InputImpl
+
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+           for v in (start_seconds, duration_seconds)):
+        raise ValueError("SAM3_VIDEO_WINDOW: finite numeric window required")
+    real = source_file(video)
+    source_stat = os.stat(real)
+    identity = source_identity(source_stat)
+    with open(real, "rb") as source, av.open(source, mode="r") as container:
+        if source_identity(os.fstat(source.fileno())) != identity:
+            raise ValueError("SAM3_VIDEO_WINDOW: source changed during metadata admission")
+        if len(container.streams.video) != 1:
+            raise ValueError("SAM3_VIDEO_WINDOW: exactly one video stream required")
+        stream = container.streams.video[0]
+        if (not stream.average_rate or not stream.frames or stream.duration is None
+                or not stream.time_base or stream.start_time not in (0, None)):
+            raise ValueError("SAM3_VIDEO_WINDOW: complete zero-origin frame metadata required before decode")
+        width, height = stream.width, stream.height
+        fps = Fraction(stream.average_rate)
+        frames = stream.frames
+        seconds = float(stream.duration * stream.time_base)
+    # Window times are absolute in the full source file, not an inherited input trim.
+    if start_seconds == 0 and duration_seconds == 0:
+        duration_seconds = seconds
+    window_plan(width, height, fps, frames, seconds, start_seconds, duration_seconds,
+                max_objects, available_memory() if admit else None, reclaim_host_memory if admit else None)
+    # Bounds are already checked against admitted metadata. Core as_trimmed() reopens
+    # the path for duration discovery and may decode before this guard is installed.
+
+    class BoundedVideo(InputImpl.VideoFromFile):
+        def _decode_frames(self, container, video_stream, audio_stream, audio_frames, alphas):
+            # Core owns decode/color conversion/trim; masks never acquire source audio.
+            # Limit codec surfaces as well as rejecting changed dimensions before RGB allocation.
+            max_pixels = ((width + 63) // 64 * 64) * ((height + 63) // 64 * 64)
+            video_stream.codec_context.options = {**video_stream.codec_context.options, "max_pixels": str(max_pixels)}
+            checked = CheckedContainer(container, width, height, mm.throw_exception_if_processing_interrupted)
+            frames_iter = super()._decode_frames(checked, video_stream, audio_stream if include_audio else None,
+                                                 audio_frames if include_audio else [], alphas)
+            yield from checked_frames(iter(frames_iter), width, height, self.admitted_frames,
+                                      mm.throw_exception_if_processing_interrupted)
+
+        def get_components(self):
+            while not _decode_lock.acquire(timeout=0.1):
+                mm.throw_exception_if_processing_interrupted()
+            try:
+                mm.throw_exception_if_processing_interrupted()
+                current = os.stat(real)
+                if (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) != identity:
+                    raise ValueError("SAM3_VIDEO_WINDOW: source changed after admission")
+                self.admitted_frames, estimated, budget = window_plan(
+                    width, height, fps, frames, seconds, start_seconds, duration_seconds,
                     max_objects, available_memory(), reclaim_host_memory)
-        # Bounds are already checked against admitted metadata. Core as_trimmed() reopens
-        # the path for duration discovery and may decode before this guard is installed.
-
-        class BoundedVideo(InputImpl.VideoFromFile):
-            def _decode_frames(self, container, video_stream, audio_stream, audio_frames, alphas):
-                # Core owns decode/color conversion/trim; masks never acquire source audio.
-                # Limit codec surfaces as well as rejecting changed dimensions before RGB allocation.
-                max_pixels = ((width + 63) // 64 * 64) * ((height + 63) // 64 * 64)
-                video_stream.codec_context.options = {**video_stream.codec_context.options, "max_pixels": str(max_pixels)}
-                checked = CheckedContainer(container, width, height, mm.throw_exception_if_processing_interrupted)
-                frames_iter = super()._decode_frames(checked, video_stream, audio_stream if include_audio else None,
-                                                     audio_frames if include_audio else [], alphas)
-                yield from checked_frames(iter(frames_iter), width, height, self.admitted_frames,
-                                          mm.throw_exception_if_processing_interrupted)
-
-            def get_components(self):
-                while not _decode_lock.acquire(timeout=0.1):
+                # This is an incremental planning reservation, not allocated RAM or a VRAM guarantee.
+                # Available memory already excludes resident model/tensor pages; do not subtract them twice.
+                _log.info("SAM3_VIDEO_WINDOW admission frames=%d estimate_bytes=%d available_share_bytes=%d",
+                          self.admitted_frames, estimated, budget)
+                # Probe and Core decode share one opened identity, not independently reopened paths.
+                with open(real, "rb") as source:
+                    if source_identity(os.fstat(source.fileno())) != identity:
+                        raise ValueError("SAM3_VIDEO_WINDOW: source changed before decode")
+                    with av.open(source, mode="r") as probe:
+                        stream = probe.streams.video[0]
+                        if stream.time_base is None:
+                            raise ValueError("SAM3_VIDEO_WINDOW: source time base changed")
+                        probe.seek(int(start_seconds / stream.time_base), stream=stream)
+                        checked_packets(probe.demux(stream), Fraction(stream.time_base), fps,
+                                        start_seconds, self.admitted_frames,
+                                        mm.throw_exception_if_processing_interrupted)
+                        probe.seek(0)
+                        components = self.get_components_internal(probe)
                     mm.throw_exception_if_processing_interrupted()
-                try:
-                    mm.throw_exception_if_processing_interrupted()
-                    current = os.stat(real)
-                    if (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns) != identity:
-                        raise ValueError("SAM3_VIDEO_WINDOW: source changed after admission")
-                    self.admitted_frames, estimated, budget = window_plan(
-                        width, height, fps, frames, seconds, start_seconds, duration_seconds,
-                        max_objects, available_memory(), reclaim_host_memory)
-                    # This is an incremental planning reservation, not allocated RAM or a VRAM guarantee.
-                    # Available memory already excludes resident model/tensor pages; do not subtract them twice.
-                    _log.info("SAM3_VIDEO_WINDOW admission frames=%d estimate_bytes=%d available_share_bytes=%d",
-                              self.admitted_frames, estimated, budget)
-                    # Probe and Core decode share one opened identity, not independently reopened paths.
-                    with open(real, "rb") as source:
-                        if source_identity(os.fstat(source.fileno())) != identity:
-                            raise ValueError("SAM3_VIDEO_WINDOW: source changed before decode")
-                        with av.open(source, mode="r") as probe:
-                            stream = probe.streams.video[0]
-                            if stream.time_base is None:
-                                raise ValueError("SAM3_VIDEO_WINDOW: source time base changed")
-                            probe.seek(int(start_seconds / stream.time_base), stream=stream)
-                            checked_packets(probe.demux(stream), Fraction(stream.time_base), fps,
-                                            start_seconds, self.admitted_frames,
-                                            mm.throw_exception_if_processing_interrupted)
-                            probe.seek(0)
-                            components = self.get_components_internal(probe)
-                        mm.throw_exception_if_processing_interrupted()
-                        if source_identity(os.fstat(source.fileno())) != identity or source_identity(os.stat(real)) != identity:
-                            raise ValueError("SAM3_VIDEO_WINDOW: source changed during decode")
-                    if components.frame_rate != fps or components.images.shape[0] != self.admitted_frames:
-                        raise ValueError("SAM3_VIDEO_WINDOW: Core changed admitted frame timing")
-                    return components
-                finally:
-                    _decode_lock.release()
+                    if source_identity(os.fstat(source.fileno())) != identity or source_identity(os.stat(real)) != identity:
+                        raise ValueError("SAM3_VIDEO_WINDOW: source changed during decode")
+                if components.frame_rate != fps or components.images.shape[0] != self.admitted_frames:
+                    raise ValueError("SAM3_VIDEO_WINDOW: Core changed admitted frame timing")
+                return components
+            finally:
+                _decode_lock.release()
 
-        return (BoundedVideo(real, start_time=start_seconds, duration=duration_seconds),)
+    bounded = BoundedVideo(real, start_time=start_seconds, duration=duration_seconds)
+    bounded.source = {"path": real, "identity": identity, "width": width, "height": height, "fps": fps,
+                      "frames": frames, "seconds": seconds, "start": start_seconds, "duration": duration_seconds}
+    return bounded
 
 
 def shot_boundaries(images, scene_threshold, tag):
@@ -503,6 +535,100 @@ def shot_audio(audio, first, end, frames):
     return {"waveform": F.pad(clip, (0, max(0, total - a - clip.shape[-1])))[..., :total - a], "sample_rate": rate}
 
 
+def check_refine(fps, crop_factor, feather, audio, audio_vae, subjects, still_image, frames):
+    """Refinement arguments, checked before any tracking or inference."""
+    if float(fps) != H3_FPS:
+        raise ValueError(f"DEAS_H3_FACE_REFINE: MiniMax H3 refines 24 fps video only; source is {fps} fps")
+    if not math.isfinite(crop_factor) or crop_factor < 1.2 or isinstance(feather, bool) or not isinstance(feather, int) or not 0 <= feather <= 256:
+        raise ValueError("DEAS_H3_FACE_REFINE: crop_factor >= 1.2 and feather 0..256 required")
+    if audio is not None and audio_vae is None:
+        raise ValueError("DEAS_H3_FACE_REFINE: audio needs the audio_vae input")
+    if subjects not in ("all", "primary"):
+        raise ValueError("DEAS_H3_FACE_REFINE: subjects must be 'all' or 'primary'")
+    if not isinstance(still_image, bool) or (still_image and (frames != 1 or audio is not None)):
+        raise ValueError("DEAS_H3_FACE_REFINE: still_image requires exactly one image without audio")
+
+
+def refine_frames(images, offset, sam_model, sam_conditioning, detection_threshold, max_objects,
+                  detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae, crop_factor,
+                  feather, audio=None, audio_vae=None, min_face=0, subjects="all", still_image=False):
+    """Refined copy of `images`, frames [offset, offset+n) of `audio`'s timeline (validated inputs)."""
+    import torch
+    import comfy.utils
+    import comfy.nested_tensor
+    import comfy.model_management as mm
+    from comfy_extras.nodes_sam3 import SAM3_TrackToMask
+    from comfy_extras.nodes_custom_sampler import SamplerCustomAdvanced
+    from comfy_extras.nodes_minimax_h3 import temporal_shape, _encode_ref_audio
+    boundaries = shot_boundaries(images, scene_threshold or None, "DEAS_H3_FACE_REFINE")
+    out = images.clone()
+    for first, end in zip(boundaries, boundaries[1:]):
+        mm.throw_exception_if_processing_interrupted()
+        if end - first < 5 and not still_image:
+            _log.info("DEAS_H3FaceRefine shot=[%d,%d) skipped: shorter than H3's 5-frame minimum", first, end)
+            continue
+        track = track_shot(images, first, end, sam_model, sam_conditioning, detection_threshold,
+                           max_objects, detect_interval, "DEAS_H3_FACE_REFINE")
+        packed = track.get("packed_masks")
+        objects = range(0 if packed is None else packed.shape[1])
+        if subjects == "primary" and len(objects) > 1:
+            # Set bits of the bit-packed tracker masks = mask area per object; argmax keeps the lower index on ties.
+            area = sum(((packed >> b) & 1).sum(dim=(0, 2, 3), dtype=torch.int64) for b in range(8))
+            objects = [int(area.argmax())]
+            _log.info("DEAS_H3FaceRefine shot=[%d,%d) subjects=primary object=%d of %d", first, end, objects[0], len(area))
+        for obj in objects:
+            mm.throw_exception_if_processing_interrupted()
+            mask = SAM3_TrackToMask.execute(track_data=track, object_indices=str(obj)).result[0].cpu() > 0.5
+            box = crop_box(mask, crop_factor)
+            if box is None:
+                continue
+            if face_height(mask) < min_face:
+                _log.info("DEAS_H3FaceRefine shot=[%d,%d) object=%d skipped: face %d px < minimum %d px",
+                          first, end, obj, face_height(mask), min_face)
+                continue
+            tops, lefts, side, present = box
+            count = end - first
+            length, latent_t, audio_t = temporal_shape(count)
+            moving = len(set(tops)) > 1 or len(set(lefts)) > 1
+            _log.info("DEAS_H3FaceRefine shot=[%d,%d) object=%d crop=(top=%d,left=%d,side=%d%s) canvas=%d h3_frames=%d present=%d",
+                      first, end, obj, tops[0], lefts[0], side, ", moving" if moving else "", H3_CANVAS, length,
+                      int(present.sum()))
+            crop = torch.stack([images[first + f, t:t + side, l:l + side] for f, (t, l) in enumerate(zip(tops, lefts))])
+            # Explicit tail padding to H3's 17k+5 grid; padded frames are discarded after decode.
+            crop = torch.cat([crop, crop[-1:].expand(length - count, -1, -1, -1)]) if length > count else crop
+            crop = comfy.utils.common_upscale(crop.movedim(-1, 1), H3_CANVAS, H3_CANVAS, "lanczos", "disabled").movedim(1, -1)
+            video = vae.encode(crop)
+            if video.ndim != 5 or video.shape[2] != latent_t:
+                raise ValueError(f"DEAS_H3_FACE_REFINE: video latent {tuple(video.shape)} does not match {latent_t} H3 latent frames")
+            if audio is None:
+                sound = torch.zeros([1, 32, 2, audio_t])
+            else:
+                sound, _ = _encode_ref_audio(audio_vae, shot_audio(audio, offset + first, offset + end, length))
+                # The silent-padded tail can round one latent step differently; never more.
+                if abs(sound.shape[-1] - audio_t) > 1:
+                    raise ValueError(f"DEAS_H3_FACE_REFINE: audio latent {sound.shape[-1]} differs from {audio_t}")
+                sound = torch.nn.functional.pad(sound, (0, max(0, audio_t - sound.shape[-1])))[..., :audio_t]
+            video, sound = video.to(mm.intermediate_device()), sound.to(mm.intermediate_device())
+            latent = {"samples": comfy.nested_tensor.NestedTensor((video, sound)),
+                      "noise_mask": comfy.nested_tensor.NestedTensor((torch.ones_like(video), torch.zeros_like(sound)))}
+            sampled = SamplerCustomAdvanced.execute(noise=noise, guider=guider, sampler=sampler,
+                                                    sigmas=sigmas, latent_image=latent).result[0]["samples"]
+            mm.throw_exception_if_processing_interrupted()
+            refined = vae.decode(sampled.unbind()[0] if sampled.is_nested else sampled)
+            refined = refined.reshape(-1, *refined.shape[-3:])[:count].float().cpu()
+            if refined.shape[0] != count:
+                raise ValueError("DEAS_H3_FACE_REFINE: decoded frame count differs from the shot")
+            refined = comfy.utils.common_upscale(refined.movedim(-1, 1), side, side, "bicubic", "disabled").movedim(1, -1).clamp(0, 1)
+            for f, (t, l) in enumerate(zip(tops, lefts)):
+                alpha = feather_mask(mask[f:f + 1, t:t + side, l:l + side], feather)[0, ..., None]
+                region = out[first + f, t:t + side, l:l + side]
+                out[first + f, t:t + side, l:l + side] = region * (1 - alpha) + refined[f] * alpha
+            del crop, video, sound, latent, sampled, refined, alpha
+        del track, packed
+    mm.throw_exception_if_processing_interrupted()
+    return out
+
+
 class H3FaceRefine:
     """Per shot and tracked face: square crop -> H3 partial denoise at 768 -> stitch back.
 
@@ -546,92 +672,299 @@ class H3FaceRefine:
     def refine(self, images, fps, sam_model, sam_conditioning, detection_threshold, max_objects,
                detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae, crop_factor,
                feather, audio=None, audio_vae=None, min_face=0, subjects="all", still_image=False):
-        import torch
-        import comfy.utils
-        import comfy.nested_tensor
-        import comfy.model_management as mm
-        from comfy_extras.nodes_sam3 import SAM3_TrackToMask
-        from comfy_extras.nodes_custom_sampler import SamplerCustomAdvanced
-        from comfy_extras.nodes_minimax_h3 import temporal_shape, _encode_ref_audio
+        check_refine(fps, crop_factor, feather, audio, audio_vae, subjects, still_image, len(images))
+        return (refine_frames(images, 0, sam_model, sam_conditioning, detection_threshold, max_objects,
+                              detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae,
+                              crop_factor, feather, audio, audio_vae, min_face, subjects, still_image),)
 
-        if float(fps) != H3_FPS:
-            raise ValueError(f"DEAS_H3_FACE_REFINE: MiniMax H3 refines 24 fps video only; source is {fps} fps")
-        if not math.isfinite(crop_factor) or crop_factor < 1.2 or isinstance(feather, bool) or not isinstance(feather, int) or not 0 <= feather <= 256:
-            raise ValueError("DEAS_H3_FACE_REFINE: crop_factor >= 1.2 and feather 0..256 required")
-        if audio is not None and audio_vae is None:
-            raise ValueError("DEAS_H3_FACE_REFINE: audio needs the audio_vae input")
-        if subjects not in ("all", "primary"):
-            raise ValueError("DEAS_H3_FACE_REFINE: subjects must be 'all' or 'primary'")
-        if not isinstance(still_image, bool) or (still_image and (len(images) != 1 or audio is not None)):
-            raise ValueError("DEAS_H3_FACE_REFINE: still_image requires exactly one image without audio")
-        boundaries = shot_boundaries(images, scene_threshold or None, "DEAS_H3_FACE_REFINE")
-        out = images.clone()
-        for first, end in zip(boundaries, boundaries[1:]):
-            mm.throw_exception_if_processing_interrupted()
-            if end - first < 5 and not still_image:
-                _log.info("DEAS_H3FaceRefine shot=[%d,%d) skipped: shorter than H3's 5-frame minimum", first, end)
+
+# Chunked standalone refinement: a video of any length is read, analysed and refined in frame
+# windows that each fit the host-memory budget, and encoded while it is produced, so neither the
+# source nor the result ever exists as one full-length frame tensor.
+STREAM_WINDOW_CAP = 241  # 10 s at 24 fps; also bounds the length of one H3 face pass
+STREAM_OVERLAP = 12  # 0.5 s refined by both neighbouring windows, then crossfaded
+# Share of window_plan's admission budget a window may plan for: the rest covers the crossfade
+# tail, encoder queues, endpoint frames and the soundtrack.
+STREAM_BUDGET_SHARE = 0.5
+
+
+def stream_window_frames(width, height, max_objects, available, cap=STREAM_WINDOW_CAP):
+    """Largest window (frames, <= cap) whose window_plan estimate fits the stream budget."""
+    budget = available * BUDGET_SHARE * STREAM_BUDGET_SHARE
+    fixed = window_estimate(width, height, 0, max_objects)
+    per_frame = window_estimate(width, height, 1, max_objects) - fixed
+    return max(0, min(cap, int((budget - fixed) // per_frame)))
+
+
+def stream_windows(total, length, overlap):
+    """Half-open windows covering [0, total) in order; neighbours share at least `overlap` frames.
+
+    Windows are equally long (<= length) so none is a short leftover: every window gives H3 and
+    the tracker the same context.
+    """
+    if total <= 0 or length <= 0 or overlap < 0:
+        raise ValueError("stream windows need positive frames and length")
+    if total <= length:
+        return [(0, total)]
+    if length <= overlap:
+        raise ValueError("stream window must be longer than its overlap")
+    count = math.ceil((total - overlap) / (length - overlap))
+    size = math.ceil((total + (count - 1) * overlap) / count)
+    starts = [k * (size - overlap) for k in range(count - 1)] + [total - size]
+    return [(start, start + size) for start in starts]
+
+
+def window_audio(path, start, duration, interrupt):
+    """The soundtrack Core's LoadVideo returns for [start, start+duration), decoded on its own.
+
+    Core interleaves audio with video, so its own decode runs over the window; each frame is
+    dropped as soon as it is produced, so this holds one frame plus the audio.
+    """
+    import av
+    import numpy as np
+    import torch
+    from comfy_api.latest import InputImpl
+    from comfy_api.latest._input_impl import video_types
+
+    class Discard:
+        def append(self, frame):
+            pass
+
+    source = InputImpl.VideoFromFile(path, start_time=start, duration=duration)
+    frames = []
+    with av.open(path, mode="r") as container:
+        stream = video_types.last_decodable_audio_stream(container)
+        if stream is None:
+            return None
+        rate = int(stream.sample_rate) if stream.sample_rate else 1
+        video_stream = source._get_first_video_stream(container)
+        for _ in source._decode_frames(container, video_stream, stream, frames, Discard()):
+            interrupt()
+    if not frames:
+        return None
+    data = np.concatenate(frames, axis=1)
+    if duration:
+        data = data[..., :int(duration * rate)]
+    return {"waveform": torch.from_numpy(data).unsqueeze(0), "sample_rate": rate}
+
+
+def _stream_module():
+    """The installed DEAS streaming export next to this file (Comfy loads both as custom nodes)."""
+    import importlib.util
+    here = Path(__file__).resolve()
+    for name in ("deas_h3_stream_video.py", "h3_stream_video.py"):
+        path = here.with_name(name)
+        for module in tuple(sys.modules.values()):
+            loaded = getattr(module, "__file__", None)
+            if loaded and Path(loaded).resolve() == path and hasattr(module, "publish"):
+                return module
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("deas_face_refine_stream_export", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    raise RuntimeError("DEAS streaming video export is not installed; Backend restart reinstalls it")
+
+
+def _saver_schema():
+    import copy
+    schema = copy.deepcopy(_stream_module()._pack().DaSiWa_EnhancedVideoCombine.INPUT_TYPES())
+    for name in ("images", "pingpong", "pass_frames", "frame_rate"):
+        schema["required"].pop(name)
+    schema["optional"].pop("audio", None)
+    return schema
+
+
+def stream_source_save(video, start_seconds, duration_seconds, max_objects, saver, refine=None,
+                       tag="DEAS_SOURCE_STREAM"):
+    """Encode [start, start+duration) of a managed input video window by window; with `refine`
+    (refine_frames keyword arguments) each window is face-refined first and window seams are
+    crossfaded over their shared frames. Returns the house saver result."""
+    import time
+    import torch
+    import comfy.model_management as mm
+    stream = _stream_module()
+    house = stream._pack()
+    interrupt = mm.throw_exception_if_processing_interrupted
+    probe = open_window(video, start_seconds, duration_seconds, max_objects, admit=False)
+    meta = probe.source
+    fps, width, height = meta["fps"], meta["width"], meta["height"]
+    first = int(round(meta["start"] * fps))
+    total = int(round(meta["duration"] * fps))
+    if refine is not None:
+        check_refine(fps, refine["crop_factor"], refine["feather"], None, None, refine["subjects"], False, total)
+    overlap = STREAM_OVERLAP if refine is not None else 0
+    length = stream_window_frames(width, height, max_objects, available_memory())
+    # A refine window must hold both crossfades plus H3's 5-frame minimum shot.
+    least = min(total, 2 * overlap + 5 if refine is not None else 1)
+    if length < least:
+        raise MemoryError(f"{tag}: not enough free RAM for even a {least}-frame window at {width}x{height} "
+                          f"({window_estimate(width, height, least, max_objects)} bytes planned); "
+                          "close other programs or lower the video resolution")
+    windows = stream_windows(total, length, overlap)
+    _log.info("%s frames=%d windows=%d window_frames=%d overlap=%d %dx%d", tag, total, len(windows),
+              windows[0][1] - windows[0][0], overlap, width, height)
+    audio_value = window_audio(meta["path"], meta["start"], meta["duration"], interrupt)
+    if refine is not None and audio_value is not None and refine.get("audio_vae") is None:
+        raise ValueError(f"{tag}: audio needs the audio_vae input")
+    audio, _ = house._audio_file(audio_value)
+    shape = (1, 3, total, height, width)
+    last_reclaim = 0.
+
+    def check_export():
+        nonlocal last_reclaim
+        interrupt()
+        now = time.monotonic()
+        if saver.get("free_memory_if_needed") and now - last_reclaim >= 5:
+            house._reclaim_encode_ram(height * width * 3 * 4 * 40 + (0 if audio is None else audio[0].nbytes * 2))
+            last_reclaim = now
+
+    def frames(a, b):
+        part = open_window(video, float(Fraction(first + a) / fps), float(Fraction(b - a) / fps), max_objects)
+        images = part.get_components().images
+        if tuple(images.shape) != (b - a, height, width, 3):
+            raise ValueError(f"{tag}: window [{a},{b}) decoded {tuple(images.shape)}")
+        return images
+
+    def decode(sink):
+        position = 0
+
+        def emit(frame):
+            nonlocal position
+            # Core decodes float planes as-is; the encoder takes finalized [0,1] pixels.
+            sink[:, :, position:position + 1, :, :].copy_(
+                frame.float().clamp(0, 1).permute(2, 0, 1).reshape(1, 3, 1, height, width).contiguous())
+            position += 1
+
+        tail = None
+        for index, (a, b) in enumerate(windows):
+            check_export()
+            out = frames(a, b)
+            if refine is not None:
+                _log.info("%s window %d/%d frames [%d,%d)", tag, index + 1, len(windows), a, b)
+                out = refine_frames(out, a, audio=audio_value, **refine)
+            done = 0
+            if tail is not None:
+                # The previous window refined these frames too: fade from its result to this one.
+                weight = torch.arange(1, tail.shape[0] + 1, dtype=torch.float32) / (tail.shape[0] + 1)
+                for j in range(tail.shape[0]):
+                    emit(tail[j] * (1 - weight[j]) + out[j] * weight[j])
+                done = tail.shape[0]
+            following = windows[index + 1][0] if index + 1 < len(windows) else b
+            for j in range(done, following - a):
+                emit(out[j])
+            tail = out[following - a:].clone() if index + 1 < len(windows) else None
+            del out
+        sink.finish()
+
+    depth = {"8-bit": 8, "10-bit": 10}.get(saver["bit_depth"])
+    if depth is None:
+        # Probing pixel depth would refine everything twice: follow the source's coded depth.
+        depth = 8 if saver["codec"] == "Auto" or probe.get_bit_depth() <= 8 else 10
+    return stream.publish(decode, shape, audio, depth, house=house, codec=saver["codec"],
+                          container=saver["container"], frame_rate=float(fps), quality=saver["quality"],
+                          save_metadata=saver["save_metadata"], filename_prefix=saver["filename_prefix"],
+                          save_output=saver["save_output"], crop_to_audio=saver.get("crop_to_audio", False),
+                          audio_codec=saver.get("audio_codec", "Auto"), audio_bitrate=saver.get("audio_bitrate", "192k"),
+                          save_first_frame=saver.get("save_first_frame", False),
+                          save_last_frame=saver.get("save_last_frame", False), seed=saver.get("seed"),
+                          prompt=saver.get("prompt"), extra_pnginfo=saver.get("extra_pnginfo"),
+                          interrupt=check_export, log_tag=tag)
+
+
+SAVER_KEYS = ("codec", "container", "bit_depth", "quality", "save_metadata", "filename_prefix", "save_output",
+              "crop_to_audio", "audio_codec", "audio_bitrate", "log_level", "save_first_frame",
+              "save_last_frame", "seed", "prompt", "extra_pnginfo", "free_memory_if_needed")
+
+
+class SourceVideoStreamSave:
+    """Original product of a chunked refinement: the source window re-encoded window by window."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        schema = _saver_schema()
+        schema["required"] = {"video": ("VIDEO",),
+                              "start_seconds": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 1.7976931348623157e308}),
+                              "duration_seconds": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 1.7976931348623157e308}),
+                              "max_objects": ("INT", {"default": 4, "min": 1, "max": 64}),
+                              **schema["required"]}
+        return schema
+    RETURN_TYPES = ("IMAGE", "STRING")
+    RETURN_NAMES = ("frames", "filename")
+    FUNCTION = "save"
+    OUTPUT_NODE = True
+    CATEGORY = "DEAS/internal"
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("nan")
+
+    def save(self, video, start_seconds, duration_seconds, max_objects, **saver):
+        unknown = set(saver) - set(SAVER_KEYS)
+        if unknown:
+            raise ValueError(f"DEAS_SOURCE_STREAM: unknown inputs {sorted(unknown)}")
+        return stream_source_save(video, start_seconds, duration_seconds, max_objects, saver)
+
+
+REFINE_LAZY = ("sam_model", "sam_conditioning", "noise", "guider", "sampler", "sigmas", "vae", "audio_vae")
+
+
+class H3FaceRefineStreamSave:
+    """Processed product of a standalone face refinement of any length (see stream_source_save).
+
+    The models arrive lazily after the baseline file exists, so the Original is published before
+    any refinement model is loaded."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        schema = SourceVideoStreamSave.INPUT_TYPES()
+        refine = H3FaceRefine.INPUT_TYPES()
+        required = {**schema["required"]}
+        for name, spec in refine["required"].items():
+            if name in ("images", "fps", "max_objects"):
                 continue
-            track = track_shot(images, first, end, sam_model, sam_conditioning, detection_threshold,
-                               max_objects, detect_interval, "DEAS_H3_FACE_REFINE")
-            packed = track.get("packed_masks")
-            objects = range(0 if packed is None else packed.shape[1])
-            if subjects == "primary" and len(objects) > 1:
-                # Set bits of the bit-packed tracker masks = mask area per object; argmax keeps the lower index on ties.
-                area = sum(((packed >> b) & 1).sum(dim=(0, 2, 3), dtype=torch.int64) for b in range(8))
-                objects = [int(area.argmax())]
-                _log.info("DEAS_H3FaceRefine shot=[%d,%d) subjects=primary object=%d of %d", first, end, objects[0], len(area))
-            for obj in objects:
-                mm.throw_exception_if_processing_interrupted()
-                mask = SAM3_TrackToMask.execute(track_data=track, object_indices=str(obj)).result[0].cpu() > 0.5
-                box = crop_box(mask, crop_factor)
-                if box is None:
-                    continue
-                if face_height(mask) < min_face:
-                    _log.info("DEAS_H3FaceRefine shot=[%d,%d) object=%d skipped: face %d px < minimum %d px",
-                              first, end, obj, face_height(mask), min_face)
-                    continue
-                tops, lefts, side, present = box
-                count = end - first
-                length, latent_t, audio_t = temporal_shape(count)
-                moving = len(set(tops)) > 1 or len(set(lefts)) > 1
-                _log.info("DEAS_H3FaceRefine shot=[%d,%d) object=%d crop=(top=%d,left=%d,side=%d%s) canvas=%d h3_frames=%d present=%d",
-                          first, end, obj, tops[0], lefts[0], side, ", moving" if moving else "", H3_CANVAS, length,
-                          int(present.sum()))
-                crop = torch.stack([images[first + f, t:t + side, l:l + side] for f, (t, l) in enumerate(zip(tops, lefts))])
-                # Explicit tail padding to H3's 17k+5 grid; padded frames are discarded after decode.
-                crop = torch.cat([crop, crop[-1:].expand(length - count, -1, -1, -1)]) if length > count else crop
-                crop = comfy.utils.common_upscale(crop.movedim(-1, 1), H3_CANVAS, H3_CANVAS, "lanczos", "disabled").movedim(1, -1)
-                video = vae.encode(crop)
-                if video.ndim != 5 or video.shape[2] != latent_t:
-                    raise ValueError(f"DEAS_H3_FACE_REFINE: video latent {tuple(video.shape)} does not match {latent_t} H3 latent frames")
-                if audio is None:
-                    sound = torch.zeros([1, 32, 2, audio_t])
-                else:
-                    sound, _ = _encode_ref_audio(audio_vae, shot_audio(audio, first, end, length))
-                    # The silent-padded tail can round one latent step differently; never more.
-                    if abs(sound.shape[-1] - audio_t) > 1:
-                        raise ValueError(f"DEAS_H3_FACE_REFINE: audio latent {sound.shape[-1]} differs from {audio_t}")
-                    sound = torch.nn.functional.pad(sound, (0, max(0, audio_t - sound.shape[-1])))[..., :audio_t]
-                video, sound = video.to(mm.intermediate_device()), sound.to(mm.intermediate_device())
-                latent = {"samples": comfy.nested_tensor.NestedTensor((video, sound)),
-                          "noise_mask": comfy.nested_tensor.NestedTensor((torch.ones_like(video), torch.zeros_like(sound)))}
-                sampled = SamplerCustomAdvanced.execute(noise=noise, guider=guider, sampler=sampler,
-                                                        sigmas=sigmas, latent_image=latent).result[0]["samples"]
-                mm.throw_exception_if_processing_interrupted()
-                refined = vae.decode(sampled.unbind()[0] if sampled.is_nested else sampled)
-                refined = refined.reshape(-1, *refined.shape[-3:])[:count].float().cpu()
-                if refined.shape[0] != count:
-                    raise ValueError("DEAS_H3_FACE_REFINE: decoded frame count differs from the shot")
-                refined = comfy.utils.common_upscale(refined.movedim(-1, 1), side, side, "bicubic", "disabled").movedim(1, -1).clamp(0, 1)
-                for f, (t, l) in enumerate(zip(tops, lefts)):
-                    alpha = feather_mask(mask[f:f + 1, t:t + side, l:l + side], feather)[0, ..., None]
-                    region = out[first + f, t:t + side, l:l + side]
-                    out[first + f, t:t + side, l:l + side] = region * (1 - alpha) + refined[f] * alpha
-                del crop, video, sound, latent, sampled, refined, alpha
-            del track, packed
-        mm.throw_exception_if_processing_interrupted()
-        return (out,)
+            if name in REFINE_LAZY:
+                spec = (spec[0], {**(spec[1] if len(spec) > 1 else {}), "lazy": True})
+            required[name] = spec
+        schema["required"] = required
+        schema["optional"] = {**schema["optional"],
+                              "audio_vae": ("VAE", {"lazy": True}),
+                              "min_face": refine["optional"]["min_face"],
+                              "subjects": refine["optional"]["subjects"],
+                              "baseline": ("STRING", {"default": "", "forceInput": True})}
+        return schema
+    RETURN_TYPES = ("IMAGE", "STRING")
+    RETURN_NAMES = ("frames", "filename")
+    FUNCTION = "save"
+    OUTPUT_NODE = True
+    CATEGORY = "DEAS/internal"
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("nan")
+
+    def check_lazy_status(self, baseline="", **kwargs):
+        if baseline is None:
+            return ["baseline"]
+        if not isinstance(baseline, str) or (baseline and not Path(baseline).is_file()):
+            raise ValueError("DEAS_FACE_REFINE_STREAM: baseline must be a completed file before refinement")
+        return [name for name in REFINE_LAZY if name in kwargs and kwargs[name] is None]
+
+    def save(self, video, start_seconds, duration_seconds, max_objects, sam_model, sam_conditioning,
+             detection_threshold, detect_interval, scene_threshold, noise, guider, sampler, sigmas, vae,
+             crop_factor, feather, audio_vae=None, min_face=0, subjects="all", baseline="", **saver):
+        self.check_lazy_status(baseline=baseline)
+        unknown = set(saver) - set(SAVER_KEYS)
+        if unknown:
+            raise ValueError(f"DEAS_FACE_REFINE_STREAM: unknown inputs {sorted(unknown)}")
+        refine = {"sam_model": sam_model, "sam_conditioning": sam_conditioning,
+                  "detection_threshold": detection_threshold, "max_objects": max_objects,
+                  "detect_interval": detect_interval, "scene_threshold": scene_threshold, "noise": noise,
+                  "guider": guider, "sampler": sampler, "sigmas": sigmas, "vae": vae,
+                  "crop_factor": crop_factor, "feather": feather, "audio_vae": audio_vae,
+                  "min_face": min_face, "subjects": subjects}
+        return stream_source_save(video, start_seconds, duration_seconds, max_objects, saver, refine,
+                                  tag="DEAS_FACE_REFINE_STREAM")
 
 
 NODE_CLASS_MAPPINGS = {"DEAS_SAM3VideoWindow": SAM3VideoWindow, "DEAS_SAM3ShotMask": SAM3ShotMask,
-                       "DEAS_H3FaceRefine": H3FaceRefine}
+                       "DEAS_H3FaceRefine": H3FaceRefine, "DEAS_SourceVideoStreamSave": SourceVideoStreamSave,
+                       "DEAS_H3FaceRefineStreamSave": H3FaceRefineStreamSave}

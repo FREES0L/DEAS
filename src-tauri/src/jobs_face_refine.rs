@@ -2,16 +2,23 @@
 //! re-samples each face in a square 768 crop with the graph's own H3 sampler and stitches it back.
 //! Used standalone on an existing video (`h3-face-refine`) and chained after H3 generation
 //! (`faceRefine` on a video or H3 image intent). Both save the unrefined baseline `B7` first.
+//! The standalone recipe reads, refines and encodes the source in memory-bounded frame windows
+//! (`DEAS_SourceVideoStreamSave` / `DEAS_H3FaceRefineStreamSave`), so any length fits in RAM.
 use crate::jobs::{comfy_model_name, model_name, safe_output_prefix};
 use serde_json::{json, Value};
 
 /// Refinement nodes no other recipe list already admits into the backend allowlist
 /// (the frontend `faceRefineNodes` additionally checks the shared gate/loader/SAM nodes).
-pub(crate) const ALLOW_NODES: [&str; 3] = [
+pub(crate) const ALLOW_NODES: [&str; 5] = [
     "DEAS_H3FaceRefine",
     "MiniMaxH3ImageToVideo",
     "SplitSigmasDenoise",
+    "DEAS_SourceVideoStreamSave",
+    "DEAS_H3FaceRefineStreamSave",
 ];
+/// Chunked savers of the standalone recipe (the generation chain keeps `DEAS_H3FaceRefine`).
+pub(crate) const STREAM_NODES: [&str; 2] =
+    ["DEAS_SourceVideoStreamSave", "DEAS_H3FaceRefineStreamSave"];
 const BLOCK: [&str; 11] = [
     "samCheckpoint",
     "prompt",
@@ -190,10 +197,6 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         "N":{"class_type":"RandomNoise","inputs":{"noise_seed":i["seed"]}},
         "Q":{"class_type":"KSamplerSelect","inputs":{"sampler_name":i["sampler"]}},
         "2":{"class_type":"LoadVideo","inputs":{"file":i["sourceVideo"]}},
-        "W":{"class_type":"DEAS_SAM3VideoWindow","inputs":{"video":["2",0],"model":["FRS",0],
-            "start_seconds":i["startSeconds"],"duration_seconds":i["durationSeconds"],
-            "max_objects":i["faceRefine"]["maxObjects"],"include_audio":true}},
-        "VC":{"class_type":"GetVideoComponents","inputs":{"video":["W",0]}},
     });
     let model = crate::jobs_video::h3_schedule(
         &mut g,
@@ -203,25 +206,39 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         &i["shiftVideo"],
         &i["shiftAudio"],
     );
-    let (audio, fps) = (json!(["VC", 1]), json!(["VC", 2]));
-    let refined = insert(
+    // The refine wiring (SAM, conditioning, guider, sigmas) is the chain's; only its frames,
+    // soundtrack and saving move into the chunked saver, which reads them window by window.
+    insert(
         &mut g,
-        json!(["VC", 0]),
-        Some(audio.clone()),
-        fps.clone(),
+        json!(["2", 0]),
+        Some(json!(["2", 0])),
+        json!(24),
         model,
         &i["faceRefine"],
         (json!(["C", 0]), json!(["V", 0])),
     );
-    gate(&mut g, refined);
-    crate::jobs_video::combine(
-        &mut g,
-        json!(["PG", 0]),
-        Some(audio.clone()),
-        fps.clone(),
-        i,
-    );
-    crate::jobs_video::baseline_combine(&mut g, json!(["VC", 0]), Some(audio), fps, i);
+    let refine = g.as_object_mut().unwrap().remove("FR").unwrap()["inputs"].clone();
+    crate::jobs_video::combine(&mut g, Value::Null, None, json!(24), i);
+    crate::jobs_video::baseline_combine(&mut g, Value::Null, None, json!(24), i);
+    for (id, class) in [("B7", STREAM_NODES[0]), ("7", STREAM_NODES[1])] {
+        g[id]["class_type"] = json!(class);
+        let inputs = g[id]["inputs"].as_object_mut().unwrap();
+        for key in ["images", "frame_rate", "pingpong", "pass_frames", "audio"] {
+            inputs.remove(key);
+        }
+        inputs.insert("video".into(), json!(["2", 0]));
+        inputs.insert("start_seconds".into(), i["startSeconds"].clone());
+        inputs.insert("duration_seconds".into(), i["durationSeconds"].clone());
+        inputs.insert("max_objects".into(), i["faceRefine"]["maxObjects"].clone());
+    }
+    let inputs = g["7"]["inputs"].as_object_mut().unwrap();
+    for (key, value) in refine.as_object().unwrap() {
+        if !["images", "fps", "audio", "max_objects"].contains(&key.as_str()) {
+            inputs.insert(key.clone(), value.clone());
+        }
+    }
+    // Baseline-first: the saver loads the refine models only after B7's file exists.
+    inputs.insert("baseline".into(), json!(["B7", 1]));
     Ok(g)
 }
 
@@ -281,8 +298,8 @@ pub(crate) mod tests {
         assert_eq!(g["FRC"]["inputs"]["vae"], json!(["custom_vae", 3]));
         assert_eq!(g["FR"]["inputs"]["vae"], json!(["custom_vae", 3]));
         let video = compile(&intent()).unwrap();
-        assert!(video["FR"]["inputs"].get("still_image").is_none());
-        assert_eq!(video["FR"]["inputs"]["vae"], json!(["V", 0]));
+        assert!(video["7"]["inputs"].get("still_image").is_none());
+        assert_eq!(video["7"]["inputs"]["vae"], json!(["V", 0]));
         assert_eq!(video["FRC"]["inputs"]["clip"], json!(["C", 0]));
     }
 
@@ -293,12 +310,14 @@ pub(crate) mod tests {
             i["startSeconds"] = json!(start);
             i["durationSeconds"] = json!(duration);
             let g = crate::jobs::compile(&i).unwrap();
-            assert_eq!(g["W"]["inputs"]["start_seconds"], json!(start));
-            assert_eq!(g["W"]["inputs"]["duration_seconds"], json!(duration));
-            assert_eq!(g["W"]["inputs"]["include_audio"], json!(true));
-            for node in ["FR", "B7", "7"] {
-                assert_eq!(g[node]["inputs"]["audio"], json!(["VC", 1]));
+            // Both chunked savers read the same window and its soundtrack from the source file.
+            for node in ["B7", "7"] {
+                assert_eq!(g[node]["inputs"]["video"], json!(["2", 0]));
+                assert_eq!(g[node]["inputs"]["start_seconds"], json!(start));
+                assert_eq!(g[node]["inputs"]["duration_seconds"], json!(duration));
+                assert!(g[node]["inputs"].get("audio").is_none());
             }
+            assert_eq!(g["7"]["inputs"]["audio_vae"], json!(["AV", 0]));
         }
     }
 
@@ -336,37 +355,57 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn standalone_graph_windows_with_audio_refines_behind_baseline_gate() {
+    fn standalone_graph_streams_both_products_and_refines_behind_the_baseline() {
         let g = crate::jobs::compile(&intent()).unwrap();
-        assert_eq!(g["W"]["inputs"]["include_audio"], json!(true));
-        assert_eq!(g["W"]["inputs"]["model"], json!(["FRS", 0]));
-        assert_eq!(g["FR"]["inputs"]["images"], json!(["VC", 0]));
-        assert_eq!(g["FR"]["inputs"]["audio"], json!(["VC", 1]));
-        assert_eq!(g["FR"]["inputs"]["audio_vae"], json!(["AV", 0]));
-        assert_eq!(g["FR"]["inputs"]["fps"], json!(["VC", 2]));
-        assert_eq!(g["FR"]["inputs"]["sigmas"], json!(["FRZ", 1]));
-        assert_eq!(g["FR"]["inputs"]["scene_threshold"], json!(0.0));
+        for id in ["W", "VC", "FR", "PG"] {
+            assert!(
+                g.get(id).is_none(),
+                "{id}: no full-length frame tensor in the graph"
+            );
+        }
+        assert_eq!(g["B7"]["class_type"], json!("DEAS_SourceVideoStreamSave"));
+        assert_eq!(g["7"]["class_type"], json!("DEAS_H3FaceRefineStreamSave"));
+        let r = &g["7"]["inputs"];
+        assert_eq!(r["baseline"], json!(["B7", 1]));
+        assert_eq!(r["sam_model"], json!(["FRS", 0]));
+        assert_eq!(r["sam_conditioning"], json!(["FRT", 0]));
+        assert_eq!(r["guider"], json!(["FRG", 0]));
+        assert_eq!(r["sigmas"], json!(["FRZ", 1]));
+        assert_eq!(r["max_objects"], json!(4));
+        assert_eq!(r["scene_threshold"], json!(0.0));
+        for gone in [
+            "images",
+            "fps",
+            "audio",
+            "frame_rate",
+            "pingpong",
+            "pass_frames",
+        ] {
+            assert!(r.get(gone).is_none(), "{gone}");
+            assert!(g["B7"]["inputs"].get(gone).is_none(), "{gone}");
+        }
         assert_eq!(g["FRZ"]["inputs"], json!({"sigmas":["Z",0],"denoise":0.35}));
         assert_eq!(g["FRG"]["inputs"]["model"], json!(["SS", 0]));
         assert_eq!(g["SS"]["inputs"]["model"], json!(["1", 0]));
         assert_eq!(g["FRC"]["inputs"]["prompt"], json!("a detailed face"));
+        let prefix = g["7"]["inputs"]["filename_prefix"].as_str().unwrap();
         assert_eq!(
-            g["PG"]["inputs"],
-            json!({"baseline":["B7",1],"image":["FR",0]})
+            g["B7"]["inputs"]["filename_prefix"],
+            json!(format!("{prefix}_original"))
         );
-        assert_eq!(g["7"]["inputs"]["images"], json!(["PG", 0]));
-        assert_eq!(g["B7"]["inputs"]["images"], json!(["VC", 0]));
-        assert_eq!(g["7"]["inputs"]["audio"], json!(["VC", 1]));
-        assert_eq!(g["B7"]["inputs"]["audio"], json!(["VC", 1]));
-        for node in [
-            "DEAS_H3FaceRefine",
-            "DEAS_VideoPostprocessGate",
-            "CheckpointLoaderSimple",
-            "CLIPTextEncode",
-            "MiniMaxH3ImageToVideo",
-            "SplitSigmasDenoise",
-        ] {
-            assert!(g.to_string().contains(node), "{node}");
+        // Every input is one the live adapter schema declares, and every required one is set.
+        let info = stream_object_info();
+        for id in ["B7", "7"] {
+            let schema = &info[g[id]["class_type"].as_str().unwrap()]["input"];
+            for key in g[id]["inputs"].as_object().unwrap().keys() {
+                assert!(
+                    schema["required"].get(key).is_some() || schema["optional"].get(key).is_some(),
+                    "{id}.{key}"
+                );
+            }
+            for key in schema["required"].as_object().unwrap().keys() {
+                assert!(g[id]["inputs"].get(key).is_some(), "{id} misses {key}");
+            }
         }
         assert!(crate::jobs_video::is_video(&intent()));
         assert_eq!(
@@ -376,6 +415,47 @@ pub(crate) mod tests {
                 vec!["SAM3/sam3.1_multiplex_fp16.safetensors"]
             )
         );
+    }
+
+    /// object_info of the chunked savers, generated from their INPUT_TYPES with the installed
+    /// house saver (descriptions and widget options trimmed; types and lazy flags kept).
+    pub(crate) fn stream_object_info() -> Value {
+        serde_json::from_str(STREAM_OBJECT_INFO).unwrap()
+    }
+
+    const STREAM_OBJECT_INFO: &str = r#"{"DEAS_SourceVideoStreamSave":{"input":{"required":{"video":["VIDEO"],"start_seconds":["FLOAT"],"duration_seconds":["FLOAT"],"max_objects":["INT"],"codec":["COMBO"],"container":["COMBO"],"bit_depth":["COMBO"],"quality":["INT"],"log_level":["COMBO"],"save_metadata":["BOOLEAN"],"filename_prefix":["STRING"],"save_output":["BOOLEAN"],"crop_to_audio":["BOOLEAN"],"audio_codec":["COMBO"],"audio_bitrate":["COMBO"],"save_first_frame":["BOOLEAN"],"save_last_frame":["BOOLEAN"]},"optional":{"seed":["INT"],"free_memory_if_needed":["BOOLEAN"]}},"output":["IMAGE","STRING"],"output_node":true},"DEAS_H3FaceRefineStreamSave":{"input":{"required":{"video":["VIDEO"],"start_seconds":["FLOAT"],"duration_seconds":["FLOAT"],"max_objects":["INT"],"codec":["COMBO"],"container":["COMBO"],"bit_depth":["COMBO"],"quality":["INT"],"log_level":["COMBO"],"save_metadata":["BOOLEAN"],"filename_prefix":["STRING"],"save_output":["BOOLEAN"],"crop_to_audio":["BOOLEAN"],"audio_codec":["COMBO"],"audio_bitrate":["COMBO"],"save_first_frame":["BOOLEAN"],"save_last_frame":["BOOLEAN"],"sam_model":["MODEL",{"lazy":true}],"sam_conditioning":["CONDITIONING",{"lazy":true}],"detection_threshold":["FLOAT"],"detect_interval":["INT"],"scene_threshold":["FLOAT"],"noise":["NOISE",{"lazy":true}],"guider":["GUIDER",{"lazy":true}],"sampler":["SAMPLER",{"lazy":true}],"sigmas":["SIGMAS",{"lazy":true}],"vae":["VAE",{"lazy":true}],"crop_factor":["FLOAT"],"feather":["INT"]},"optional":{"seed":["INT"],"free_memory_if_needed":["BOOLEAN"],"audio_vae":["VAE",{"lazy":true}],"min_face":["INT"],"subjects":["COMBO"],"baseline":["STRING"]}},"output":["IMAGE","STRING"],"output_node":true}}"#;
+
+    #[test]
+    fn stream_readiness_requires_both_savers_lazy_models_and_baseline() {
+        let info = stream_object_info();
+        assert!(crate::recipe_prerequisites::face_refine_stream_ready(&info));
+        let mut eager = info.clone();
+        eager["DEAS_H3FaceRefineStreamSave"]["input"]["required"]["guider"] = json!(["GUIDER"]);
+        assert!(!crate::recipe_prerequisites::face_refine_stream_ready(
+            &eager
+        ));
+        let mut missing = info.clone();
+        missing
+            .as_object_mut()
+            .unwrap()
+            .remove("DEAS_SourceVideoStreamSave");
+        assert!(!crate::recipe_prerequisites::face_refine_stream_ready(
+            &missing
+        ));
+        let mut no_baseline = info.clone();
+        no_baseline["DEAS_H3FaceRefineStreamSave"]["input"]["optional"]
+            .as_object_mut()
+            .unwrap()
+            .remove("baseline");
+        assert!(!crate::recipe_prerequisites::face_refine_stream_ready(
+            &no_baseline
+        ));
+        let mut eager_images = info;
+        eager_images["DEAS_SourceVideoStreamSave"]["input"]["required"]["images"] =
+            json!(["IMAGE"]);
+        assert!(!crate::recipe_prerequisites::face_refine_stream_ready(
+            &eager_images
+        ));
     }
 
     /// object_info as the bundled adapter reports it on the owned backend (captured live).

@@ -425,7 +425,7 @@ impl Fixture {
         };
         let index = json!({
             "schema": crate::downloads::models::index::SCHEMA,
-            "detector": env!("CARGO_PKG_VERSION"),
+            "detector": crate::downloads::models::index::detector(),
             "roots": roots,
             "records": [
                 record("diffusion_models", "anima.safetensors", Some(ANIMA_SHA), Some("anima"), None),

@@ -29,7 +29,7 @@
     "clipType": "moss_image", "skipLayerCount": 42, "textEncoders": ["qwen3.5_9b", "qwen3.5-9b", "qwen35_9b"], "vaes": ["flux2-vae", "flux2_vae"],
     "latent": "EmptyFlux2LatentImage",
     "architectures": [], "bases": [],
-    "model": [["shared.block.modulation.weight", "layers.0.proj.ffn.up.gate.weight"]], "lora": [],
+    "model": [["shared.block.modulation.weight", "layers.0.proj.ffn.up.gate.weight"]], "lora": [["proj.ffn.up.gate.lora"], ["proj.o.lora", "proj.qkv.lora"], ["proj.o.lora", "proj.q.lora"]],
     "defaults": { "width": 1024, "height": 1024, "steps": 50, "cfg": 3.0, "sampler": "euler", "scheduler": "sgm_uniform", "negative": "nsfw, worst quality, bad anatomy, watermark, jpeg artifact" },
     "defaultsNote": "Defaults follow the official MOSS-Image USERGUIDE (50 steps, CFG 3.0 range 3.0-6.0, euler with sgm_uniform, shift 5.0 baked in the recipe; SLG Skip layers defaults to 22 via core SkipLayerGuidanceDiTSimple on the uncond branch; the card negative prompt is prefilled for new drafts; 8-step DMD turbo LoRA runs CFG 1). Reference-image t2i verified at 512 pixels; other resolutions and variants remain unverified."
   },

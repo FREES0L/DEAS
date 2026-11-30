@@ -2965,7 +2965,7 @@ mod tests {
                 assert!(write_family(&path, Some(id)).is_err());
             }
             if category == "loras" {
-                assert!(write_family(&path, Some("moss-image")).is_err());
+                // MOSS LoRAs are header-detected since 0.3.64, so a declaration is valid.
                 assert!(write_family(&path, Some("qwen-image-2.1-turbo")).is_err());
             }
             if ["vae", "text_encoders"].contains(&category) {

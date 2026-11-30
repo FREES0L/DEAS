@@ -87,7 +87,7 @@ import { AspectPicker } from './AspectPicker';
 import { aspects, aspectOf, resolutions, scalingModes, canvasSize, scaleInput, validCanvas, type Size, type ScalingMode } from '../../lib/resolution';
 import { Sam3Controls, samTargets } from './Sam3Controls';
 import { FaceRefineControls, Sam3VideoControls, type FaceRefineSettings } from './Sam3VideoControls';
-import { isSam3VideoIntent, sam3VideoNodes, type Sam3VideoMaskIntentV1, isSam3Intent, type Sam3MaskIntentV1, faceRefineNodes, faceRefineStillNodes, isFaceRefineBlock, type H3FaceRefineBlock, type H3FaceRefineIntentV1 } from '../../lib/sam3';
+import { isSam3VideoIntent, sam3VideoNodes, type Sam3VideoMaskIntentV1, isSam3Intent, type Sam3MaskIntentV1, faceRefineNodes, faceRefineStillNodes, faceRefineStreamNodes, isFaceRefineBlock, type H3FaceRefineBlock, type H3FaceRefineIntentV1 } from '../../lib/sam3';
 import { StudioImageEditor, copyImageLayer, type EditorHandle, type EditorSnapshot } from './StudioImageEditor';
 import { ImageViewer } from './ImageViewer';
 import { StarMediaButton } from '../media/StarMediaButton';
@@ -817,7 +817,6 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const options=runOptions(optionsPref,choices);
  const moss=family?.id==='moss-image';
  const mossIssues:{name:string;reset:()=>void}[]=!moss?[]:[
-  ...(selectedLoras.length?[{name:t('studio.run.loras'),reset:()=>setLoras([])}]:[]),
   ...(['attention','cache','compile','vae','sigmas'] as const).filter(k=>k==='vae'?optionsPref.vae==='tiled':!!optionsPref[k]?.trim()).map(k=>({name:t(`studio.run.opt.${k}`),reset:()=>setOptions({...optionsPref,[k]:defaultOptions[k]})})),
   ...(post?[{name:t('studio.run.dock.post'),reset:()=>setPost(false)}]:[]),
   ...(pipeline==='i2i'&&visibleImages(layers).length?[{name:t('studio.editor.layers'),reset:()=>setLayers(layers.map(l=>({...l,visible:false})))}]:[]),
@@ -1631,7 +1630,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   finally{finishRun(ticket,admitted);}
  }
  const faceRefineUnavailable=faceRefineSetup||(samVideoSource?.media!=='video'?t('studio.samVideo.noSource'):!samVideoSource.path?t('studio.samVideo.localSource')
-  :!checkpoint||!textEncoder||!vae||!audioVae?t('studio.faceRefine.models'):'');
+  :!checkpoint||!textEncoder||!vae||!audioVae?t('studio.faceRefine.models')
+  :choices&&faceRefineStreamNodes.some(node=>!choices.nodes.includes(node))?t('studio.samVideo.core',{names:faceRefineStreamNodes.filter(node=>!choices.nodes.includes(node)).join(', ')}):'');
  async function refineFaces(){
   if(lock.current||faceRefineUnavailable||serialBlocked||admissionBlocked||scanning||!samVideoSource?.path||!isVideo||!isH3Video(videoFamily))return;
   const capturedSeed=seedMode==='random'?nextSeed.current:seed;

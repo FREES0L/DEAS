@@ -3,19 +3,36 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { expect, test, vi } from 'vitest';
 import { Workbench } from './Workbench';
 import { I18nProvider } from '../../i18n/I18nProvider';
-import { faceRefineNodes, faceRefineStillNodes, sam3VideoNodes } from '../../lib/sam3';
+import { faceRefineNodes, faceRefineStillNodes, faceRefineStreamNodes, sam3VideoNodes } from '../../lib/sam3';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { invoke } from '@tauri-apps/api/core';
 import { applyStudioSettings, captureStudioSettings } from '../../lib/preferences';
 import { scanModels } from '../../lib/models';
 import { autoRefine, readCurrentWorkbench, runWorkbenchJob, uploadInput, uploadMask } from '../../lib/jobs';
 
+test('manual face refinement needs the chunked savers and names them while the backend lacks them',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline',JSON.stringify('t2v'));
+ vi.mocked(scanModels).mockResolvedValue([...h3VideoFiles(),{category:'checkpoints',name:videoSam,path:'/m/'+videoSam,size:1,info:null}]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,...faceRefineNodes,...sam3VideoNodes],checkpoints:[videoSam]}});
+ const source={...heldJob('face-source','succeeded',evidence.baseUrl),outputRoot:'/out',outputs:[{filename:'five-seconds.mp4',subfolder:'clips',type:'output' as const,format:'video/mp4'}]};
+ vi.mocked(readCurrentWorkbench).mockResolvedValue(collection([source]));
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m',output:'/out',input:'/in'}}/></I18nProvider>);
+ await waitFor(()=>expect(document.querySelector('[data-job-id="face-source"]')).not.toBeNull());
+ fireEvent.click(document.querySelector('[data-job-id="face-source"] .wb-queue-select')!);
+ dock('Post-Processing');fireEvent.click(document.querySelector('[data-post-card="face-analysis"]')!);
+ const run=await screen.findByRole('button',{name:'Refine faces'});
+ await waitFor(()=>expect(document.querySelector('[data-post-category="face-analysis"]')?.textContent).toContain('DEAS_SourceVideoStreamSave, DEAS_H3FaceRefineStreamSave'));
+ expect(run).toHaveProperty('disabled',true);
+ fireEvent.click(run);
+ expect(runWorkbenchJob).not.toHaveBeenCalled();
+});
+
 test.each([[0,2],[1,1]])('manual face refinement uses the whole source, not the analysis window %s / %s',async(start,duration)=>{
  localStorage.setItem('deas.pref.studio.run.pipeline',JSON.stringify('t2v'));
  localStorage.setItem('deas.pref.studio.run.samVideoStart',JSON.stringify(start));
  localStorage.setItem('deas.pref.studio.run.samVideoDuration',JSON.stringify(duration));
  vi.mocked(scanModels).mockResolvedValue([...h3VideoFiles(),{category:'checkpoints',name:videoSam,path:'/m/'+videoSam,size:1,info:null}]);
- vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,...faceRefineNodes,...sam3VideoNodes],checkpoints:[videoSam]}});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,...faceRefineNodes,...faceRefineStreamNodes,...sam3VideoNodes],checkpoints:[videoSam]}});
  const source={...heldJob('face-source','succeeded',evidence.baseUrl),outputRoot:'/out',outputs:[{filename:'five-seconds.mp4',subfolder:'clips',type:'output' as const,format:'video/mp4'}]};
  vi.mocked(readCurrentWorkbench).mockResolvedValue(collection([source]));
  vi.mocked(uploadInput).mockResolvedValue('uploaded.mp4');

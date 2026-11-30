@@ -292,10 +292,9 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
     const multiple = families.find(f => f.id === 'moss-image')!.multiple!;
     if ((input.width as number) % multiple !== 0 || (input.height as number) % multiple !== 0) invalid('dimensions', `MOSS-Image dimensions must be multiples of ${multiple}.`, 'Use the MOSS-Image canvas grid.');
     if (['inputLayers', 'refine', 'sigmas', 'upscaleModel'].some(k => Object.hasOwn(input, k))
-      || (Array.isArray(input.loras) && input.loras.length > 0)
       || (isRecord(input.options) && Object.keys(input.options).length > 0)
       || (isRecord(input.inputResize) && Object.hasOwn(input.inputResize, 'pad'))) {
-      invalid('diffusion', 'MOSS-Image supports plain generation, VAE image-to-image and masked inpaint.', 'Disable unverified LoRAs, layers, refine, custom sigmas, padding and model options.');
+      invalid('diffusion', 'MOSS-Image supports plain generation, VAE image-to-image, masked inpaint and LoRAs.', 'Disable unverified layers, refine, custom sigmas, padding and model options.');
     }
   }
   // Skip Layer Guidance belongs to MOSS-Image only; empty string means the unchanged graph.

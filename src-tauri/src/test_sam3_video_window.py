@@ -24,7 +24,8 @@ def plan(**kwargs):
 
 class WindowTests(unittest.TestCase):
     def test_managed_mapping_and_shot_schema_import_without_core(self):
-        self.assertEqual(set(window.NODE_CLASS_MAPPINGS), {"DEAS_SAM3VideoWindow", "DEAS_SAM3ShotMask", "DEAS_H3FaceRefine"})
+        self.assertEqual(set(window.NODE_CLASS_MAPPINGS), {"DEAS_SAM3VideoWindow", "DEAS_SAM3ShotMask", "DEAS_H3FaceRefine",
+                                                          "DEAS_SourceVideoStreamSave", "DEAS_H3FaceRefineStreamSave"})
         node = window.NODE_CLASS_MAPPINGS["DEAS_SAM3ShotMask"]
         self.assertEqual(node.RETURN_TYPES, ("MASK",))
         self.assertEqual(node.FUNCTION,"mask")
@@ -33,6 +34,43 @@ class WindowTests(unittest.TestCase):
             "images":"IMAGE", "model":"MODEL", "conditioning":"CONDITIONING",
             "detection_threshold":"FLOAT", "max_objects":"INT", "detect_interval":"INT", "scene_threshold":"FLOAT"})
         self.assertEqual(inputs["scene_threshold"][1], {"default":0.3,"min":5e-324,"max":1.0})
+
+    def test_stream_windows_cover_in_order_with_equal_sizes_and_minimum_overlap(self):
+        self.assertEqual(window.stream_windows(294, 294, 12), [(0, 294)])
+        self.assertEqual(window.stream_windows(5, 241, 12), [(0, 5)])
+        for total in range(1, 400, 7):
+            for length in (29, 30, 61, 241):
+                for overlap in (0, 12):
+                    with self.subTest(total=total, length=length, overlap=overlap):
+                        spans = window.stream_windows(total, length, overlap)
+                        self.assertEqual((spans[0][0], spans[-1][1]), (0, total))
+                        self.assertEqual(len({b - a for a, b in spans}), 1)
+                        self.assertTrue(all(b - a <= length for a, b in spans))
+                        for (a, b), (c, d) in zip(spans, spans[1:]):
+                            self.assertLess(a, c)
+                            self.assertGreaterEqual(b - c, overlap)
+                            self.assertLess(b, d)
+        with self.assertRaises(ValueError):
+            window.stream_windows(100, 12, 12)
+
+    def test_stream_window_frames_fit_half_the_admission_budget_and_cap(self):
+        one = window.window_estimate(1920, 1088, 1, 4)
+        # The 12.25 s 1920x1088 refinement that window_plan refused on ~54 GB free RAM.
+        self.assertGreater(window.window_estimate(1920, 1088, 294, 4), 54_401_000_000 * window.BUDGET_SHARE)
+        frames = window.stream_window_frames(1920, 1088, 4, 54_401_000_000)
+        self.assertTrue(100 <= frames <= window.STREAM_WINDOW_CAP, frames)
+        self.assertLessEqual(window.window_estimate(1920, 1088, frames, 4),
+                             54_401_000_000 * window.BUDGET_SHARE * window.STREAM_BUDGET_SHARE)
+        self.assertEqual(window.stream_window_frames(64, 48, 4, 10**13), window.STREAM_WINDOW_CAP)
+        self.assertEqual(window.stream_window_frames(1920, 1088, 4, one), 0)
+        self.assertLess(window.stream_window_frames(3840, 2176, 4, 54_401_000_000), frames)
+
+    def test_metadata_only_plan_never_checks_memory(self):
+        count, estimate, budget = plan(available=None)
+        self.assertEqual((count, budget), (12, None))
+        self.assertEqual(estimate, window.window_estimate(64, 48, 12, 4))
+        with self.assertRaises(ValueError):
+            plan(available=None, start=2)
 
     def test_cgroup_pool_intersects_ancestors_and_never_adds_used_pages_twice(self):
         with tempfile.TemporaryDirectory(prefix="deas-cgroup-") as directory:
@@ -166,6 +204,11 @@ class WindowTests(unittest.TestCase):
             raise RuntimeError("cancelled")
         with self.assertRaisesRegex(RuntimeError,"cancelled"):
             list(window.checked_frames(iter([Frame()]),64,48,1,cancelled))
+
+
+def torch_equal(a, b):
+    import torch
+    return a.shape == b.shape and bool(torch.equal(a, b))
 
 
 class CoreWindowTests(unittest.TestCase):
@@ -394,6 +437,160 @@ class CoreWindowTests(unittest.TestCase):
             frames=list(container.decode(stream))
             self.assertEqual(len(frames),3)
             self.assertEqual(int(frames[0].to_ndarray(format="rgb24").max()),0)
+
+    def chunk_fixture(self):
+        import subprocess
+        source = os.path.join(self.root, "chunked.mp4")
+        if not os.path.exists(source):
+            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                            "-f", "lavfi", "-i", "color=gray:size=64x48:rate=24:duration=5",
+                            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=5",
+                            "-c:v", "libx264", "-pix_fmt", "yuv444p", "-qp", "0", "-threads", "1",
+                            "-c:a", "aac", "-shortest", source], check=True)
+        return source
+
+    def test_window_audio_matches_stock_load_video_audio(self):
+        from comfy_api.latest import InputImpl
+        source = self.chunk_fixture()
+        # Stock LoadVideo decodes without the window's seek(0), which drops AAC priming at start 0.
+        for start, duration in [(0, 5), (1, 2), (0.5, 4.5)]:
+            with self.subTest(start=start, duration=duration):
+                expected = InputImpl.VideoFromFile(source, start_time=start, duration=duration).get_components().audio
+                audio = window.window_audio(source, start, duration, lambda: None)
+                self.assertEqual(audio["sample_rate"], expected["sample_rate"])
+                self.assertTrue(torch_equal(audio["waveform"], expected["waveform"]))
+
+    def recorded_stream(self, source, refine=None, window_frames=30, start=0, duration=0):
+        """Run stream_source_save into a recording sink instead of an encoder."""
+        import torch
+        from types import SimpleNamespace
+        from comfy_api.latest import InputImpl
+        stream = window._stream_module()
+        recorded, published = [], {}
+        house = SimpleNamespace(_audio_file=lambda audio: ((audio["waveform"][0], audio["sample_rate"]) if audio else None, None),
+                                _reclaim_encode_ram=lambda target: None)
+        def publish(decode, shape, audio, depth, **kwargs):
+            published.update(shape=shape, audio=audio, depth=depth, **kwargs)
+            sink = stream.FrameSink(shape, recorded.append, lambda: None)
+            decode(sink)
+            return {"result": (torch.empty(0), "out.mp4")}
+        saver = dict(codec="H.264", container="MP4", bit_depth="Auto", quality=20, save_metadata=False,
+                     filename_prefix="chunked", save_output=True)
+        with patch("folder_paths.get_input_directory", return_value=self.root), \
+                patch.object(window, "_stream_module", return_value=SimpleNamespace(
+                    _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink)), \
+                patch.object(window, "stream_window_frames", return_value=window_frames):
+            window.stream_source_save(InputImpl.VideoFromFile(source), start, duration, 2, saver, refine)
+        return recorded, published
+
+    def test_chunked_source_stream_emits_every_frame_once_in_order_with_window_audio(self):
+        import torch
+        source = self.chunk_fixture()
+        recorded, published = self.recorded_stream(source)
+        self.assertEqual(len(recorded), 120)
+        self.assertEqual(published["shape"], (1, 3, 120, 48, 64))
+        self.assertEqual((published["frame_rate"], published["depth"]), (24.0, 8))
+        self.assertEqual(published["audio"][0].shape[-1], 120 * 2000)
+        gray = recorded[0].mean().item()
+        self.assertTrue(all(abs(frame.mean().item() - gray) < 0.01 for frame in recorded))
+        recorded, published = self.recorded_stream(source, start=1, duration=2)
+        self.assertEqual((len(recorded), published["audio"][0].shape[-1]), (48, 48 * 2000))
+
+    def test_chunked_refine_offsets_windows_and_crossfades_shared_frames(self):
+        import torch
+        source = self.chunk_fixture()
+        calls = []
+        def fake_refine(images, offset, audio=None, **kwargs):
+            calls.append((offset, len(images), audio["waveform"].shape[-1]))
+            return torch.full_like(images, 0.1 + 0.2 * len(calls))
+        refine = dict(sam_model=None, sam_conditioning=None, detection_threshold=0.5, max_objects=2,
+                      detect_interval=1, scene_threshold=0.0, noise=None, guider=None, sampler=None,
+                      sigmas=None, vae=None, crop_factor=2.5, feather=6, audio_vae=object(),
+                      min_face=0, subjects="all")
+        with patch.object(window, "refine_frames", side_effect=fake_refine):
+            recorded, _ = self.recorded_stream(source, refine=refine, window_frames=60)
+        spans = window.stream_windows(120, 60, window.STREAM_OVERLAP)
+        self.assertEqual([(a, b - a) for a, b in spans], [(offset, n) for offset, n, _ in calls])
+        self.assertTrue(all(samples == 240000 for _, _, samples in calls), "refine sees the whole window soundtrack")
+        self.assertEqual(len(recorded), 120)
+        means = [round(frame.mean().item(), 4) for frame in recorded]
+        self.assertEqual(len(spans), 3)
+        values = [0.3, 0.5, 0.7]
+        for k, (a, b) in enumerate(spans):
+            own_from = spans[k - 1][1] if k else 0
+            own_to = spans[k + 1][0] if k + 1 < len(spans) else b
+            self.assertTrue(all(abs(m - values[k]) < 1e-4 for m in means[own_from:own_to]), (k, means[own_from:own_to]))
+            if k + 1 < len(spans):
+                fade = means[spans[k + 1][0]:b]
+                self.assertEqual(len(fade), b - spans[k + 1][0])
+                self.assertTrue(all(values[k] < m < values[k + 1] for m in fade) and fade == sorted(fade), fade)
+
+    def test_chunked_nodes_publish_through_the_installed_house_saver(self):
+        import av
+        import torch
+        from types import SimpleNamespace
+        from comfy_api.latest import InputImpl
+        from server import PromptServer
+        core = Path(sys.argv[sys.argv.index("--comfy-root") + 1])
+        saver_path = core / "custom_nodes/ComfyUI-DaSiWa-Nodes/nodes"
+        if not (saver_path / "nodes_enhanced_video_combine.py").is_file():
+            self.skipTest("DaSiWa saver is not installed in the selected Core")
+        sys.path.insert(0, str(saver_path))
+        try:
+            with patch.object(PromptServer, "instance", SimpleNamespace(
+                    routes=SimpleNamespace(get=lambda path: lambda f: f)), create=True):
+                import nodes_enhanced_video_combine as combine
+        finally:
+            sys.path.remove(str(saver_path))
+        source = self.chunk_fixture()
+        original = window.SourceVideoStreamSave.INPUT_TYPES()
+        refined = window.H3FaceRefineStreamSave.INPUT_TYPES()
+        self.assertNotIn("frame_rate", original["required"])
+        self.assertNotIn("audio", original["optional"])
+        for name in window.REFINE_LAZY[:-1]:
+            self.assertTrue(refined["required"][name][1].get("lazy"), name)
+        self.assertTrue(refined["optional"]["audio_vae"][1].get("lazy"))
+        self.assertNotIn("images", refined["required"])
+        self.assertEqual(refined["optional"]["baseline"][0], "STRING")
+        self.assertEqual(window.H3FaceRefineStreamSave().check_lazy_status(baseline=None), ["baseline"])
+        saver = dict(codec="H.264", container="MP4", bit_depth="8-bit", quality=10, save_metadata=True,
+                     filename_prefix="chunked_original", save_output=True, crop_to_audio=False,
+                     audio_codec="AAC", audio_bitrate="192k", log_level="Standard",
+                     save_first_frame=False, save_last_frame=False, seed=3, prompt={"chunked": True})
+        def fake_refine(images, offset, audio=None, **kwargs):
+            return torch.full_like(images, 0.25)
+        with patch("folder_paths.get_input_directory", return_value=self.root), \
+                patch("folder_paths.get_output_directory", return_value=self.root), \
+                patch.dict(combine._ENCODER_NAMES, {"H.264": ("libx264",)}), \
+                patch.object(window, "stream_window_frames", return_value=48):
+            first = window.SourceVideoStreamSave().save(InputImpl.VideoFromFile(source), 0, 0, 2, **saver)
+            baseline = first["result"][1]
+            self.assertTrue(Path(baseline).is_file())
+            self.assertEqual(window.H3FaceRefineStreamSave().check_lazy_status(
+                baseline=baseline, sam_model=None, guider=None, video=1), ["sam_model", "guider"])
+            with patch.object(window, "refine_frames", side_effect=fake_refine):
+                second = window.H3FaceRefineStreamSave().save(
+                    InputImpl.VideoFromFile(source), 0, 0, 2, sam_model=None, sam_conditioning=None,
+                    detection_threshold=0.5, detect_interval=1, scene_threshold=0.0, noise=None, guider=None,
+                    sampler=None, sigmas=None, vae=None, crop_factor=2.5, feather=6, audio_vae=object(),
+                    baseline=baseline, **{**saver, "filename_prefix": "chunked"})
+        for path, gray in ((baseline, None), (second["result"][1], 0.25)):
+            with av.open(path) as media:
+                frames = [f.to_ndarray(format="rgb24") for f in media.decode(video=0)]
+                self.assertEqual(len(frames), 120)
+                self.assertEqual(len(media.streams.audio), 1)
+                self.assertIn("chunked", media.metadata.get("prompt", ""))
+            if gray is not None:
+                self.assertTrue(all(abs(f.mean() / 255 - gray) < 0.02 for f in frames))
+
+    def test_chunked_refine_refuses_a_budget_below_one_crossfaded_window(self):
+        source = self.chunk_fixture()
+        refine = dict(sam_model=None, sam_conditioning=None, detection_threshold=0.5, max_objects=2,
+                      detect_interval=1, scene_threshold=0.0, noise=None, guider=None, sampler=None,
+                      sigmas=None, vae=None, crop_factor=2.5, feather=6, audio_vae=object(),
+                      min_face=0, subjects="all")
+        with self.assertRaisesRegex(MemoryError, "29-frame window"):
+            self.recorded_stream(source, refine=refine, window_frames=20)
 
     def test_non_file_and_external_paths_rejected(self):
         with patch("folder_paths.get_input_directory",return_value=self.root):

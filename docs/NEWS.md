@@ -1,5 +1,15 @@
 # News
 
+## 0.3.64
+
+This release rolls up 0.3.63 and 0.3.64. It brings MOSS-Image LoRAs, face refinement for long videos, and a sharper H3 Hi-Res Regenerate.
+
+- **MOSS-Image runs LoRAs.** A LoRA on MOSS-Image no longer stops Run. MOSS now takes the same LoRA chain as every other model, and the Library recognises MOSS LoRAs, so Beginner mode lists them too. Checked against ComfyUI without a GPU: all 27 MOSS LoRAs tested load every key, in every common file format. Image quality with a LoRA on a GPU has not been checked yet.
+- **The Library re-checks your models when DEAS learns new model families.** Files that were already in the Library now get the new family labels after an update, not only newly added files.
+- **Refine faces works on videos of any length.** Long or high-resolution videos are no longer refused for memory. Refine faces now works through the video in windows that fit the free memory.
+- **Refine faces on a selected video works again with MiniMax H3.** It no longer stops with a component mismatch on the audio VAE.
+- **H3 Hi-Res Regenerate has its own refine strength (default 1).** The steps that will run are shown, and spatial tiling is off by default. Before, the strength shared with Latent upscale could run no regeneration at all, which blurred faces.
+
 ## 0.3.62
 
 This release rolls up 0.3.51 to 0.3.62. It is almost all **Movie Maker**: the planner now works in steps so a whole film no longer has to fit into one request, the scenes are written as one continuous film, their real prompts come from Prompt Forge, music is optional, and the finished film arrives even when the backend's join job does not deliver.

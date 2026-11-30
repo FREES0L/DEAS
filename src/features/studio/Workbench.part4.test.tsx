@@ -762,12 +762,13 @@ test('MOSS ignores a disabled retained LoRA without clearing its draft',async()=
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.loras')!)).toEqual(selected);
 });
 
-test('MOSS blocks an unknown-family LoRA until it is explicitly removed',async()=>{
+test('MOSS runs an enabled LoRA through the generic LoRA chain',async()=>{
  localStorage.setItem('deas.pref.studio.run.loras',JSON.stringify([{name:'unknown.safetensors',strength:0.5}]));
  await mountMoss();
- expect((screen.getByRole('button',{name:'Run'}) as HTMLButtonElement).disabled).toBe(true);
- fireEvent.click(screen.getByRole('button',{name:'Restore LoRAs defaults'}));
+ expect(screen.queryByRole('button',{name:'Restore LoRAs defaults'})).toBeNull();
  expect((screen.getByRole('button',{name:'Run'}) as HTMLButtonElement).disabled).toBe(false);
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalled());
+ expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).toMatchObject({loras:[{name:'unknown.safetensors',strength:0.5}]});
 });
 
 test.each(['LoadImage','VAEEncode','ImageScale'])('MOSS i2i blocks its emitted %s capability',async(missing)=>{

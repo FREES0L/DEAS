@@ -5272,7 +5272,6 @@ fn moss_rejects_unaligned_dimensions_and_unproved_combinations() {
             json!([{"image":"ref.png","x":0,"y":0,"width":512,"height":768}]),
         ),
         ("sigmas", json!([1, 0])),
-        ("loras", json!([{"name":"style.safetensors","strength":1}])),
         ("options", json!({"vaeTile":512})),
         (
             "inputResize",
@@ -5289,6 +5288,26 @@ fn moss_rejects_unaligned_dimensions_and_unproved_combinations() {
     }
     value["inputResize"] = json!({"width":512,"height":768,"crop":"disabled"});
     assert!(compile(&value).is_ok());
+}
+
+#[test]
+fn moss_loras_chain_through_the_generic_lora_loader() {
+    // Core ComfyUI maps every MOSS LoRA spelling (split q/k/v onto the fused qkv, kohya, PEFT)
+    // from the loaded model's own keys, so MOSS takes the same LoRA chain as every family.
+    let mut value = intent();
+    value["diffusion"] = json!({"textEncoder":"encoder.safetensors","clipType":"moss_image","vae":"flux2.safetensors"});
+    value["loras"] = json!([{"name":"MOSS/style.safetensors","strength":0.8},{"name":"b.safetensors","strength":-0.5}]);
+    let g = compile(&value).unwrap();
+    assert_eq!(g["L1"]["inputs"]["lora_name"], "MOSS/style.safetensors");
+    assert_eq!(g["L2"]["inputs"]["model"], json!(["L1", 0]));
+    assert_eq!(g["L2"]["inputs"]["strength_model"], json!(-0.5));
+    assert_eq!(g["5"]["inputs"]["model"], json!(["L2", 0]));
+    value["inputImage"] = json!("ref.png");
+    value["denoise"] = json!(0.5);
+    value["inputMask"] = json!("deas-masks/4907ef27-6ffc-4fe9-a5af-56bbac500c11.png");
+    let g = compile(&value).unwrap();
+    assert_eq!(g["5"]["inputs"]["model"], json!(["L2", 0]));
+    assert_eq!(g["X"]["class_type"], "SetLatentNoiseMask");
 }
 
 #[test]

@@ -626,13 +626,12 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         if ["inputLayers", "refine", "sigmas", "upscaleModel"]
             .iter()
             .any(|k| object.contains_key(*k))
-            || loras.is_some_and(|l| !l.is_empty())
             || object
                 .get("options")
                 .is_some_and(|o| o.as_object().is_none_or(|o| !o.is_empty()))
             || resize.is_some_and(|r| r.get("pad").is_some())
         {
-            return Err("MOSS-Image supports plain text-to-image, VAE image-to-image and masked inpaint; LoRAs, layers, refine, custom sigmas, padding and model options are unverified".into());
+            return Err("MOSS-Image supports plain text-to-image, VAE image-to-image, masked inpaint and LoRAs; layers, refine, custom sigmas, padding and model options are unverified".into());
         }
     }
     // Skip Layer Guidance (MOSS only): comma-separated layer numbers; empty means the unchanged graph.
@@ -2642,7 +2641,11 @@ pub(crate) fn job_outputs(entry: &Value, graph: &Value) -> Result<Vec<Value>, St
     }
     if matches!(
         graph["7"]["class_type"].as_str(),
-        Some("DaSiWa_EnhancedVideoCombine" | "DEAS_H3StreamVideoSave")
+        Some(
+            "DaSiWa_EnhancedVideoCombine"
+                | "DEAS_H3StreamVideoSave"
+                | "DEAS_H3FaceRefineStreamSave"
+        )
     ) {
         for outputs in [&mut final_outputs, &mut originals] {
             outputs.sort_by_key(|o| {
@@ -2841,7 +2844,11 @@ async fn poll_present(job: &mut Job) -> Result<bool, String> {
                             o["role"] == *role
                                 && (!matches!(
                                     job.plan.graph["7"]["class_type"].as_str(),
-                                    Some("DaSiWa_EnhancedVideoCombine" | "DEAS_H3StreamVideoSave")
+                                    Some(
+                                        "DaSiWa_EnhancedVideoCombine"
+                                            | "DEAS_H3StreamVideoSave"
+                                            | "DEAS_H3FaceRefineStreamSave"
+                                    )
                                 ) || o["format"]
                                     .as_str()
                                     .is_some_and(|f| f.starts_with("video/")))

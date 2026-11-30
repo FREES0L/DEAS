@@ -19,7 +19,8 @@ test('unknown formats keep filename hints, while All files is bounded to the slo
 });
 test('MOSS maps only matching companion identities and leaves renamed packed encoders to an explicit category override',()=>{
  const moss=families.find(f=>f.id==='moss-image')!;
- expect(moss).toMatchObject({multiple:16,clipType:'moss_image',pipelines:['t2i','i2i'],lora:[]});
+ expect(moss).toMatchObject({multiple:16,clipType:'moss_image',pipelines:['t2i','i2i']});
+ expect(moss.lora.length).toBeGreaterThan(0);
  const files=[model('text_encoders','renamed.safetensors','qwen3.5-9b'),model('text_encoders','mossImage_sft_txt_int4.safetensors'),model('clip','qwen3.5_9b_wrong.safetensors','qwen3-vl-8b'),model('vae','renamed-vae.safetensors','flux2-vae'),model('vae','flux2-vae-wrong.safetensors','wan-2.1-vae')];
  expect(componentFiles(files,moss,'textEncoders')).toEqual(['renamed.safetensors']);
  expect(componentFiles(files,moss,'vaes')).toEqual(['renamed-vae.safetensors']);

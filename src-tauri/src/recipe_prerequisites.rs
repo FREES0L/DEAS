@@ -504,6 +504,49 @@ pub(crate) fn face_refine_ready(nodes: &Value) -> bool {
         && nodes["DEAS_SAM3VideoWindow"]["input"]["optional"]["include_audio"][0] == "BOOLEAN"
 }
 
+/// Chunked standalone face refinement: both savers with the house saver schema, the source
+/// window, lazy refine models behind the baseline filename, and a filename output.
+pub(crate) fn face_refine_stream_ready(nodes: &Value) -> bool {
+    let window = |node: &Value| {
+        let required = &node["input"]["required"];
+        node["output"] == json!(["IMAGE", "STRING"])
+            && node["output_node"] == true
+            && [
+                ("video", "VIDEO"),
+                ("start_seconds", "FLOAT"),
+                ("duration_seconds", "FLOAT"),
+                ("max_objects", "INT"),
+                ("quality", "INT"),
+                ("filename_prefix", "STRING"),
+                ("save_output", "BOOLEAN"),
+            ]
+            .iter()
+            .all(|(field, kind)| required[*field][0] == *kind)
+            && required.get("images").is_none()
+            && required.get("frame_rate").is_none()
+    };
+    let source = &nodes["DEAS_SourceVideoStreamSave"];
+    let refine = &nodes["DEAS_H3FaceRefineStreamSave"];
+    let (required, optional) = (&refine["input"]["required"], &refine["input"]["optional"]);
+    let lazy = |spec: &Value| spec[1]["lazy"] == true;
+    window(source)
+        && window(refine)
+        && [
+            ("sam_model", "MODEL"),
+            ("sam_conditioning", "CONDITIONING"),
+            ("noise", "NOISE"),
+            ("guider", "GUIDER"),
+            ("sampler", "SAMPLER"),
+            ("sigmas", "SIGMAS"),
+            ("vae", "VAE"),
+        ]
+        .iter()
+        .all(|(field, kind)| required[*field][0] == *kind && lazy(&required[*field]))
+        && optional["audio_vae"][0] == "VAE"
+        && lazy(&optional["audio_vae"])
+        && optional["baseline"][0] == "STRING"
+}
+
 fn parse(base: &reqwest::Url, nodes: &Value) -> Result<Value, String> {
     let definitions = nodes
         .as_object()
@@ -514,7 +557,7 @@ fn parse(base: &reqwest::Url, nodes: &Value) -> Result<Value, String> {
     Ok(json!({
         "baseUrl":base.as_str(), "recipeId":"checkpoint-text-to-image-diagnostic", "version":1,
         "allowlist":{
-            "nodes":REQUIRED_NODES.iter().chain(OPTIONAL_NODES.iter()).chain(SIGMA_NODES.iter()).chain(OPTION_NODES.iter()).chain(crate::jobs_sam3::NODES.iter()).chain(crate::jobs_sam3_video::NODES.iter()).chain(crate::jobs_face_refine::ALLOW_NODES.iter()).chain(crate::jobs::H3_EDIT_NODES.iter()).chain(crate::jobs_video::VIDEO_NODES.iter()).chain(crate::jobs_video::H3_CONTINUITY_NODES.iter()).chain(crate::jobs_video::DIAL_NODES.iter()).chain(crate::jobs_video_post::POST_NODES.iter()).chain(crate::jobs_music::MUSIC_NODES.iter()).chain(crate::jobs_music::ace::NODES.iter()).filter(|name| definitions.contains_key(**name) && (**name != "DEAS_LyingSigmaSampler" || lying_sigma_ready(nodes)) && (**name != crate::jobs::ANIMA_LORA_NODE || anima_lora_ready(nodes)) && (**name != "DEAS_SAM3ShotMask" || sam3_shot_mask_ready(nodes)) && (**name != "DEAS_SAM3VideoWindow" || sam3_video_window_ready(nodes)) && (**name != "DEAS_H3FaceRefine" || face_refine_ready(nodes)) && (**name != "DEAS_ImagePostprocessGate" || image_postprocess_ready(nodes)) && (**name != "DEAS_VideoPostprocessGate" || video_postprocess_ready(nodes)) && (**name != "DEAS_H3StreamVideoSave" || h3_stream_saver_ready(nodes)) && (**name != "ModelPreviewOverrideKJ" || video_preview_ready(nodes)) && (**name != "DaSiWa_SeamlessLoop" || seamless_loop_ready(nodes))).collect::<Vec<_>>(),
+            "nodes":REQUIRED_NODES.iter().chain(OPTIONAL_NODES.iter()).chain(SIGMA_NODES.iter()).chain(OPTION_NODES.iter()).chain(crate::jobs_sam3::NODES.iter()).chain(crate::jobs_sam3_video::NODES.iter()).chain(crate::jobs_face_refine::ALLOW_NODES.iter()).chain(crate::jobs::H3_EDIT_NODES.iter()).chain(crate::jobs_video::VIDEO_NODES.iter()).chain(crate::jobs_video::H3_CONTINUITY_NODES.iter()).chain(crate::jobs_video::DIAL_NODES.iter()).chain(crate::jobs_video_post::POST_NODES.iter()).chain(crate::jobs_music::MUSIC_NODES.iter()).chain(crate::jobs_music::ace::NODES.iter()).filter(|name| definitions.contains_key(**name) && (**name != "DEAS_LyingSigmaSampler" || lying_sigma_ready(nodes)) && (**name != crate::jobs::ANIMA_LORA_NODE || anima_lora_ready(nodes)) && (**name != "DEAS_SAM3ShotMask" || sam3_shot_mask_ready(nodes)) && (**name != "DEAS_SAM3VideoWindow" || sam3_video_window_ready(nodes)) && (**name != "DEAS_H3FaceRefine" || face_refine_ready(nodes)) && (!crate::jobs_face_refine::STREAM_NODES.contains(*name) || face_refine_stream_ready(nodes)) && (**name != "DEAS_ImagePostprocessGate" || image_postprocess_ready(nodes)) && (**name != "DEAS_VideoPostprocessGate" || video_postprocess_ready(nodes)) && (**name != "DEAS_H3StreamVideoSave" || h3_stream_saver_ready(nodes)) && (**name != "ModelPreviewOverrideKJ" || video_preview_ready(nodes)) && (**name != "DaSiWa_SeamlessLoop" || seamless_loop_ready(nodes))).collect::<Vec<_>>(),
             "checkpoints":combo(nodes, "CheckpointLoaderSimple", "ckpt_name")?,
             "videos":options(nodes, "LoadVideo", "file", crate::jobs::model_name),
             "loras":combo(nodes, "LoraLoader", "lora_name")?,

@@ -202,11 +202,13 @@ pub(crate) fn video_only(id: &str) -> bool {
     })
 }
 
+/// The bundled family rules (signatures, components, defaults) that `detect()` reads.
+pub(crate) const BUILTIN_FAMILIES: &str = include_str!("../../src/families/builtin.json");
+
 fn families() -> &'static [Family] {
     static FAMILIES: OnceLock<Vec<Family>> = OnceLock::new();
     FAMILIES.get_or_init(|| {
-        serde_json::from_str(include_str!("../../src/families/builtin.json"))
-            .expect("bundled family plugin is valid")
+        serde_json::from_str(BUILTIN_FAMILIES).expect("bundled family plugin is valid")
     })
 }
 
@@ -1488,6 +1490,47 @@ mod tests {
             serde_json::json!({"lora_unet_blocks_27_cross_attn_output_proj.lora_up.weight":t}),
         );
         assert_eq!(detect("loras", &anima, None).as_deref(), Some("anima"));
+        // MOSS-Image LoRAs in every real-corpus spelling: ai-toolkit split q/k/v, fused qkv,
+        // kohya `lora_unet_*`, PEFT `.default`, and attention-only (no FFN) adapters.
+        for (name, keys) in [
+            (
+                "m1",
+                vec!["diffusion_model.layers.0.proj.ffn_up_gate.lora_A.weight"],
+            ),
+            (
+                "m2",
+                vec!["lora_unet_layers_0_proj_ffn_up_gate.lora_down.weight"],
+            ),
+            (
+                "m3",
+                vec!["layers.0.proj.ffn_up_gate.lora_A.default.weight"],
+            ),
+            (
+                "m4",
+                vec![
+                    "diffusion_model.layers.0.proj.o.lora_A.weight",
+                    "diffusion_model.layers.0.proj.qkv.lora_A.weight",
+                ],
+            ),
+            (
+                "m5",
+                vec![
+                    "lora_unet_layers_0_proj_o.lora_down.weight",
+                    "lora_unet_layers_0_proj_q.lora_down.weight",
+                ],
+            ),
+        ] {
+            let head: serde_json::Map<String, serde_json::Value> = keys
+                .into_iter()
+                .map(|k| (k.to_string(), t.clone()))
+                .collect();
+            let path = write(dir.path(), &format!("{name}.safetensors"), head.into());
+            assert_eq!(
+                detect("loras", &path, None).as_deref(),
+                Some("moss-image"),
+                "{name}"
+            );
+        }
         let declared = write(
             dir.path(),
             "d.safetensors",

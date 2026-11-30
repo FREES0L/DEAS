@@ -9,15 +9,32 @@ use std::sync::Mutex;
 // v2: the AF2-M26 component signatures (minimax_h3 / h3_video_vae / h3_audio_vae)
 // made the v1 detector vocabulary stale, but refresh reuses saved records while a
 // file's stamp (mtime+size) is unchanged and honors a saved snapshot while
-// schema==SCHEMA && detector==CARGO_PKG_VERSION. A schema bump is therefore the
+// schema==SCHEMA && detector==CARGO_PKG_VERSION. A schema bump was therefore the
 // ONLY lever that forces one full re-describe (stamp-reuse cache miss) on
-// already-stamped files. Live proof 2026-11-22: refreshed:144 yet the trio kept
+// already-stamped files. Since 0.3.64 `detector()` also fingerprints builtin.json,
+// so family-rule changes invalidate on their own; code-only detection changes still
+// bump SCHEMA. Live proof 2026-11-22: refreshed:144 yet the trio kept
 // component:null in unchanged-stamp records until this bump.
 // v3: LORA FAMILY ROUTING changed what detect() stamps for loras (kohya
 // ss_base_model_version/ss_network_module tokens and tensor signatures now
 // outrank an unverifiable modelspec.architecture claim; eight live anima LoRAs
 // were stamped sd15). Every already-stamped lora must re-describe once.
 pub(crate) const SCHEMA: u32 = 3;
+
+/// Identity of the detector that stamped an index: app version plus a fingerprint of the
+/// bundled family rules. A rules-only change (e.g. new LoRA signatures in `builtin.json`
+/// shipped under an unchanged version) must re-describe every file once; otherwise
+/// unchanged-stamp records keep the old family forever (live: 27 of 28 MOSS LoRAs
+/// stayed unclassified while only a newly added file got `moss-image`).
+pub(crate) fn detector() -> &'static str {
+    static DETECTOR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DETECTOR.get_or_init(|| {
+        use sha2::Digest;
+        let rules = sha2::Sha256::digest(crate::model_families::BUILTIN_FAMILIES.as_bytes());
+        let hex: String = rules[..8].iter().map(|b| format!("{b:02x}")).collect();
+        format!("{}+{hex}", env!("CARGO_PKG_VERSION"))
+    })
+}
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 static REFRESH: Mutex<()> = Mutex::new(());
 
@@ -271,7 +288,7 @@ fn read_any(path: &Path) -> Option<Index> {
     let index: Index = serde_json::from_reader(file.take(MAX_BYTES + 1)).ok()?;
     let roots = &index.roots;
     (index.schema == SCHEMA
-        && index.detector == env!("CARGO_PKG_VERSION")
+        && index.detector == detector()
         && !roots.is_empty()
         && roots.len() <= 32
         && roots.iter().all(|root| absolute_path_valid(root))
@@ -694,7 +711,7 @@ pub fn load_scoped(
         .collect();
     let index = Index {
         schema: SCHEMA,
-        detector: env!("CARGO_PKG_VERSION").into(),
+        detector: detector().into(),
         roots,
         records,
     };
@@ -990,6 +1007,43 @@ mod tests {
         assert_ne!(
             republished.records[0].model.details.family.as_deref(),
             Some("stale-v1-sentinel")
+        );
+    }
+
+    #[test]
+    fn family_rules_change_under_the_same_version_forces_redescribe() {
+        // A rules-only change (builtin.json) keeps the app version. An index stamped by the
+        // same version under other rules (here: the pre-fingerprint plain-version detector)
+        // must not be honored, and its unchanged-stamp records must not be reused.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("models");
+        std::fs::create_dir_all(root.join("loras")).unwrap();
+        std::fs::write(root.join("loras/a.pt"), b"fixture").unwrap();
+        let cache = dir.path().join("index");
+        load(&cache, vec![root.clone()], false).unwrap();
+        let file = std::fs::read_dir(&cache)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let mut stale = read(&file, std::slice::from_ref(&root)).unwrap();
+        assert_eq!(stale.detector, detector());
+        assert!(detector().starts_with(concat!(env!("CARGO_PKG_VERSION"), "+")));
+        stale.detector = env!("CARGO_PKG_VERSION").into();
+        stale.records[0].model.details.family = Some("old-rules-sentinel".into());
+        publish(&file, &stale).unwrap();
+        assert!(read(&file, std::slice::from_ref(&root)).is_none());
+        for refresh in [false, true] {
+            let warmed = load(&cache, vec![root.clone()], refresh).unwrap();
+            assert_ne!(
+                warmed[0].details.family.as_deref(),
+                Some("old-rules-sentinel")
+            );
+        }
+        assert_eq!(
+            read(&file, std::slice::from_ref(&root)).unwrap().detector,
+            detector()
         );
     }
 }
