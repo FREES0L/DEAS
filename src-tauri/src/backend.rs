@@ -980,6 +980,9 @@ impl Lifecycle {
                     command.env(name, value);
                 }
             }
+            if let Some(bundle) = crate::install::certifi_bundle(root) {
+                command.env("SSL_CERT_FILE", bundle);
+            }
         }
         #[cfg(not(windows))]
         command.env(

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.65
+
+- **Python downloads work on a fresh Windows install (bug: `urllib.error.URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate>`).** The uv-managed Python only trusts root certificates that are already in the Windows store, and a fresh Windows adds them only when something first needs them, which Python cannot trigger. Python HTTPS through `urllib`/`aiohttp` (torch.hub and torchvision downloads, Civitai LoRA lookups, HTTPS LLM endpoints in the node pack, node install scripts) then failed. On Windows the backend and the environment setup now set `SSL_CERT_FILE` to the venv's certifi bundle. Windows Python loads it in addition to the Windows store, so certificate authorities installed there (company or LAN CAs) keep working. Linux is unchanged: Python already uses the system store there. DEAS's own downloads were not affected (they use bundled and system roots).
+
 ## 0.3.64
 
 - **The Library re-checks every model when the bundled model-family rules change (bug: after the MOSS LoRA fix, only 1 of 28 MOSS LoRAs showed the *MOSS-Image* label, the newly added one).** The Library index keeps each file's saved result while the file itself is unchanged. It used to be discarded only when the app version changed, so new family rules shipped under the same version (here the MOSS LoRA signatures) never reached files that were already indexed. The index is now also keyed on a fingerprint of the bundled family rules (`builtin.json`), so a rules change re-checks every file once on the next scan, with no manual step. On the live library the stale index had `family: none` for 27 of the 28 MOSS LoRAs, while a fresh check returns `moss-image` for all 28.

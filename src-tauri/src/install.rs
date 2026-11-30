@@ -1285,6 +1285,17 @@ fn step(inner: &Arc<Mutex<Inner>>, id: &str) {
     lock(inner).status.step_id = Some(id.into());
     log(inner, format!("Step: {id}"));
 }
+/// certifi's CA bundle in the environment venv. The uv-managed Python on Windows trusts only
+/// roots already in the Windows store, which a fresh Windows fills lazily, so urllib/aiohttp
+/// downloads (torch.hub, torchvision, Civitai lookups, install scripts) fail with
+/// CERTIFICATE_VERIFY_FAILED. Windows Python loads SSL_CERT_FILE in addition to the store,
+/// so private CAs installed there keep working.
+pub(crate) fn certifi_bundle(root: &Path) -> Option<PathBuf> {
+    let bundle = ["venv", "Lib", "site-packages", "certifi", "cacert.pem"]
+        .iter()
+        .fold(root.to_path_buf(), |path, part| path.join(part));
+    bundle.is_file().then_some(bundle)
+}
 fn isolated(command: &mut Command, root: &Path) {
     // Keep only OS execution essentials. Remove inherited Python/pip/uv, proxies,
     // Git overrides and credentials so user configuration cannot redirect writes.
@@ -1328,6 +1339,11 @@ fn isolated(command: &mut Command, root: &Path) {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_CONFIG_GLOBAL", root.join("config/empty-gitconfig"));
+    if cfg!(windows) {
+        if let Some(bundle) = certifi_bundle(root) {
+            command.env("SSL_CERT_FILE", bundle);
+        }
+    }
 }
 async fn capture<R: AsyncRead + Unpin>(
     stream: R,
@@ -3031,6 +3047,21 @@ async fn packages(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn certifi_bundle_is_offered_only_when_the_venv_ships_it() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(certifi_bundle(root.path()), None);
+        let bundle = root
+            .path()
+            .join("venv")
+            .join("Lib")
+            .join("site-packages")
+            .join("certifi")
+            .join("cacert.pem");
+        std::fs::create_dir_all(bundle.parent().unwrap()).unwrap();
+        std::fs::write(&bundle, "pem").unwrap();
+        assert_eq!(certifi_bundle(root.path()), Some(bundle));
+    }
     include!("install_amd_tests.rs");
     include!("install_gguf_tests.rs");
     include!("install_preview_tests.rs");
