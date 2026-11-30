@@ -1,5 +1,18 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.3.64 (published)
+
+- Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.64>. It is **Latest**, not a draft and not a prerelease, and is pinned with `--target` to the built source commit `b3c7815ea079d22aee3f336c4ccafebdd9231ac1`. The tag `v0.3.64` resolves to that commit on both remotes. It rolls up 0.3.63 and 0.3.64. Hosted *Release DEAS* and *Verify DEAS* are `disabled_manually`, so the assets were built locally and uploaded by hand.
+- Assets (the four-asset fallback set). The SHA-256 values below come from the **re-downloaded published set** (`gh release download v0.3.64` → `sha256sum -c SHA256SUMS`: all OK). They are byte-identical to the staged `artifacts/releases/v0.3.64/` set.
+  - `deas-linux-amd64` `2c5382d4d4745632f33cdf30e3969ebc536b281c8bc5e421eae8e9794a77946a`
+  - `deas.exe` `e570a0533a9526c31bdd863d869f89047213739730ef10b65189fe740ffbbaf4`
+  - `SHA256SUMS` `4a60ba9a65e9fbd3da41dde8f908469ef1c52d6fc89708470401976ca46386cd`
+  - `BUILD-MANIFEST.json` `9130c6968fd1960df5d01ba91e06846cbb55d71c917f6517eb0ffe2e36f4d148`
+- Provenance: built by `bash build-linux.sh --release` (`CARGO_TARGET_DIR=$PWD/.target`) from a clean tree at `b3c7815e`. The manifest records version 0.3.64, that source commit and a direct glibc floor of 2.39. `ldd` on the Linux asset finds every library. The current frontend bundle `index-C9P5Tjcc.js` is embedded in both binaries. The loose launcher `artifacts/deas-linux-amd64` is byte-identical to the published Linux asset (`2c5382d4…`).
+- Gates on this tree: `npm run typecheck` clean; `npm run test:core` **280 / 280**; full Vitest run green except 2 load-only flakes (MediaLibrary relocation, H3 `REF2VA` IPC fixture timeout), which both pass alone; Python `test_h3_stream_video` / `test_sam3_video_window` OK; `cargo clippy --all-targets -D warnings` and xwin Windows `clippy --all-targets -D warnings` clean; serial `cargo test --lib` **2 091 passed**. The 2 native failures are the known shutdown-grace fixtures `backend::tests::no_console_python_shutdown_pipe_wakes_asyncio_and_runs_finally` and `…stop_allows_python_finally_and_drains_shutdown_output_before_restarting`. They failed only under full-suite load while a GPU job was running, and passed alone twice.
+- MOSS LoRA evidence (no GPU): the current ComfyUI core `comfy.lora.load_lora` was run against a key map built from `mossImage_sft_bf16.safetensors`. All 27 local MOSS LoRAs loaded with 0 keys left unloaded. The DEAS scan `describe()` returns `moss-image` for all 28 files in `loras/MOSS/`. The live Library index (stamped by an earlier 0.3.64 build) had `family: none` for 27 of them; the family-rules fingerprint added to the index's detector makes the next scan re-check them.
+- Not accepted by this release: image quality with a MOSS LoRA on a GPU; the cross-built `deas.exe` has **not been run on Windows** (the first real launch is its acceptance test).
+
 ## Release 0.3.62 (published)
 
 - Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.62> — **Latest**, not a draft, not a prerelease, pinned with `--target` to the built source commit `7794218aed7cc33abc325cdbaf14a452e90c5b19` (tree `38efd789efbc0c178ca68f7a43c7b7bd0f600847`). Local tag `v0.3.62` at that commit; the GitHub tag resolves to the same commit (pre-created by `--target`), and the tag is mirrored to Gitea (`refs/tags/v0.3.62` → same SHA). Rolls up the untagged development versions **0.3.51–0.3.61** plus **0.3.62** (last published release was `v0.3.50`).
