@@ -77,13 +77,14 @@ export function useForgeModels(endpoint: string, root?: string, active = true, n
   return { check, list, error, load, rev, usable, model: current, settledModel: settled.current, serverOnly: !nodepack && !localGguf, setModel };
 }
 
-export function ModelSelect({ forge }: { forge: ReturnType<typeof useForgeModels> }) {
+/** `advice` off drops the compatibility note under the picker (the hammer overlay stays compact). */
+export function ModelSelect({ forge, advice = true }: { forge: ReturnType<typeof useForgeModels>; advice?: boolean }) {
   const { t } = useI18n();
   return <label className="forge-field"><span>{t('forge.model')}</span>
     <select data-forge-model aria-label={t('forge.model')} value={forge.model} disabled={!forge.usable.length} onChange={e => forge.setModel(e.target.value)}>
       {forge.usable.length ? forge.usable.map(m => <option key={m.id} value={m.id}>{m.label}</option>) : <option value="">{forge.error ? '—' : t(forge.list ? forge.serverOnly ? 'forge.noServer' : 'forge.noModels' : 'forge.loading')}</option>}
     </select>
-    {forge.list && <ModelAdvice check={forge.check}/>}
+    {advice && forge.list && <ModelAdvice check={forge.check}/>}
     {forge.list && Object.values(forge.list.errors).map(text => <small key={text} className="forge-warning">{t(text)}</small>)}
     {forge.error && <span className="error-message" role="alert">{t(forge.error)} <button type="button" data-forge-retry onClick={forge.load}>{t('forge.retry')}</button></span>}
   </label>;
@@ -242,7 +243,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
       </> : <>
       <p className="forge-dialect">{t('forge.target')}: <strong>{dialect}</strong>{image && !nativeTarget(dialect) && <> · {t('forge.picture')}: <strong data-forge-picture>{image}</strong></>}</p>
       {h3 && <p className="forge-dialect" data-forge-run>{h3.mode} · {`${h3.duration} s`} · {`${h3.canvas.width}×${h3.canvas.height}`} · {t('forge.references', { count: String(h3.references.length) })}</p>}
-      <ModelSelect forge={forge}/>
+      <ModelSelect forge={forge} advice={false}/>
       {h3 && <>
         <div className="forge-row">{level('forge.detail', detail, setDetail)}{level('forge.creativity', creativity, setCreativity)}</div>
         <label className="forge-field"><span>{t('forge.shots')}</span><select data-forge-shots value={shots} onChange={e => setShots(e.target.value === 'Auto' ? 'Auto' : Number(e.target.value))}>{(forge.list?.shot_counts ?? ['Auto']).map(s => <option key={s} value={s}>{s === 'Auto' ? t('forge.shotsAuto') : s}</option>)}</select></label>

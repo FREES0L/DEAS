@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.67
+
+- **The prompt hammer overlay no longer shows the model compatibility note (feedback: *COMPATIBILITY UNKNOWN · REMOTE/CATALOG LISTING ONLY…* bloated the view).** The note under the hammer's model picker is gone; the Prompt Forge tab and Chat keep it.
+
 ## 0.3.66
 
 - **Preview only (Studio → Options → Output, feature request: test generations no longer have to be deleted by hand).** A new switch in the Output card writes image results to the backend's temporary folder instead of the Output folder. It is off by default, applies to image runs only (video is always saved) and shows in the Run Plan. Results open, compare and export like any other; keep one with **Save PNG as…**. The temporary folder is cleared when the backend restarts. Preview only with Refine needs the DaSiWa image saver.
