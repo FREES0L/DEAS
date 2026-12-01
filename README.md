@@ -22,7 +22,7 @@ Seven languages, themed throughout. See [current status and limitations](docs/PL
 
 [Documentation](docs/README.md) · [Getting started](docs/GETTING-STARTED.md) · [News](docs/NEWS.md) · [Changelog](docs/CHANGELOG.md) · [Credits](docs/CREDITS.md)
 
-[![DEAS — Infinite Creation: a 27-second tour of Studio, Prompt Forge, Library, Media, TVE and every pipeline (click for the MP4 with sound)](assets/deas-ad-readme.webp)](assets/deas-ad-readme.mp4)
+[![DEAS — Infinite Creation: a 44-second tour of Beginner and Advanced mode, Dark Wizards, every image, video and music pipeline, the one-click Backend and TVE remastering (click for the MP4 with soundtrack)](assets/deas-ad-readme.webp)](assets/deas-ad-readme.mp4)
 
 *Silent preview — click it for the [MP4 with sound](assets/deas-ad-readme.mp4).*
 
