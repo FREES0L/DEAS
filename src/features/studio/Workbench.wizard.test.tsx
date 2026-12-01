@@ -512,10 +512,10 @@ test('a Movie Maker chain whose first shot cannot start stops Run all and report
   fireEvent.click(document.querySelector('[data-dock-tab="options"]')!);
   await waitFor(() => expect((document.querySelector('[data-run]') as HTMLButtonElement).disabled).toBe(true));
   view.rerender(<I18nProvider><Workbench {...props} wizard={{ ...chain, n: 44, run: true }}/></I18nProvider>);
-  // The reason is the unavailable list naming the sampler the recipe needs (res_multistep is Generate's current sampler).
+  // The reason is the unavailable list naming the sampler the recipe needs (euler is Generate's current sampler, the H3 family default).
   await waitFor(() => expect(applied).toHaveBeenCalledWith(44, undefined, expect.objectContaining({
     state: 'unknown',
-    error: expect.stringContaining('res_multistep'),
+    error: expect.stringContaining('euler'),
     step: { index: 0, shotId: 'seg-1', total: 2 },
   })), { timeout: 5000 });
   expect(runWorkbenchJob).toHaveBeenCalledTimes(1);

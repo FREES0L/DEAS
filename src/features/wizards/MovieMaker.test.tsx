@@ -357,7 +357,7 @@ it('makes a cut shot through Generate, records the finished video, and blocks co
   expect(onPrepare).toHaveBeenCalledTimes(1);
   // The movie's own settings: the exact 16:9 H3 canvas Generate computes at the model's resolution, and the Turbo file's starting sampling.
   expect(onPrepare.mock.calls[0][0]).toMatchObject({ wizard: 'movie', strategy: 'seg-1', pipeline: 't2v', source: 'movie', run: true, seconds: 10, model: { path: '/m/h3_turbo' },
-    size: { width: 1152, height: 672 }, sampling: { steps: 8, cfg: 1, sampler: 'res_multistep', scheduler: 'simple' } });
+    size: { width: 1152, height: 672 }, sampling: { steps: 8, cfg: 1, sampler: 'euler', scheduler: 'simple' } });
   // Generate reports the run: first running, then the finished video becomes the shot's result.
   view.rerender(ui({ n: 1, run: { state: 'running', job: { id: 'j1' } } }, 1));
   await waitFor(() => expect(stateOf('seg-1')).toBe('making …'));
@@ -1133,7 +1133,7 @@ it('generation settings sit beside the aspect: the movie\'s resolution, Steps an
   expect(res.slice(0, 3)).toEqual(['model', '144p', '240p']); expect(res).toContain('720p'); expect(res).not.toContain('fixed'); expect(res).not.toContain('custom');
   // The Turbo file is the default model: its starting values, said so, at the exact 16:9 H3 canvas.
   expect([(q('[data-movie-render-steps]') as HTMLInputElement).value, (q('[data-movie-render-cfg]') as HTMLInputElement).value]).toEqual(['8', '1']);
-  expect(q('[data-movie-render-note]').textContent).toBe('Each shot: 1152×672 · 8 steps · CFG 1 · res_multistep / simple — default model: h3_turbo.safetensors. Starting values for a turbo model (recognised from the file name); a scene with another model uses that model\'s values.');
+  expect(q('[data-movie-render-note]').textContent).toBe('Each shot: 1152×672 · 8 steps · CFG 1 · euler / simple — default model: h3_turbo.safetensors. Starting values for a turbo model (recognised from the file name); a scene with another model uses that model\'s values.');
   fireEvent.change(q('[data-movie-render-resolution]'), { target: { value: '720p' } });
   fireEvent.change(q('[data-movie-render-steps]'), { target: { value: '12' } });
   expect(q('[data-movie-render-note]').textContent).toContain('1248×736 · 12 steps · CFG 1');
@@ -1149,7 +1149,7 @@ it('generation settings sit beside the aspect: the movie\'s resolution, Steps an
   expect((inScene('seg-1', '[data-movie-shot-steps]') as unknown as HTMLInputElement).placeholder).toBe('8');
   fireEvent.change(inScene('seg-1', '[data-movie-shot-steps]'), { target: { value: '6' } });
   fireEvent.click(inScene('seg-1', '[data-movie-shot-prepare]'));
-  expect(onPrepare.mock.calls[0][0]).toMatchObject({ model: { path: '/m/h3_turbo' }, size: { width: 1248, height: 736 }, sampling: { steps: 6, cfg: 1, sampler: 'res_multistep', scheduler: 'simple' } });
+  expect(onPrepare.mock.calls[0][0]).toMatchObject({ model: { path: '/m/h3_turbo' }, size: { width: 1248, height: 736 }, sampling: { steps: 6, cfg: 1, sampler: 'euler', scheduler: 'simple' } });
 });
 
 it('music in step 1: instrumental presets in the model\'s dialect with their tempo, own lyrics, and the planner can write the music', async () => {

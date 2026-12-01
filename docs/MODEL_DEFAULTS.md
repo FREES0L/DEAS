@@ -37,7 +37,7 @@ defaults"); nothing in Studio changes because of this file.
 | qwen-image-2.1 | 2048², 20, CFG 4, euler, simple | Official 25 steps, CFG 1 (raise only when a negative prompt is used), euler / simple, native 2048; Turbo 8 with fixed ManualSigmas. Exception: the Dark Wizards masked Replace sets CFG 4 (measured: CFG 1 drew the replacement in 0 of 6 seeded masked runs, CFG 4 in 6 of 6) | **fix CFG 4→1, steps 20→25** | [Qwen-Image 2.1 docs](https://docs.comfy.org/tutorials/image/qwen/qwen-image-2-1), [image_qwen_image_2_1_t2i.json](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_qwen_image_2_1_t2i.json) |
 | qwen-image-2.1-turbo | 1024², 8, CFG 1, euler, simple | Official turbo 8 / CFG 1 (fixed schedule) | keep | [Qwen-Image-2.1-Turbo](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo) |
 | minimax-h3-hyperflow | 1024×768, 6, CFG 1, euler, simple | Upstream README step grids: 4 (speed) / 6 (default) / 8 (quality) unshifted sigmas (`video_shift 12`, `audio_shift 3`), euler, **CFG 1 with no negative prompt** (two-time `(t,r)` conditioning); GGUF checkpoints via the ComfyUI-HyperFlow-Flash pack loader + `HyperFlowSigmas` | **variant: fixed 4/6/8-step schedule, euler enforced; sigma shift and learned latent upscale are not offered.** INT8 convrot hub partition is Python-runtime only and rejected | [VideoRebirthAI/hyperflow-h3-flash README](https://huggingface.co/VideoRebirthAI/hyperflow-h3-flash), [ComfyUI-HyperFlow-Flash](https://github.com/Video-Rebirth/ComfyUI-HyperFlow-Flash) |
-| minimax-h3 | 1024×768, 4, CFG 1, euler, simple | Official template base 30 steps (**8-step turbo LoRA** per template note; community lightning LoRAs run 4), **res_multistep** / simple, shift 1, CFG via BasicGuider (CFG-1 path with the LoRA) | **split: base (no LoRA) 30/res_multistep/CFG ~3; turbo variant keeps 4 (or 8 with the official 8-step LoRA), CFG 1.** DEAS's 4/CFG 1 is the LoRA value, correct only with the turbo/lightning LoRA loaded — as a bare default it under-denoises the base model | [image_minimax_h3_t2i.json](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_minimax_h3_t2i.json), [MiniMaxAI/MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3) |
+| minimax-h3 | 1024×768, 30, CFG 3, euler, simple | Official template base 30 steps (**8-step turbo LoRA** per template note; community lightning LoRAs run 4), shift 1, CFG via BasicGuider (CFG-1 path with the LoRA). Sampler: the reference `MiniMaxH3Scheduler` (diffusers) is rectified-flow **Euler**; the Comfy templates ship `res_multistep` / simple; community test: euler/simple, euler/beta, er_sde/beta safe on every few-step setup, res_multistep/beta and dpmpp_2m_sde/karras broke (see [H3 sampler](#minimax-h3-sampler-default-0369)) | **euler / simple since 0.3.69** for base and turbo; base 30 / CFG 3, turbo-named file 8 / CFG 1 | [image_minimax_h3_t2i.json](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_minimax_h3_t2i.json), [MiniMaxAI/MiniMax-H3](https://huggingface.co/MiniMaxAI/MiniMax-H3), [MiniMaxH3Scheduler](https://huggingface.co/docs/diffusers/en/api/schedulers/minimax_h3) |
 | wan | 720×1280, 4, CFG 1, euler, linear_quadratic | Official 14B lightning 4 steps (2+2 stages) / CFG 1 / euler, ModelSamplingSD3 shift 5.0, scheduler simple; 5B 20 / CFG 5 / uni_pc / shift 8 | keep steps; **scheduler simple, shift 5.0 (14B)** | [video_wan2_2_14B_t2v.json](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/video_wan2_2_14B_t2v.json) |
 | ltx-2 | 1280×704, 8, CFG 1, euler_cfg_pp, linear_quadratic | Not covered by official Comfy-Org templates in this research pass | unverified | — |
 | sam3 | (no sampling defaults) | Segmentation model, no KSampler path | n/a | — |
@@ -46,7 +46,29 @@ defaults"); nothing in Studio changes because of this file.
 
 ## MiniMax H3: turbo-merge variant (filename evidence)
 
-`builtin.json` → `minimax-h3.variants` declares one variant: a file whose name contains the whole word *turbo* or *lightning* is treated as a merge of the 8-step turbo LoRA. Its starting values are **8 steps, CFG 1**; the sampler/scheduler stay the family's res_multistep / simple. This follows the official template note that the 8-step turbo LoRA runs at 8 steps and CFG 1, and the DaSiWa merge recipes (`*.txt` beside the model: *H3 Turbo complete*, `pika_h3_flex_turbo_8step`). The evidence is the filename only: a merged LoRA leaves no header marker. Since 0.3.47 Movie Maker uses these values as starting Steps/CFG. Generate's own starting settings still use the family defaults (30 / CFG 3).
+`builtin.json` → `minimax-h3.variants` declares one variant: a file whose name contains the whole word *turbo* or *lightning* is treated as a merge of the 8-step turbo LoRA. Its starting values are **8 steps, CFG 1**; the sampler/scheduler stay the family's euler / simple. This follows the official template note that the 8-step turbo LoRA runs at 8 steps and CFG 1, and the DaSiWa merge recipes (`*.txt` beside the model: *H3 Turbo complete*, `pika_h3_flex_turbo_8step`). The evidence is the filename only: a merged LoRA leaves no header marker. Since 0.3.47 Movie Maker uses these values as starting Steps/CFG. Generate's own starting settings still use the family defaults (30 / CFG 3).
+
+## MiniMax H3: sampler default (0.3.69)
+
+Researched 1 December 2026. DEAS starts MiniMax H3 base and turbo models on **euler / simple** (previously `res_multistep` / simple). Steps and CFG are unchanged: base 30 / CFG 3, a turbo/lightning-named file 8 / CFG 1. Users can still pick any sampler the backend lists, and saved per-model drafts keep their own values.
+
+| Setup | What the source ships or recommends | Source |
+|---|---|---|
+| Reference implementation | `MiniMaxH3Scheduler` = rectified-flow Euler (eta 0) with exponential sigma shift | [diffusers MiniMaxH3Scheduler](https://huggingface.co/docs/diffusers/en/api/schedulers/minimax_h3) |
+| Base model + LightX2V turbo LoRAs (fl2v 4-step 768p, fl2v 8-step, ref2v 4-step) | `res_multistep` / simple in every Comfy-Org H3 video and t2i template (t2v/i2v 4 steps with the 8-step LoRA loaded, r2v/ControlNet 20) | Comfy-Org `video_minimax_h3_{t2v,i2v,i2v_continuation,r2v,multiframe_reference,fun_controlnet_union}.json`, `image_minimax_h3_t2i.json` |
+| larryvrh turbo LoRA (v4 step 600 EMA) | its own *MiniMax-H3 Turbo Sampler* node, scheduler **simple**, 4–8 steps (6–8 best), strength 1.0 | [larryvrh/MiniMax-H3-Turbo-Lora](https://huggingface.co/larryvrh/MiniMax-H3-Turbo-Lora) |
+| FastH3 8-step distilled checkpoints | `res_multistep` / simple, `MiniMaxH3SigmaShift` 10 / 3; FastH3 OmniRef: **euler** / simple, shift 12 / 3 | Comfy-Org `video_fastvideo_fasth3_{t2v,i2v}.json`, `video_fasth3_ominiref_r2v.json` |
+| MiniMax H3 Image (CFG-distilled image checkpoint) | **euler** / simple, 6 steps, CFG 1 | Comfy-Org `image_minimax_h3_image_{t2i,edit,character_swap}.json` |
+| HyperFlow H3 Flash | **euler** enforced (own family `minimax-h3-hyperflow`) | [VideoRebirthAI/hyperflow-h3-flash](https://huggingface.co/VideoRebirthAI/hyperflow-h3-flash) |
+| Pika H3 Flex LoRA | `lcm` + fixed `ManualSigmas` (6 steps) | Comfy-Org `video_pika_h3_flex_*.json` |
+| P-Image OSS LoRA | `er_sde` + fixed `ManualSigmas` (8 steps) | Comfy-Org `image_p_h3_*.json` |
+| Community workflows (Civitai) | er_sde/beta57, er_sde/beta, euler/simple, res_multistep/simple, euler/beta57 | [stuubzzz sampler test](https://stuubzzz.studio/blog/minimax-h3-sampler-scheduler-settings/) |
+
+Community A/B (one shot, one seed, five public turbo/few-step workflows at 6–14 steps, RTX 5090): **euler/simple, euler/beta and er_sde/beta** rendered without gross failure on all five; `res_multistep/beta` gave speckle or pink/magenta casts on three, `dpmpp_2m_sde/karras` gave noise on four. `res_multistep` itself was fine on `simple`. `er_sde/beta` cost 2.2× wall time in one workflow (158.8 s vs 72.7 s for euler/simple) and nothing extra in the other two.
+
+Why euler rather than er_sde: euler is the model's reference sampler, deterministic (same seed → same result, which Continuity and Regenerate rely on), it holds with both `simple` and `beta`, and it is what the distilled H3 variants (H3 Image, OmniRef, HyperFlow) ship. `er_sde` is stochastic (fresh noise every step); it was equally safe on turbo LoRAs in the community test but not better, sometimes slower, and only the P-Image LoRA ships it — on its own fixed sigmas. Pika Flex and P-Image need their fixed `ManualSigmas`; a sampler default does not make those LoRAs model-exact (open).
+
+Not measured by DEAS: no owned GPU A/B of euler vs res_multistep vs er_sde on H3 yet; the community test is one seed per setting.
 
 ## ACE-Step: variant-specific reference settings
 
@@ -68,7 +90,7 @@ Regular Base/SFT follows the manufacturer’s explicit Base/SFT parameter guidan
 moss-image (card canonical, incl. SLG + negative), ideogram4 (CFG 7), fibo2 (50/5), omnigen2
 (50), boogu (turbo 4/1/lcm/sgm_uniform), kandinsky5 (50/3.5 + shift 3), pixeldit (30/er_sde +
 negative), hidream (uni_pc/simple/shift 3), flux3 (15/er_sde), chroma (3.5/beta/shift 1),
-qwen-image-2.1 (CFG 1, 25 steps), minimax-h3 (30/res_multistep), wan (simple + shift 5),
+qwen-image-2.1 (CFG 1, 25 steps), minimax-h3 (30, euler/simple since 0.3.69), wan (simple + shift 5),
 ace-step music profiles are applied per resolved variant; remaining real-model acceptance is in PLAN F3. Recommended negatives to adopt: anima, omnigen2,
 pixeldit, illustrious, moss.
 

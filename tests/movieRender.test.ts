@@ -18,8 +18,8 @@ const film = () => applyPlan(setBrief(newMovie('m1', 'F', 15, '16:9'), { story: 
 const env = { resolveModel: (n: string) => [turbo, base].find(x => x.name === n), hasLora: () => true };
 
 test('starting sampling comes from family data: the base model 30 steps CFG 3, a turbo file (named so) 8 steps CFG 1', () => {
-  assert.deepEqual(startingSampling('minimax-h3', base.name), { steps: 30, cfg: 3, sampler: 'res_multistep', scheduler: 'simple' });
-  assert.deepEqual(startingSampling('minimax-h3', turbo.name), { steps: 8, cfg: 1, sampler: 'res_multistep', scheduler: 'simple' });
+  assert.deepEqual(startingSampling('minimax-h3', base.name), { steps: 30, cfg: 3, sampler: 'euler', scheduler: 'simple' });
+  assert.deepEqual(startingSampling('minimax-h3', turbo.name), { steps: 8, cfg: 1, sampler: 'euler', scheduler: 'simple' });
   assert.deepEqual(modelVariant('minimax-h3', 'h3_lightning_int8.safetensors'), { id: 'turbo', evidence: 'filename' });
   // Whole words only: a name merely containing the letters is not a turbo merge.
   assert.equal(modelVariant('minimax-h3', 'turbocharged_h3.safetensors'), undefined);
@@ -30,9 +30,9 @@ test('starting sampling comes from family data: the base model 30 steps CFG 3, a
 test('the movie\'s Steps/CFG belong to the default model; a scene with another model uses that model\'s values; a scene can set its own', () => {
   let m = setRender(film(), { steps: 10, cfg: 1.5 });
   const shot = (id: string) => m.items.find(i => i.id === id)!;
-  assert.deepEqual(shotSampling(m, shot('seg-1'), 'minimax-h3', turbo.name, turbo.name), { steps: 10, cfg: 1.5, sampler: 'res_multistep', scheduler: 'simple' });
+  assert.deepEqual(shotSampling(m, shot('seg-1'), 'minimax-h3', turbo.name, turbo.name), { steps: 10, cfg: 1.5, sampler: 'euler', scheduler: 'simple' });
   m = setShotModel(m, 'seg-2', base.name);
-  assert.deepEqual(shotSampling(m, shot('seg-2'), 'minimax-h3', base.name, turbo.name), { steps: 30, cfg: 3, sampler: 'res_multistep', scheduler: 'simple' });
+  assert.deepEqual(shotSampling(m, shot('seg-2'), 'minimax-h3', base.name, turbo.name), { steps: 30, cfg: 3, sampler: 'euler', scheduler: 'simple' });
   m = setShotSampling(m, 'seg-2', { steps: 40 });
   assert.deepEqual([shotSampling(m, shot('seg-2'), 'minimax-h3', base.name, turbo.name)?.steps, shotSampling(m, shot('seg-2'), 'minimax-h3', base.name, turbo.name)?.cfg], [40, 3]);
   // Clearing the movie values returns to the default model's own starting values.
@@ -49,7 +49,7 @@ test('canvas: the movie\'s resolution choice on its aspect, exactly as Generate 
   assert.deepEqual(renderCanvas(setBrief(setRender(m, { resolution: '720p' }), { aspect: 'auto' }), 'minimax-h3'), { aspect: 'auto', resolution: '720p' });
   // Since 0.3.58 resolution, Steps and CFG are always the movie's own: an older movie saved with Generate's settings uses them too.
   assert.deepEqual(renderCanvas(setRender(m, { source: 'generate', resolution: '720p' }), 'minimax-h3'), { size: { width: 1248, height: 736 } });
-  assert.deepEqual(renderSampling(setRender(m, { source: 'generate' }), undefined, 'minimax-h3', turbo.name, turbo.name), { sampling: { steps: 8, cfg: 1, sampler: 'res_multistep', scheduler: 'simple' } });
+  assert.deepEqual(renderSampling(setRender(m, { source: 'generate' }), undefined, 'minimax-h3', turbo.name, turbo.name), { sampling: { steps: 8, cfg: 1, sampler: 'euler', scheduler: 'simple' } });
   // Every offered choice gives a canvas on H3's 32-px grid.
   for (const r of MOVIE_RESOLUTIONS) { const s = movieSize('16:9', r, 'minimax-h3'); assert.ok(!s || (s.width % 32 === 0 && s.height % 32 === 0), r); }
   assert.equal(movieSize('16:9', 'fixed', 'minimax-h3'), undefined);
@@ -59,7 +59,7 @@ test('shot and chain hand-overs carry the canvas and the sampling of the model t
   let m = setShotModel(film(), 'seg-2', base.name);
   const one = shotHandoff(m, 'seg-1', turbo, true, src, env);
   assert.ok('handoff' in one);
-  if ('handoff' in one) assert.deepEqual([one.handoff.size, one.handoff.sampling], [{ width: 1152, height: 672 }, { steps: 8, cfg: 1, sampler: 'res_multistep', scheduler: 'simple' }]);
+  if ('handoff' in one) assert.deepEqual([one.handoff.size, one.handoff.sampling], [{ width: 1152, height: 672 }, { steps: 8, cfg: 1, sampler: 'euler', scheduler: 'simple' }]);
   const found = chainOf(m, 'seg-2')!;
   const chain = chainHandoff(m, found.chain, found.index, turbo, true, src, env);
   assert.ok('handoff' in chain);

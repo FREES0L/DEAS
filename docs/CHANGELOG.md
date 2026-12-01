@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.69
+
+- **MiniMax H3 starts on euler / simple (owner request: euler or er_sde instead of res_multistep, researched).** Base and turbo/lightning-named H3 models now start with the `euler` sampler; Steps/CFG are unchanged (base 30 / CFG 3, turbo file 8 / CFG 1) and Movie Maker's starting values follow. Euler is the model's reference sampler (diffusers `MiniMaxH3Scheduler` is rectified-flow Euler), deterministic, and in a public five-workflow turbo test euler/simple, euler/beta and er_sde/beta all held while `res_multistep/beta` broke; `er_sde` was no better and up to 2.2× slower in one workflow. Any backend sampler can still be picked, and saved per-model drafts keep their values. Sources and the per-turbo table: `docs/MODEL_DEFAULTS.md` → *MiniMax H3: sampler default (0.3.69)*.
+
 ## 0.3.68
 
 - **Generated FLAC plays in the Studio preview again on Linux (bug: a YuE2 or ACE-Step result showed its player but never started).** An audio-only preview keeps its video surface hidden, and the file was only started when that surface was shown, so it never loaded (duration 0, position 0). It now starts from the first audio-only update. Reproduced and verified with the real GTK/libmpv player (`tools/verify_native_audio.py`: a 47 s FLAC advanced past 1 s; video playback unchanged).
