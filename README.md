@@ -22,9 +22,9 @@ Seven languages, themed throughout. See [current status and limitations](docs/PL
 
 [Documentation](docs/README.md) · [Getting started](docs/GETTING-STARTED.md) · [News](docs/NEWS.md) · [Changelog](docs/CHANGELOG.md) · [Credits](docs/CREDITS.md)
 
-https://github.com/darksidewalker/DEAS/raw/main/assets/deas-ad-readme.mp4
+![DEAS — Infinite Creation: a 44-second tour with soundtrack](assets/deas-ad-readme.mp4)
 
-*DEAS — Infinite Creation: a 44-second tour with soundtrack. Autoplays muted — click the video for sound.*
+*Autoplays muted — click the video for sound.*
 
 ## Install and start
 
