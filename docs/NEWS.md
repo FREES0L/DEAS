@@ -1,5 +1,16 @@
 # News
 
+## 0.3.66
+
+This release rolls up 0.3.65 and 0.3.66. It brings Preview only, no limit on LoRAs, Pony XL in Prompt Forge and Chat, a hammer that matches the Prompt Forge tab, and a single-window mode for H3 Hi-Res Regenerate.
+
+- **Preview only.** *Options → Output → Preview only* writes image results to the backend's temporary folder, so tests and prompt experiments leave no files to delete. *Save PNG as…* keeps one. Off by default.
+- **No limit on LoRAs.** Every active LoRA is used, for every model. The limit of 8 is gone.
+- **Pony XL is its own Prompt Forge and Chat target.** It has its own writer with the score ladder, source and rating tags.
+- **The hammer writes like the Prompt Forge tab.** It now uses the Detail, Creativity, quality, style, length and mode the tab remembers for that model.
+- **H3 Hi-Res Regenerate can refine the whole video in one window.** A longer video repeats the refine steps once per window; the new switch (node pack 0.5.65) runs each step once, using more VRAM.
+- **Refreshing the window no longer shows an environment error.** Python downloads also work on a fresh Windows install.
+
 ## 0.3.64
 
 This release rolls up 0.3.63 and 0.3.64. It brings MOSS-Image LoRAs, face refinement for long videos, and a sharper H3 Hi-Res Regenerate.
