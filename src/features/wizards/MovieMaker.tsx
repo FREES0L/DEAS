@@ -15,6 +15,7 @@ import { SHOT_FAMILY } from '../../lib/movieSegments';
 import { aceLanguages } from '../../lib/musicIntent';
 import { forgetPref, isString, readPref, usePref, writePref } from '../../lib/preferences';
 import { cancelForge, forgeError, forgeModels, type ForgeModels } from '../../lib/forge';
+import { forgeMusic, musicWriterApplies } from '../../lib/movieMusicForge';
 import { forgeCanvas, forgeScene, sceneForgeRequest, type SceneForgeSettings } from '../../lib/movieForge';
 import { AssemblyError, assemblyPlan, assembleMovie, recordFilm } from '../../lib/movieAssemble';
 import { realAssembleDeps, stopAssemblyJob } from '../../lib/movieAssembleRun';
@@ -330,13 +331,24 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
     : outlineChars > outlineBudget(context) ? t('wizards.movie.plan.tooLong', { max: String(outlineBudget(context)) }) : '';
   // The scene's own inputs, as the planner is told about them (a kept scene in the same place keeps them).
   const ownInputs = (j: PlanJob) => (n: number) => { const g = planView(movieRef.current, j.mode, !!j.rePlaceMine).items.filter(i => i.kind === 'segment')[n]; return g?.inputs ? inputsLine(g) : undefined; };
+  // ACE-Step 1.5 music is written by its Prompt Forge writer from what the planner decided (a seed style, tempo, lyrics draft); any
+  // other music model keeps the planner's text. A Forge failure leaves the planner's text with a warning, never an error.
+  const forgeMusicPass = async (check: MusicCheck, m: MovieManifest): Promise<MusicCheck> => {
+    if (!check.music || !llmModel || !root || !musicWriterApplies(m, musicModel?.family)) return check;
+    try {
+      const done = await forgeMusic(root, llmModel, m, check.music, musicSeconds(m), { detail: readPref<number>('forge.detail', 5, (v): v is number => typeof v === 'number' && Number.isFinite(v)), creativity: readPref<number>('forge.creativity', 5, (v): v is number => typeof v === 'number' && Number.isFinite(v)) });
+      return { ...check, music: done.music, warnings: [...check.warnings, ...done.warnings.map(w => `Music (Prompt Forge): ${w}`)] };
+    } catch (e) {
+      return { ...check, warnings: [...check.warnings, `Music: Prompt Forge failed (${forgeError(e) ? t(forgeError(e)) : e instanceof Error ? e.message : String(e)}); the planner's music text is used.`] };
+    }
+  };
   const run = async (mode: PlanMode | 'music') => {
     if (!llmModel || !limits || !root) return;
     const startDraft = draftRef.current, cur = movieRef.current;
     setAsk(null); setError(''); setNote('');
     if (mode === 'music') {
       setMusicCheck(null); setWritingMusic(true);
-      try { const res = await requestMusic(root, llmModel, cur, context); if (draftRef.current === startDraft) setMusicCheck(res); }
+      try { const res = await requestMusic(root, llmModel, cur, context); const out = res.music ? await forgeMusicPass(res, cur) : res; if (draftRef.current === startDraft) setMusicCheck(out); }
       catch (e) { if (draftRef.current === startDraft) setError(e instanceof Error ? e.message : String(e)); }
       finally { if (draftRef.current === startDraft) setWritingMusic(false); }
       return;
@@ -409,7 +421,7 @@ export function MovieMaker({ root, mediaRoots, endpoint, models = null, onPrepar
       }
       if (!cur.musicDone && musicOn(movieRef.current)) {
         setWriting({ kind: 'music', n: total, total, title: t('wizards.movie.music.title') });
-        try { const mu = await requestOutlineMusic(root, llmModel, movieRef.current, cur.outline, context); if (draftRef.current !== startDraft) return; cur = { ...cur, musicDone: true, ...(mu.music ? { music: mu.music } : {}) }; if (!mu.music) cur = { ...cur, warnings: [...cur.warnings, ...mu.errors] }; }
+        try { const planned = await requestOutlineMusic(root, llmModel, movieRef.current, cur.outline, context); const mu = planned.music ? await forgeMusicPass(planned, movieRef.current) : planned; if (draftRef.current !== startDraft) return; cur = { ...cur, musicDone: true, ...(mu.music ? { music: mu.music } : {}) }; if (!mu.music) cur = { ...cur, warnings: [...cur.warnings, ...mu.errors] }; }
         catch (e) { if (draftRef.current !== startDraft) return; cur = { ...cur, musicDone: true, warnings: [...cur.warnings, e instanceof Error ? e.message : String(e)] }; }
         setJob(cur);
       }

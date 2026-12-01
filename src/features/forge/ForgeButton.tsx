@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { WildcardRules } from '../../lib/wildcard';
 import { useI18n } from '../../i18n/I18nProvider';
-import { cancelForge, forgeError, forgeH3, forgeModels, labelCharacters, nativeForgeCancel, nativeForgeWrite, nativeTarget, nativeWriteModel, readCast, writePrompt, type ForgeModels, type H3Continuity, type H3Reference } from '../../lib/forge';
+import { cancelForge, forgeError, forgeH3, forgeModels, labelCharacters, nativeForgeCancel, nativeForgeWrite, nativeTarget, nativeWriteModel, readCast, writePrompt, type ForgeModels, type H3Continuity, type H3Reference, type NativeSegment } from '../../lib/forge';
 import { isString, readPref, usePref } from '../../lib/preferences';
 import { discoverLlmModels, hasLlmConfiguration, requestLlmSetup } from '../../lib/llm';
 import { checkModel } from '../../lib/modelCheck';
@@ -100,7 +100,7 @@ const isShots = (v: unknown): v is string | number => v === 'Auto' || isNumber(v
 /** Lucide "hammer" (ISC). */
 export const HammerIcon = () => <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 12-8.373 8.373a1 1 0 1 1-3-3L12 9"/><path d="m18 15 4-4"/><path d="m21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172V7l-2.26-2.26a6 6 0 0 0-4.202-1.756L9 2.96l.92.82A6.18 6.18 0 0 1 12 8.4V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5"/></svg>;
 
-export function ForgeButton({ endpoint, root, dialect, value, image, onApply, onWildcards, wildcard, h3, tools, onBusyChange, inline = false, active = true }: { active?: boolean; inline?: boolean; endpoint: string; root?: string; dialect?: string; value: string; /** Image-to-image/inpaint source, read by a vision model. */ image?: string; onApply: (text: string) => void; onBusyChange?: (busy: boolean) => void; onWildcards?: () => void; /** Active wildcard rules: the node resolves them and the picks join the idea. */ wildcard?: WildcardRules; h3?: H3Context; /** Director prompt helpers shown in the panel (H3 video only). */ tools?: ReactNode }) {
+export function ForgeButton({ endpoint, root, dialect, value, image, onApply, onWildcards, wildcard, h3, tools, onBusyChange, inline = false, active = true, segment, context, onSegments }: { /** Music writers return several segments: `segment` is the one this field takes, `context` rides with the brief (never shown), `onSegments` receives the rest (ACE-Step metadata). */ segment?: string; context?: string; onSegments?: (segments: NativeSegment[]) => void; active?: boolean; inline?: boolean; endpoint: string; root?: string; dialect?: string; value: string; /** Image-to-image/inpaint source, read by a vision model. */ image?: string; onApply: (text: string) => void; onBusyChange?: (busy: boolean) => void; onWildcards?: () => void; /** Active wildcard rules: the node resolves them and the picks join the idea. */ wildcard?: WildcardRules; h3?: H3Context; /** Director prompt helpers shown in the panel (H3 video only). */ tools?: ReactNode }) {
   const { t } = useI18n();
   const forge = useForgeModels(endpoint, root, true, !!h3 || !nativeTarget(dialect), true);
   const opener = useRef<HTMLButtonElement>(null);
@@ -162,6 +162,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
   const [undo, setUndo] = useState<string | null>(null);
   const [blind, setBlind] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
+  const [segments, setSegments] = useState<NativeSegment[]>([]);
   const disabled = !dialect;
   useEffect(() => { if (active && open && !choosing) forge.load(); }, [active, open, choosing, endpoint, root, forge.rev, dialect, !!h3]); // eslint-disable-line react-hooks/exhaustive-deps
   const wildcardResolved = useRef(false);
@@ -181,7 +182,7 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
   };
   const write = async () => {
     const current = request.current = { id: '', cancelled: false, endpoint, root: root! };
-    changeBusy(true); setError(''); setBlind(false); setWarnings([]);
+    changeBusy(true); setError(''); setBlind(false); setWarnings([]); setSegments([]);
     if (!h3) setResult(''); // a Director draft stays visible (and in history) while the next one is written or cancelled
     try {
       if (h3) {
@@ -202,12 +203,14 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
         const unit = readPref<string>('forge.native.lengthUnit', '', isString);
         const length = readPref('forge.native.lengthValue', 120, num);
         const quality = text('quality'), style = text('style'), mode = text('mode');
-        const out = await nativeForgeWrite(root!, { target, brief, model: nativeWriteModel(forge.model), ...(mode ? { mode } : {}), controls: {
+        const out = await nativeForgeWrite(root!, { target, brief: context?.trim() ? `${brief}\n\n${context.trim()}` : brief, model: nativeWriteModel(forge.model), ...(mode ? { mode } : {}), controls: {
           detail, creativity, ...(lighting ? { lighting } : {}), ...(quality ? { qualityPreset: quality } : {}), ...(style ? { style } : {}),
           ...((unit === 'words' || unit === 'tokens') && Number.isInteger(length) ? { maxLength: { unit, value: length } } : {}),
         } });
         if (request.current !== current || current.cancelled) return;
-        setResult(out.prompt); setWarnings(out.warnings);
+        const taken = segment ? out.segments.find(s => s.label.toLowerCase() === segment.toLowerCase())?.body.trim() ?? '' : out.prompt;
+        if (segment && !taken) { setError('forge.noSegment'); return; }
+        setResult(taken); setWarnings(out.warnings); setSegments(out.segments);
       } else {
         const out = await writePrompt(endpoint, root!, { model: forge.model, write_for: dialect!, idea: brief, detail, creativity, images: image ? [image] : [] });
         if (request.current !== current || current.cancelled) return;
@@ -267,8 +270,9 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
           <label className="forge-field"><span>{t('forge.current')}</span><textarea data-forge-current readOnly value={value}/></label>
           <label className="forge-field forge-new"><span>{t('forge.new')}</span><PromptTextarea data-forge-result aria-label={t('forge.result')} value={result} onChange={e => setResult(e.target.value)}/></label>
         </div>
+        {onSegments && segments.some(s => s.label === 'Metadata') && <p className="forge-note" data-forge-extras>{t('forge.extras', { values: segments.find(s => s.label === 'Metadata')!.body.split(/\r?\n/).map(l => l.trim()).filter(Boolean).join(' · ') })}</p>}
         <div className="forge-row">
-          <button type="button" className="action-button" data-forge-apply onClick={() => { setUndo(value); onApply(result); setOpen(false); opener.current?.focus(); }}>{t('forge.useNew')}</button>
+          <button type="button" className="action-button" data-forge-apply onClick={() => { setUndo(value); onApply(result); onSegments?.(segments); setOpen(false); opener.current?.focus(); }}>{t('forge.useNew')}</button>
           <button type="button" data-forge-keep onClick={() => { setOpen(false); opener.current?.focus(); }}>{t('forge.keepCurrent')}</button>
         </div>
       </>}

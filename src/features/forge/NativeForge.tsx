@@ -205,12 +205,14 @@ export function NativeForge({ root, canvasContext, target, forge, brief, setBrie
   const back = () => { const last = undo.at(-1); if (!last) return; textRevision.current++; setUndo(undo.slice(0, -1)); setResult(last.result); setAssociation(last.association); setPrompt(last.prompt); setNegative(last.negative); };
   const clear = () => { textRevision.current++; setResult(null); setAssociation(null); setPrompt(''); setNegative(''); setError(''); setUndo([]); };
   const copy = async () => {
-    try { await navigator.clipboard.writeText(negative.trim() ? `${prompt}\n\n${t('forge.negativeShort')}: ${negative}` : prompt); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+    try { await navigator.clipboard.writeText(music && result ? result.segments.filter(x => x.label !== 'Reasoning').map(x => `${x.label}:\n${x.body.trim()}`).join('\n\n') : negative.trim() ? `${prompt}\n\n${t('forge.negativeShort')}: ${negative}` : prompt); setCopied(true); setTimeout(() => setCopied(false), 1500); }
     catch { setError('forge.copyFailed'); }
   };
 
   const toggle = (name: string) => setFolds(folds.includes(name) ? folds.filter(f => f !== name) : [...folds, name]);
-  const visible = FOLDS.filter(f => f !== 'camera' || (spec?.camera?.angle.length || spec?.camera?.shot.length))
+  // A music writer (ACE-Step) has no picture controls: caption, lyrics and metadata are all it writes.
+  const music = spec?.kind === 'music';
+  const visible = music ? [] : FOLDS.filter(f => f !== 'camera' || (spec?.camera?.angle.length || spec?.camera?.shot.length))
     .filter(f => f !== 'lighting' || lightingNotches.length || spec?.camera?.light.length)
     .filter(f => f !== 'tags' || !!root)
     .filter(f => f !== 'refs' || (!!root && !!targets?.references?.roles.length))
@@ -237,7 +239,7 @@ export function NativeForge({ root, canvasContext, target, forge, brief, setBrie
     <div className="forge-card forge-builder" data-forge-native={target}>
       <div className="forge-card-head">
         <h3 className="forge-card-title">{t('forge.build', { label: spec?.label ?? target })}</h3>
-        {spec && root && <button type="button" className="forge-ghost forge-head-push" data-forge-randomizer-open title={t('forge.random.open')} onClick={() => setRandomizer(true)}>{t('forge.random.title')}</button>}
+        {spec && root && !music && <button type="button" className="forge-ghost forge-head-push" data-forge-randomizer-open title={t('forge.random.open')} onClick={() => setRandomizer(true)}>{t('forge.random.title')}</button>}
         {spec && <button type="button" className="forge-ghost" data-forge-folds onClick={() => setFolds(allOpen ? [] : [...visible])}>{t(allOpen ? 'forge.closeAll' : 'forge.openAll')}</button>}
       </div>
       <div className="forge-pickers">{header}<ModelSelect forge={forge}/></div>
@@ -292,9 +294,9 @@ export function NativeForge({ root, canvasContext, target, forge, brief, setBrie
         {fold('refs', root && targets?.references && <ReferenceImages root={root} target={target} model={forge.model ? nativeWriteModel(forge.model) : ''} vocab={targets.references} pictures={pictures}
           onPictures={setPictures}/>)}
       </div>}
-      <p className={geometryError ? 'forge-warning' : 'forge-note'} data-forge-canvas role={geometryError ? 'status' : undefined}>
+      {!music && <p className={geometryError ? 'forge-warning' : 'forge-note'} data-forge-canvas role={geometryError ? 'status' : undefined}>
         {geometryError ? `${t(geometryError)}${selectedAspect === null ? ` (${aspect})` : ''}` : canvas ? t('forge.canvas.resolved', { width: String(canvas.width), height: String(canvas.height) }) : t('forge.aspectNone')}
-      </p>
+      </p>}
       {layoutMode ? <div className="forge-layout-gen">
         <button type="button" className="action-button forge-write" data-forge-generate-prompt disabled={busy || !forge.model || !brief.trim() || !!geometryError} title={t('forge.layout.genPromptHelp')} onClick={() => void generate('prompt')}>{t(step === 'prompt' ? 'forge.writing' : 'forge.layout.genPrompt')}</button>
         <button type="button" className="action-button forge-write" data-forge-generate-json disabled={busy || !forge.model || (!brief.trim() && !studio.project.caption.trim()) || !!geometryError} title={t('forge.layout.genJsonHelp')} onClick={() => void generate('json')}>{t(step === 'json' ? 'forge.writing' : 'forge.layout.genJson')}</button>
@@ -344,11 +346,11 @@ export function NativeForge({ root, canvasContext, target, forge, brief, setBrie
       {result && !resultFits && <p className="forge-warning" data-forge-stale role="status">{t('forge.canvas.stale')}</p>}
       {handoffBlocked && <p className="forge-warning" data-forge-handoff-blocked role="status">{t('forge.canvas.handoffBlocked')}</p>}
       {association?.canvas && <p className="forge-note" data-forge-result-canvas>{t('forge.canvas.consumed', { width: String(association.canvas.width), height: String(association.canvas.height) })}</p>}
-      <div className="forge-send">
+      {!music && <div className="forge-send">
         <button type="button" className="action-button" data-forge-send disabled={!prompt.trim() || !resultFits || busy || !!geometryError || handoffBlocked} onClick={() => send(prompt, '')}>{t('forge.sendPrompt')}</button>
         {spec?.hasNegative && <button type="button" className="action-button" data-forge-send-both disabled={!prompt.trim() || !negative.trim() || !resultFits || busy || !!geometryError || handoffBlocked} onClick={() => send(prompt, negative)}>{t('forge.sendBoth')}</button>}
         {prompt.trim() && (!resultFits || handoffBlocked) && <button type="button" className="forge-ghost" data-forge-send-text-only onClick={() => send(prompt, negative, true)}>{t('forge.canvas.sendTextOnly')}</button>}
-      </div>
+      </div>}
       {result && <div className="forge-report" data-forge-report>
         {result.characters.length > 0 && <p className="forge-note">{t('forge.canon', { list: result.characters.join(', ') })}</p>}
         {result.tools.length > 0 && <p className="forge-note" title={result.tools.map(x => x.document ?? x.queries.join(', ')).join(' · ')}>{t('forge.toolsUsed', { calls: String(result.tools.length), rounds: String(result.rounds) })}</p>}

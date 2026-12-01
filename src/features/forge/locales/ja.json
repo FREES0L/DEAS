@@ -87,6 +87,8 @@
   "forge.negative": "ネガティブプロンプト（任意）",
   "forge.send": "生成へ送る",
   "forge.picture": "画像",
+  "forge.extras": "あわせて設定: {values}",
+  "forge.noSegment": "ライターはこの欄のテキストを返しませんでした。もう一度書いてください。",
   "forge.blind": "このモデルは画像を見られないため、テキストだけから作成しました。",
   "forge.references": "参照 {count} 件",
   "forge.tools": "プロンプトツール",

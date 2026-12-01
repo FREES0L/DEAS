@@ -87,6 +87,8 @@
   "forge.negative": "负面提示词（可选）",
   "forge.send": "发送到生成",
   "forge.picture": "图片",
+  "forge.extras": "同时设置：{values}",
+  "forge.noSegment": "写作器没有为此字段返回文本。请重新写。",
   "forge.blind": "此模型无法查看图片，仅根据文本编写。",
   "forge.references": "{count} 个参考",
   "forge.tools": "提示词工具",

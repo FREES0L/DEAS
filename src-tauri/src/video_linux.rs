@@ -96,6 +96,8 @@ struct Player {
     crop: Cell<bool>,
     audio_only: Cell<bool>,
     repeat: bool,
+    path: PathBuf,
+    loaded: Cell<bool>,
 }
 impl Player {
     fn check(code: c_int) -> Result<(), String> {
@@ -118,6 +120,18 @@ impl Player {
         let mut pointers: Vec<_> = strings.iter().map(|s| s.as_ptr()).collect();
         pointers.push(std::ptr::null());
         Self::check(unsafe { (self.api.mpv_command_async)(self.handle, 0, pointers.as_ptr()) })
+    }
+    /// Starts the file once. Video loads when its surface realizes (the render context exists then); an audio-only preview
+    /// never shows its surface, so it loads from its first bounds update instead.
+    fn load(&self) -> Result<(), String> {
+        if self.loaded.replace(true) {
+            return Ok(());
+        }
+        self.command(&[
+            "loadfile",
+            self.path.to_str().ok_or("Video path is not UTF-8")?,
+            "replace",
+        ])
     }
     fn set_paused(&self, paused: bool) -> Result<(), String> {
         if !paused {
@@ -285,7 +299,7 @@ pub fn open(
  if state.players.len()>=8 || state.players.contains_key(&id){return Err("Too many video previews".into());}
  unsafe{libc::setlocale(libc::LC_NUMERIC,c"C".as_ptr());}
  let api=unsafe{Api::load()?};let handle=unsafe{(api.mpv_create)()};if handle.is_null(){return Err("Cannot create video player".into());}
- let p=Rc::new(Player{api,handle,context:Cell::new(std::ptr::null_mut()),dirty:AtomicBool::new(true),status:RefCell::new(json!({"position":0,"duration":0,"width":0,"height":0,"paused":!auto_play,"muted":muted,"volume":100,"ended":false})),id:id.clone(),_temporary:temporary,probe:std::env::var_os("DEAS_VIDEO_PROBE").is_some(),frames:Cell::new(0),crop:Cell::new(false),audio_only:Cell::new(false),repeat});
+ let p=Rc::new(Player{api,handle,context:Cell::new(std::ptr::null_mut()),dirty:AtomicBool::new(true),status:RefCell::new(json!({"position":0,"duration":0,"width":0,"height":0,"paused":!auto_play,"muted":muted,"volume":100,"ended":false})),id:id.clone(),_temporary:temporary,probe:std::env::var_os("DEAS_VIDEO_PROBE").is_some(),frames:Cell::new(0),crop:Cell::new(false),audio_only:Cell::new(false),repeat,path:path.clone(),loaded:Cell::new(false)});
  // shortcut: software decode until hardware decode is verified on supported native displays.
  for (key,value) in [("config","no"),("load-scripts","no"),("ytdl","no"),("vo","libmpv"),("hwdec","no"),("video-timing-offset","0"),("idle","yes"),("keep-open","yes"),("input-terminal","no"),("osc","no"),("audio-display","no"),("demuxer-lavf-o","protocol_whitelist=file"),("mute",if muted{"yes"}else{"no"}),("pause",if auto_play{"no"}else{"yes"}),("loop-file",if repeat{"inf"}else{"no"})] {
  let key=CString::new(key).unwrap();let value=CString::new(value).unwrap();Player::check(unsafe{(p.api.mpv_set_option_string)(handle,key.as_ptr(),value.as_ptr())}).map_err(|e|format!("{e}: {}",key.to_string_lossy()))?;
@@ -311,7 +325,7 @@ pub fn open(
  let mut params=[Param{kind:1,data:c"opengl".as_ptr() as Ptr},Param{kind:2,data:&mut init as *mut _ as Ptr},Param{kind:0,data:std::ptr::null_mut()}];
  let mut ctx=std::ptr::null_mut();Player::check(unsafe{(player.api.mpv_render_context_create)(&mut ctx,player.handle,params.as_mut_ptr())})?;player.context.set(ctx);
  unsafe{(player.api.mpv_render_context_set_update_callback)(ctx,Some(redraw),&player.dirty as *const _ as Ptr);}
- player.command(&["loadfile",path.to_str().ok_or("Video path is not UTF-8")?,"replace"])?;Ok::<(),String>(())
+ player.load()?;Ok::<(),String>(())
  })();if let Err(error)=result{player.fail(&error);}
  });
  let player=p.clone();area.connect_render(move |area,_|{
@@ -364,6 +378,9 @@ pub fn update(id: &str, action: Action) -> Result<Value, String> {
                 if p.audio_only.replace(audio_only) != audio_only {
                     // Hidden GLAreas cannot render; disable video so its output never stalls audio.
                     p.command(&["set", "vid", if audio_only { "no" } else { "auto" }])?;
+                }
+                if audio_only {
+                    p.load()?;
                 }
                 if visible && !audio_only && width > 0 && height > 0 {
                     state

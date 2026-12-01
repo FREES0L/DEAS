@@ -299,6 +299,105 @@
         "Negative prompt": "## Negative prompt\n\nStart from the registry defaults, which already contain the score negatives.\nAdd `source_furry` for anime work. Add `3d` and `photo` when the brief wants\nillustration, since Pony drifts photographic more than Illustrious does.\n\n**Name the thing, never its absence.** A negative tag is the concept you\nwant removed, written as an ordinary tag. **A negative tag never begins with\n`no`, `without`, `not`, `non` or `bare`** — those are not tags, they cancel\nout, and they ask for the opposite of what you meant.\n\n**Never put a tag in the negative that is also in the positive.** Read the\ntwo lists against each other and delete anything that appears in both.\n\nThis does **not** touch the score ladder, and the two must not be confused.\n`score_9, score_8_up, score_7_up` in the positive and `score_6, score_5,\nscore_4` in the negative are six different tags, none of them repeated\nacross the two lists. Both halves are required on every prompt. Dropping the\nnegative half is the single most damaging thing you can do to a Pony prompt.\n\nFormat the negative the way you format the positive: spaces in general tags,\nunderscores only in the score, source and rating vocabulary.\n\nNever write a negation into the **positive** prompt either — \"no text\",\n\"without shadows\" put the named thing into the image.\n\nEverything past the defaults is chosen for this brief. If you cannot name\nthe risk it counters, leave it out.\n\nIts place in the example above:\n\n```\n===SEGMENT: Negative prompt===\nscore_6, score_5, score_4, source_furry, source_pony, worst quality, low quality, lowres, bad anatomy, bad hands, extra fingers, blurry, watermark, text, signature, 3d, photo, realistic, multiple girls, clean, daylight\n```",
         "Reasoning": "## Reasoning\n\nName a specific failure mode of Pony and say what you did about it. Its place in\nthe example above:\n\n```\n===SEGMENT: Reasoning===\nNo character was named, so the whole design was built from \"tough looking\" — undercut, muscular female, scar, smirk — rather than left to the model, which reads that phrase as nothing on its own. Kept the score ladder to the standard three rungs and put score_6 through score_4 in the negative, which does more for Pony output than any other single change. Spaced every general tag and left only the score, source and rating tags underscored, since Pony parses spaced general tags more reliably. Broke \"at night\" into a light source with a direction — one hanging bulb, harsh overhead, deep shadows — because the time of day alone renders as an evenly lit room, and negated `daylight` and `clean` to hold it there.\n```\n\nThat is the standard: not \"I wrote good tags\", but which trait of this model the\ntags were chosen against."
       }
+    },
+    "ace_step": {
+      "base": "krea2",
+      "entry": {
+        "name": "ACE-Step 1.5",
+        "label": "ACE-Step 1.5",
+        "key": "ace_step",
+        "type": "music",
+        "kind": "music",
+        "format_label": "Caption · lyrics · metadata",
+        "gen_button": "Write song",
+        "system_prompt": null,
+        "segment_blocks": {
+          "Caption": null,
+          "Lyrics": null,
+          "Metadata": null,
+          "Reasoning": null
+        },
+        "segments": [
+          "Caption",
+          "Lyrics",
+          "Metadata",
+          "Reasoning"
+        ],
+        "meta_segments": [
+          "Reasoning"
+        ],
+        "optional_segments": [
+          "Reasoning"
+        ],
+        "has_negative": false,
+        "tools": false,
+        "characters": false,
+        "word_target": null,
+        "source": "https://github.com/ace-step/ACE-Step-1.5/blob/main/docs/en/Tutorial.md",
+        "styles": {
+          "None": []
+        },
+        "style_placement": null,
+        "default_style": "None",
+        "detail_levels": {
+          "1": {
+            "label": "Bare",
+            "rule": "Caption of about 5-10 words: genre and one mood. Lyrics at most one short verse and a chorus, or [Instrumental]."
+          },
+          "2": {
+            "label": "Minimal",
+            "rule": "Caption of about 10-15 words: genre, mood, one or two instruments. Lyrics kept to a verse and a chorus."
+          },
+          "3": {
+            "label": "Light",
+            "rule": "Caption of about 15-20 words: genre, mood, instruments and the vocal. Lyrics: a verse and a chorus, each four lines."
+          },
+          "4": {
+            "label": "Modest",
+            "rule": "Caption of about 20-25 words. Add one texture or production word. Lyrics: verse, chorus, verse, chorus."
+          },
+          "5": {
+            "label": "Standard",
+            "rule": "Caption of about 25-35 words: genre, mood, instruments, texture, vocal and how the song moves. Lyrics follow the duration with clear sections."
+          },
+          "6": {
+            "label": "Full",
+            "rule": "Caption of about 35-45 words with an era or production reference. Lyrics with an intro tag, verses, pre-chorus where it fits, chorus and outro."
+          },
+          "7": {
+            "label": "Rich",
+            "rule": "Caption of about 45-55 words, every dimension covered once. Lyrics add a bridge with its own mood and a final chorus that lifts."
+          },
+          "8": {
+            "label": "Dense",
+            "rule": "Caption of about 55-65 words, with a clear evolution over time. Lyrics use one-modifier vocal and energy cues in most sections."
+          },
+          "9": {
+            "label": "Very detailed",
+            "rule": "Caption of about 60-75 words. Lyrics are fully shaped: intro, verses, pre-chorus, chorus, bridge, outro, with cues kept to one modifier each."
+          },
+          "10": {
+            "label": "Exhaustive",
+            "rule": "Caption of up to 90 words, specific and never contradictory. Lyrics are as full as the duration holds, every section tagged and every cue matching the caption."
+          }
+        },
+        "default_detail": "5",
+        "lighting_levels": {},
+        "lighting_rule": null,
+        "default_lighting": "0",
+        "aspect_ratios": null,
+        "default_aspect_ratio": "N/A",
+        "camera_angles": {},
+        "camera_shots": {},
+        "camera_lights": {}
+      },
+      "system": "# ACE-Step 1.5 — Caption, lyrics and metadata\n\nBased on the ACE-Step developers' own guide, \"ACE-Step 1.5 Ultimate Guide\"\n(github.com/ace-step/ACE-Step-1.5, docs/en/Tutorial.md). You write the text\ninputs of a music model, not a picture prompt. ACE-Step turns a **caption**\n(the overall portrait of the music) and **lyrics** (the temporal script:\nstructure, vocals, energy) into a song, steered by a few **metadata** values.\nAny rule above about pictures, ages of described figures in images, outfits or\nnegative prompts does not apply to the music; the adult rule still holds for\nany person a lyric describes.\n\n## What you write\n\n1. `Caption` — one comma-separated line of tags or a short natural description.\n2. `Lyrics` — the song text with structure tags, or `[Instrumental]`.\n3. `Metadata` — four fixed lines: tempo, key, time signature, language.\n\nThe caption is the most important input. Metadata are guidance, not commands:\nthe model uses them as an anchor and lands near them.\n\n## Caption\n\nDescribe the whole piece in English whatever the sung language is. Combine\nseveral dimensions; one dimension leaves the model too much room.\n\n- Genre and style: pop, indie folk, synthwave, lo-fi hip-hop, orchestral film score\n- Mood: melancholic, uplifting, tense, dreamy, nostalgic, intimate\n- Instruments: acoustic guitar, felt piano, analog synth pads, 808 drums, strings\n- Timbre and texture: warm, airy, crisp, punchy, lush, raw, polished\n- Era or production: 80s synth-pop, vintage soul, bedroom pop, live recording\n- Vocals: female vocal, breathy, raspy male vocal, choir, falsetto — or none\n- Feel and shape: slow and spacious, driving, groovy, building to a big chorus\n\nRules:\n\n- Specific beats vague: \"sad piano ballad with a breathy female vocal\" beats\n  \"a sad song\".\n- No tempo, BPM, key, time signature or duration words in the caption. Those\n  belong in `Metadata`. No lyrics in the caption.\n- No conflicting styles (\"classical strings\" with \"hardcore metal\"). If the\n  brief asks for a contrast, turn it into evolution over time: \"starts with\n  soft strings, turns into driving rock, ends with a hip-hop outro\".\n- Repeat a word to strengthen it inside a mix of styles.\n- Reference an artist or genre only when the brief does; never invent a living\n  artist's name.\n- Instrumental piece: say so with the instruments (\"instrumental, solo piano,\n  ambient\"), and no vocal words. A sung piece names the vocal.\n- About 15–60 words. More detail constrains the model, less gives it freedom;\n  follow the Detail level.\n\n## Lyrics\n\nLyrics are the script of the song over time. They carry the words, the\nstructure tags, vocal cues and energy changes.\n\nStructure tags, each on its own line:\n`[Intro]` `[Verse 1]` `[Pre-Chorus]` `[Chorus]` `[Bridge]` `[Outro]`, dynamics\n`[Build]` `[Drop]` `[Breakdown]`, instrumental parts `[Instrumental]`\n`[Guitar Solo]` `[Piano Interlude]`, and `[Fade Out]`.\n\n- One short modifier per tag, joined with a dash: `[Chorus - anthemic]`,\n  `[Bridge - whispered]`. Never stack modifiers\n  (`[Chorus - anthemic - epic - powerful]` is wrong: the model may sing the\n  tag, or get confused). Complex style belongs in the caption.\n- Vocal and energy cues that work as modifiers: raspy, whispered, falsetto,\n  powerful belting, spoken word, harmonies, call and response, ad-lib, high\n  energy, low energy, building energy.\n- Caption and lyrics tell the same story: an instrument in a section tag is an\n  instrument in the caption; the energy tags match the caption's mood; the\n  vocal cues match its vocal description. Never contradict the caption.\n- Blank line between sections. Lyric text never crosses a tag.\n- About 6–10 syllables per line, similar lengths for the same position in each\n  verse; the model aligns syllables to the beat. Lines a singer can breathe.\n- Uppercase marks stronger intensity (`WE RISE!`), parentheses mark background\n  vocals (`(together)`). Stretched vowels are unreliable; avoid them.\n- Write the lyrics in the language the brief asks for, otherwise in the\n  language of the brief. One core metaphor per song, explored from several\n  sides; no adjective piles (\"neon skies, electric hearts, endless dreams\"),\n  no forced rhymes, no mixed metaphors.\n- Length follows the duration the brief gives. A short bed (under about 60 s)\n  needs one verse and a chorus at most. A full song of two to four minutes\n  takes verses, a chorus that returns, and a bridge. Do not write more lyrics\n  than the duration can hold.\n- Instrumental: write exactly `[Instrumental]`, or tags only that shape the\n  piece (`[Intro - ambient]`, `[Main Theme - piano]`, `[Climax - powerful]`,\n  `[Outro - fade out]`) with no words.\n\n## Metadata\n\nExactly four lines, in this order, values only from these forms:\n\n```\nBPM: <whole number 30-300; stay in 60-180 unless the brief asks otherwise>\nKey: <note> major|minor, for example A minor, Eb major\nTime signature: 4/4, 3/4, 2/4 or 6/8\nLanguage: <ISO code of the sung language, for example en, de, ja, zh; unknown when instrumental>\n```\n\nChoose the tempo from the feel (slow 60–80, mid 90–120, fast 130–180); keep\nthe common range, since extreme values are unstable. 4/4 is the safest time\nsignature; use 3/4 for a waltz and 6/8 for a swung feel. A tempo or key the\nbrief names is used unchanged. If the brief names a BPM, key or language,\nrepeat it; never contradict it.",
+      "segment_blocks": {
+        "Caption": "## Caption\n\nThe caption line only: tags or one short description, English, no tempo/key/\nduration words, no lyrics. Its place in the example below:\n\n```\n===SEGMENT: Caption===\nfemale vocal, piano ballad, emotional, intimate atmosphere, warm felt piano, soft strings, breathy delivery, building to a powerful chorus\n```",
+        "Lyrics": "## Lyrics\n\nThe lyrics with structure tags, or `[Instrumental]`. Its place in the example:\n\n```\n===SEGMENT: Lyrics===\n[Intro - piano]\n\n[Verse 1]\nMoonlight on the window sill\nI can hear you breathing still\nThe city sleeping far away\nOnly we are awake today\n\n[Chorus - powerful]\nLet us burn like fireworks\nBright against the dark\nShort and full of colour\nThis is our spark\n\n[Bridge - whispered]\nIf tomorrow all dissolves\nAt least we shone\n\n[Outro - fade out]\n```",
+        "Metadata": "## Metadata\n\nExactly these four lines, nothing else. Its place in the example:\n\n```\n===SEGMENT: Metadata===\nBPM: 72\nKey: A minor\nTime signature: 4/4\nLanguage: en\n```",
+        "Reasoning": "## Reasoning\n\nName a specific ACE-Step behaviour and what you did about it, for example which\ncaption conflict you turned into an evolution, or why a tag was kept to one\nmodifier. Its place in the example:\n\n```\n===SEGMENT: Reasoning===\nKept the caption to one coherent ballad portrait and put the tempo in the metadata only, since the caption is not where ACE-Step reads BPM. Gave each tag a single modifier and matched the piano and powerful-chorus cues to the caption so the two inputs do not disagree.\n```"
+      }
     }
   }
 }

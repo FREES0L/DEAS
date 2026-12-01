@@ -39,6 +39,7 @@ mod bundle_tests {
             "krea2",
             "moss",
             "qwen_image",
+            "ace_step",
         ] {
             assert!(data.pack.models.contains_key(model), "{model}");
         }
@@ -55,6 +56,30 @@ mod bundle_tests {
         assert!(qwen.entry["styles"]["Photorealistic"].is_array());
         assert!(qwen.entry["style_placement"].is_null());
         assert!(qwen.segment_blocks["What changed"].contains("Qwen Image 2.1"));
+        // DEAS-owned ACE-Step 1.5 music writer: caption, lyrics and metadata, no picture controls.
+        let ace = &data.pack.models["ace_step"];
+        assert_eq!(ace.str("kind"), Some("music"));
+        assert!(ace
+            .system
+            .contains("# ACE-Step 1.5 — Caption, lyrics and metadata"));
+        assert_eq!(
+            ace.expected(None),
+            ["Caption", "Lyrics", "Metadata", "Reasoning"]
+        );
+        assert_eq!(ace.optional(), ["Reasoning"]);
+        assert!(ace.segment_blocks["Lyrics"].contains("[Instrumental]"));
+        // DEAS-owned ACE-Step 1.5 music writer: caption, lyrics and metadata, no picture controls.
+        let ace = &data.pack.models["ace_step"];
+        assert_eq!(ace.str("kind"), Some("music"));
+        assert!(ace
+            .system
+            .contains("# ACE-Step 1.5 — Caption, lyrics and metadata"));
+        assert_eq!(
+            ace.expected(None),
+            ["Caption", "Lyrics", "Metadata", "Reasoning"]
+        );
+        assert_eq!(ace.optional(), ["Reasoning"]);
+        assert!(ace.segment_blocks["Lyrics"].contains("[Instrumental]"));
         // DEAS-owned Pony writer: Illustrious controls, its own score-ladder guide and segments.
         let pony = &data.pack.models["pony"];
         assert_eq!(pony.str("base"), Some("illustrious"));

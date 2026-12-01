@@ -213,7 +213,9 @@ fn prepare<'a>(
         .get("characters")
         .and_then(|c| c.get("enabled"))
         .and_then(Value::as_bool)
-        != Some(false);
+        != Some(false)
+        // A music writer has no characters to look up in the brief.
+        && model.entry.get("characters").and_then(Value::as_bool) != Some(false);
     let (resolved, ambiguous): (Vec<Resolved>, Vec<character::Ambiguous>) =
         match (&data.tags, characters_on && controls.tags.is_empty()) {
             (Some(store), true) => {
@@ -2119,6 +2121,7 @@ pub async fn native_forge_targets(root: String) -> Result<Value, String> {
             let preset_order = own_presets.as_ref().unwrap_or(&order.quality_presets);
             json!({
                 "key": key,
+                "kind": m.str("kind").unwrap_or("image"),
                 "label": m.str("label").unwrap_or(key),
                 "modes": m.modes().into_iter().filter(|x| !HIDDEN_MODES.contains(&x.as_str())).collect::<Vec<_>>(),
                 "defaultMode": m.str("default_mode"),

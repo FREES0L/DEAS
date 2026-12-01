@@ -259,6 +259,25 @@ it('Keep current closes the hammer without touching the prompt', async () => {
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
 });
 
+it('ACE-Step hammer applies the Caption, hands the Metadata over and sends the other field as context', async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (c, a) => c === 'native_forge_write' ? { segments: [{ label: 'Caption', body: 'folk ballad, warm guitar' }, { label: 'Lyrics', body: '[Verse]\nthe lamp is low' }, { label: 'Metadata', body: 'BPM: 84\nKey: D major\nTime signature: 4/4\nLanguage: en' }], refused: false, prompt: 'folk ballad, warm guitar', negative: null, characters: [], tools: [], rounds: 0, warnings: [], fixes: [] } : base(c, a));
+  const apply = vi.fn(), segments = vi.fn();
+  render(<I18nProvider><ForgeButton endpoint="http://127.0.0.1:8188" root="/env" dialect="ACE-Step 1.5" segment="Caption" context="Song length: about 90 seconds." value="old caption" onApply={apply} onSegments={segments}/></I18nProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Prompt Forge' }));
+  await waitFor(() => expect(screen.getByRole('option', { name: 'qwen' })).toBeTruthy());
+  fireEvent.change(screen.getByRole('textbox', { name: 'Idea or prompt to enhance' }), { target: { value: 'a song about a lighthouse' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Result' })).toBeTruthy());
+  expect(nativeCalls()[0].request).toMatchObject({ target: 'ace_step', brief: 'a song about a lighthouse\n\nSong length: about 90 seconds.' });
+  expect((screen.getByRole('textbox', { name: 'Result' }) as HTMLTextAreaElement).value).toBe('folk ballad, warm guitar');
+  expect(screen.getByText(/Also sets: BPM: 84 · Key: D major/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Use new prompt' }));
+  expect(apply).toHaveBeenCalledWith('folk ballad, warm guitar');
+  expect(segments).toHaveBeenCalledOnce();
+  expect((segments.mock.calls[0][0] as { label: string }[]).map(x => x.label)).toEqual(['Caption', 'Lyrics', 'Metadata']);
+});
+
 it('hammer writes with the settings the Prompt Forge tab remembers for the target', async () => {
   localStorage.setItem('deas.pref.forge.detail', '8'); localStorage.setItem('deas.pref.forge.creativity', '3');
   localStorage.setItem('deas.pref.forge.native.anima.quality', JSON.stringify('masterpiece')); localStorage.setItem('deas.pref.forge.native.anima.style', JSON.stringify('Anime'));

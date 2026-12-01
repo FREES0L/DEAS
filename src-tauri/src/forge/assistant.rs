@@ -424,6 +424,7 @@ const NATIVE_WRITERS: &[(&str, &str)] = &[
     ("Krea2", "krea2"),
     ("MOSS", "moss"),
     ("Qwen Image 2.1", "qwen_image"),
+    ("ACE-Step 1.5", "ace_step"),
 ];
 /// Video dialects: their writers need shots, references and timing, which live in the Forge tab.
 const VIDEO_DIALECTS: &[&str] = &["MiniMax H3", "LTX 2.3", "Wan 2.2"];
@@ -481,7 +482,26 @@ async fn write_for(
             Ok(r) if r.refused => {
                 return Err(format!("The {label} prompt writer declined this one."))
             }
-            Ok(r) => (r.prompt, r.negative.filter(|n| !n.trim().is_empty())),
+            Ok(r) => {
+                // A music writer's result is caption, lyrics and metadata together, not one prompt.
+                let music = data
+                    .pack
+                    .models
+                    .get(&target)
+                    .is_some_and(|m| m.str("kind") == Some("music"));
+                let prompt = if music {
+                    let notes = data.pack.models[&target].strings("meta_segments");
+                    r.segments
+                        .iter()
+                        .filter(|s| !notes.contains(&s.label))
+                        .map(|s| format!("{}:\n{}", s.label, s.body.trim()))
+                        .collect::<Vec<_>>()
+                        .join("\n\n")
+                } else {
+                    r.prompt
+                };
+                (prompt, r.negative.filter(|n| !n.trim().is_empty()))
+            }
             Err(e) => {
                 return Err(format!(
                     "The {label} prompt writer could not write this one: {e}"
@@ -1720,6 +1740,8 @@ mod tests {
             ("qwen-image-2.1", "Qwen Image 2.1"),
             ("qwen-image-2.1-turbo", "Qwen Image 2.1"),
             ("Pony", "Pony"),
+            ("ace-step-1-5-turbo", "ACE-Step 1.5"),
+            ("ACE-Step 1.5", "ACE-Step 1.5"),
         ] {
             assert_eq!(prompt_route(&data, name), PromptRoute::Forge(expected));
         }

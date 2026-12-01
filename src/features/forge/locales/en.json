@@ -87,6 +87,8 @@
   "forge.negative": "Negative prompt (optional)",
   "forge.send": "Send to Generate",
   "forge.picture": "Picture",
+  "forge.extras": "Also sets: {values}",
+  "forge.noSegment": "The writer returned no text for this field. Write again.",
   "forge.blind": "This model cannot see pictures; it wrote from the text only.",
   "forge.references": "{count} references",
   "forge.tools": "Prompt tools",

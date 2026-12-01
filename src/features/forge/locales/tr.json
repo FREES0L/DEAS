@@ -87,6 +87,8 @@
   "forge.negative": "Negatif prompt (isteğe bağlı)",
   "forge.send": "Üret'e gönder",
   "forge.picture": "Resim",
+  "forge.extras": "Ayrıca ayarlar: {values}",
+  "forge.noSegment": "Yazıcı bu alan için metin döndürmedi. Yeniden yazın.",
   "forge.blind": "Bu model resimleri göremiyor; yalnızca metinden yazdı.",
   "forge.references": "{count} referans",
   "forge.tools": "İstemci araçları",

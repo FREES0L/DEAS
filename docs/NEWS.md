@@ -1,5 +1,10 @@
 # News
 
+## 0.3.68
+
+- **Generated music plays in the Studio preview again on Linux.** YuE2 and ACE-Step results showed a player that never started.
+- **ACE-Step 1.5 has its own Prompt Forge writer.** It writes the caption, the lyrics with structure tags and the tempo, key, time signature and language. It is behind the Style and Lyrics hammers, in Prompt Forge and Chat, and writes the music of Movie Maker films.
+
 ## 0.3.66
 
 This release rolls up 0.3.65 and 0.3.66. It brings Preview only, no limit on LoRAs, Pony XL in Prompt Forge and Chat, a hammer that matches the Prompt Forge tab, and a single-window mode for H3 Hi-Res Regenerate.

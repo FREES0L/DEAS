@@ -1469,7 +1469,8 @@ test.each(aceVariants)('ACE authoring %s submits variant defaults and no YuE2/im
  for(const f of ['ace-step','ace-step-1-5','ace-step-1-5-xl'])expect([...picker.options].some(o=>o.value===`${f}.safetensors`)).toBe(false);
  expect(document.querySelector('[data-num="steps"]')).toHaveProperty('value',String(steps));expect(document.querySelector('[data-num="cfg"]')).toHaveProperty('value',String(cfg));
  expect(aceControl('shift')).toHaveProperty('value',String(shift));
- expect(screen.queryByLabelText('ABC Planning')).toBeNull();expect(document.querySelector('[data-music-generation-settings]')).toBeNull();expect(document.querySelector('.forge-hammer')).toBeNull();
+ expect(screen.queryByLabelText('ABC Planning')).toBeNull();expect(document.querySelector('[data-music-generation-settings]')).toBeNull();// ACE-Step 1.5 has its own Prompt Forge writer (a hammer on Style and on Lyrics); ACE-Step 1.0 has none.
+ expect(document.querySelectorAll('.forge-hammer')).toHaveLength(family==='ace-step-1-0'?0:2);
  expect(screen.queryByRole('textbox',{name:'Negative prompt'})).toBeNull();expect(screen.queryByLabelText('Width')).toBeNull();
  if(family==='ace-step-1-0'){expect(aceControl('lyricsStrength')).toHaveProperty('value','1');expect(aceControl('bpm')).toBeNull();}
  else {expect(aceControl('generateAudioCodes')).toHaveProperty('checked',true);expect(aceControl('lmCfg')).toHaveProperty('value','2');expect(aceControl('temperature')).toHaveProperty('value','0.85');}

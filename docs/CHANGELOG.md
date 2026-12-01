@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.68
+
+- **Generated FLAC plays in the Studio preview again on Linux (bug: a YuE2 or ACE-Step result showed its player but never started).** An audio-only preview keeps its video surface hidden, and the file was only started when that surface was shown, so it never loaded (duration 0, position 0). It now starts from the first audio-only update. Reproduced and verified with the real GTK/libmpv player (`tools/verify_native_audio.py`: a 47 s FLAC advanced past 1 s; video playback unchanged).
+- **ACE-Step 1.5 has a Prompt Forge writer (feature request: every LLM-written prompt should go through Prompt Forge).** The new native writer follows the ACE-Step developers' own guide and writes a **Caption**, **Lyrics** (structure tags, `[Instrumental]`) and **Metadata** (BPM, key, time signature, language). The Style and Lyrics hammers in Generate use it for ACE-Step 1.5 models (the Style hammer also sets BPM, key, time signature and language), *Write for* in Prompt Forge and Chat's `write_prompt` list **ACE-Step 1.5**, and Movie Maker's music for an ACE-Step 1.5 model is now written by it from the planner's seed instead of the planner's own text (the planner still decides what the music is for; a Prompt Forge failure keeps the planner's text with a warning). YuE2 and ACE-Step 1.0 are unchanged.
+
 ## 0.3.67
 
 - **The prompt hammer overlay no longer shows the model compatibility note (feedback: *COMPATIBILITY UNKNOWN · REMOTE/CATALOG LISTING ONLY…* bloated the view).** The note under the hammer's model picker is gone; the Prompt Forge tab and Chat keep it.
