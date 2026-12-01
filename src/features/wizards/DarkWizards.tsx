@@ -8,6 +8,8 @@ import { stopWorkbenchJob } from '../../lib/jobs';
 import { scanModels } from '../../lib/models';
 import { builtinWizards, editGrid, findInLibrary, gridCopyName, gridCrop, preferredChoice, strategyCfg, wizardTargets, strategyPrompt, usesObject, videoPrompt, videoSeconds, wizardCanvas, wizardChoices, wizardReady, wizardVideoChoices, type WizardField, type WizardHandoff, type WizardModel, type WizardPicture, type WizardRun } from '../../lib/wizards';
 import { MovieMaker } from './MovieMaker';
+import { GridWizard } from '../grid/GridWizard';
+import type { GridBase } from '../../lib/grid';
 import { MoviePlayer } from './MoviePlayer';
 import './darkWizards.css';
 
@@ -43,10 +45,12 @@ export interface DarkWizardsProps {
   sam?: string;
   /** Backend address, for the film assembly of Movie Maker. */
   endpoint?: string;
+  /** Generate's current draft, the Grid wizard's starting point. */
+  gridBase?: GridBase;
 }
 
 /** Dark Wizards: preset-driven helpers that pick model, pipeline and prompt, then prepare Generate. They never run anything themselves. */
-export function DarkWizards({ active = false, roots, root, onPrepare, outcome, onOpenGenerate, handoff, sam, endpoint }: DarkWizardsProps) {
+export function DarkWizards({ active = false, roots, root, onPrepare, outcome, onOpenGenerate, handoff, sam, endpoint, gridBase }: DarkWizardsProps) {
   const { t } = useI18n();
   const native = isTauri();
   const [wizardId, setWizardId] = useState(builtinWizards[0]?.id ?? '');
@@ -55,6 +59,10 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
   const [movieWorking, setMovieWorking] = useState('');
   // Movie Maker stays mounted once opened, so switching to another wizard (or tab) never throws its unsaved work away.
   const movieOpened = useRef(false); if (movie) movieOpened.current = true;
+  // The Grid wizard stays mounted once opened, like Movie Maker, so a running grid keeps following its cells.
+  const [gridOpen, setGrid] = useState(false);
+  const [gridWorking, setGridWorking] = useState('');
+  const gridOpened = useRef(false); if (gridOpen) gridOpened.current = true;
   const wizard = builtinWizards.find(w => w.id === wizardId) ?? builtinWizards[0];
   const [models, setModels] = useState<WizardModel[] | null>(null);
   const [scanError, setScanError] = useState('');
@@ -166,7 +174,7 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
     if (!native) return;
     const paste = (e: ClipboardEvent) => {
       const el = tab.current, target = e.target;
-      if (e.defaultPrevented || !el || el.closest('[hidden]') || el.querySelector('[data-movie-host]:not([hidden])')) return;
+      if (e.defaultPrevented || !el || el.closest('[hidden]') || el.querySelector('[data-movie-host]:not([hidden]), [data-grid-host]:not([hidden])')) return;
       if (target instanceof Element && target.closest('input, textarea, [contenteditable="true"]')) return;
       const modal = document.querySelector('dialog[open], [aria-modal="true"]');
       if (modal && !modal.contains(el)) return;
@@ -271,16 +279,21 @@ export function DarkWizards({ active = false, roots, root, onPrepare, outcome, o
     <nav className="forge-card wizards-list" aria-label={t('wizards.list')}>
       <h2 className="forge-card-title">{t('wizards.title')}</h2>
       <p className="forge-note">{t('wizards.intro')}</p>
-      {builtinWizards.map(w => <button type="button" key={w.id} className="forge-ghost wizards-pick" data-wizard={w.id} aria-pressed={!movie && w.id === wizard.id} onClick={() => { setWizardId(w.id); setMovie(false); }}>
+      {builtinWizards.map(w => <button type="button" key={w.id} className="forge-ghost wizards-pick" data-wizard={w.id} aria-pressed={!movie && !gridOpen && w.id === wizard.id} onClick={() => { setWizardId(w.id); setMovie(false); setGrid(false); }}>
         <strong>{t(`wizards.${w.id}.name`)}</strong><span>{t(`wizards.${w.id}.summary`)}</span>
       </button>)}
-      <button type="button" className="forge-ghost wizards-pick" data-wizard="movie" aria-pressed={movie} onClick={() => setMovie(true)}>
+      <button type="button" className="forge-ghost wizards-pick" data-wizard="movie" aria-pressed={movie} onClick={() => { setMovie(true); setGrid(false); }}>
         <strong>{t('wizards.movie.name')}</strong><span>{t('wizards.movie.summary')}</span>
         {movieWorking && <span className="movie-working" data-movie-working-pick><span className="movie-working-dot" aria-hidden="true"/>{movieWorking}</span>}
       </button>
+      <button type="button" className="forge-ghost wizards-pick" data-wizard="grid" aria-pressed={gridOpen} onClick={() => { setGrid(true); setMovie(false); }}>
+        <strong>{t('grid.name')}</strong><span>{t('grid.summary')}</span>
+        {gridWorking && <span className="movie-working" data-grid-working-pick><span className="movie-working-dot" aria-hidden="true"/>{gridWorking}</span>}
+      </button>
     </nav>
     {movieOpened.current && <div className="wizards-movie-host" hidden={!movie} data-movie-host><MovieMaker root={root} mediaRoots={roots} endpoint={endpoint} models={models} onPrepare={onPrepare} outcome={outcome} handoff={handoff} onWorking={setMovieWorking}/></div>}
-    {!movie && <div className="forge-card wizards-form" data-wizard-form={wizard.id}>
+    {gridOpened.current && <div className="wizards-movie-host" hidden={!gridOpen} data-grid-host><GridWizard base={gridBase} onPrepare={onPrepare} outcome={outcome} handoff={handoff} onOpenGenerate={onOpenGenerate} onWorking={setGridWorking}/></div>}
+    {!movie && !gridOpen && <div className="forge-card wizards-form" data-wizard-form={wizard.id}>
       <div className="forge-card-head"><h3 className="forge-card-title">{t(`wizards.${wizard.id}.name`)}</h3></div>
       <div className={`wizards-pictures${slots.length > 1 ? ' is-pair' : ''}`}>{slots.map(zone)}</div>
       <div className="wizards-step wizards-fields">{wizard.fields.map(field)}</div>

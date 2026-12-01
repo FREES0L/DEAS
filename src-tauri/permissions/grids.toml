@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-native-grids"
+description = "Export a Grid wizard result: copy finished cell files from the Output folder or the owned environment into a fresh Output/grids/<name> folder and write its HTML viewer, manifest and PNG grid pictures there; never overwrites, moves or deletes a source, submits no job."
+commands.allow = ["native_grid_export"]

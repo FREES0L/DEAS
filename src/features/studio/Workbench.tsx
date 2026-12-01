@@ -101,6 +101,7 @@ import { applyRefPrefill, nextShot, promptStructure, refPrefill } from '../../li
 import { dialectOf, labelCharacters, nativeTarget } from '../../lib/forge';
 import { chatRenderSize, type ChatRenderOutcome, type ChatRenderRequest, type ChatStudio } from '../../lib/chat';
 import type { WizardHandoff, WizardRun } from '../../lib/wizards';
+import type { GridBase } from '../../lib/grid';
 import { jobOutputPath } from '../../lib/wizards';
 import { PresetPanel } from '../presets/PresetPanel';
 import { WildcardPanel } from '../wildcards/WildcardPanel';
@@ -177,13 +178,13 @@ const isMusicGeneration=inBounds<MusicGenerationSettings>(musicBounds.generation
 const isMusicDuration=(v:unknown):v is {t2m:number;cover:number}=>!!v&&typeof v==='object'&&(['t2m','cover'] as const).every(k=>{const n=(v as Record<string,unknown>)[k];return typeof n==='number'&&n>=musicMaxDuration.step&&n<=musicMaxDuration.limit;});
 /** Edits of the shown image: plain image-to-image (`resample`) or inpaint; refine/upscale live in the Post-Processing tab. */
 const editModes=['resample','inpaint'] as const;
-export interface WorkbenchProps { beginner?:boolean; beginnerPage?:BeginnerPage; onBeginnerPage?:(page:BeginnerPage)=>void; endpoint:string; ownedBackend?:boolean; planVisible?:boolean; forgeHost?:HTMLElement|null; forgeActive?:boolean; onOpenPromptForge?:()=>void; onH3ForgeAvailable?:(available:boolean)=>void; onOpenVideoPost?:()=>void; /** Environment folders: models are listed directly from disk (without it the running backend is asked), output enables direct previews of finished files. `extraModels` are additional model roots on other drives. */ roots?:MediaRoots&{models?:string;extraModels?:string[]}; /** Environment root for Prompt Forge (its saved LLM endpoint). */ root?:string; /** Prompts sent from the Prompt Forge tab; `n` changes per send. */ incoming?:{positive:string;negative:string;n:number;canvas?:ForgeSendCanvas}; onCanvasContext?:(context:ForgeCanvasContext|undefined)=>void; /** A picture Chat asks Generate to draw with its current settings; `id` changes per ask. */ chatRender?:ChatRenderRequest; onChatRender?:(id:string,outcome:ChatRenderOutcome)=>void; /** What Chat can draw with right now. */ onChatStudio?:(studio:ChatStudio)=>void; /** Media's right-click "Open in Media Analysis". */ onAnalyze?:(item:MediaItem)=>void; /** Hands Media Analysis' frame picker the input actions a picture would get here. */ onFrameActions?:(actions:(item:MediaItem)=>MediaAction[])=>void; /** A Dark Wizards draft to prepare here, and with `run` started through Generate's own Run path; `n` changes per hand-over. `run` reports that hand-over's progress and result. */ wizard?:WizardHandoff; onWizardApplied?:(n:number,error?:string,run?:WizardRun)=>void; /** Why SAM 3.1 text→mask cannot run here (empty when it can), so the wizard can disable its masked one-click run. */ onSamAvailability?:(reason:string)=>void }
+export interface WorkbenchProps { beginner?:boolean; beginnerPage?:BeginnerPage; onBeginnerPage?:(page:BeginnerPage)=>void; endpoint:string; ownedBackend?:boolean; planVisible?:boolean; forgeHost?:HTMLElement|null; forgeActive?:boolean; onOpenPromptForge?:()=>void; onH3ForgeAvailable?:(available:boolean)=>void; onOpenVideoPost?:()=>void; /** Environment folders: models are listed directly from disk (without it the running backend is asked), output enables direct previews of finished files. `extraModels` are additional model roots on other drives. */ roots?:MediaRoots&{models?:string;extraModels?:string[]}; /** Environment root for Prompt Forge (its saved LLM endpoint). */ root?:string; /** Prompts sent from the Prompt Forge tab; `n` changes per send. */ incoming?:{positive:string;negative:string;n:number;canvas?:ForgeSendCanvas}; onCanvasContext?:(context:ForgeCanvasContext|undefined)=>void; /** A picture Chat asks Generate to draw with its current settings; `id` changes per ask. */ chatRender?:ChatRenderRequest; onChatRender?:(id:string,outcome:ChatRenderOutcome)=>void; /** What Chat can draw with right now. */ onChatStudio?:(studio:ChatStudio)=>void; /** Media's right-click "Open in Media Analysis". */ onAnalyze?:(item:MediaItem)=>void; /** Hands Media Analysis' frame picker the input actions a picture would get here. */ onFrameActions?:(actions:(item:MediaItem)=>MediaAction[])=>void; /** A Dark Wizards draft to prepare here, and with `run` started through Generate's own Run path; `n` changes per hand-over. `run` reports that hand-over's progress and result. */ wizard?:WizardHandoff; onWizardApplied?:(n:number,error?:string,run?:WizardRun)=>void; /** Why SAM 3.1 text→mask cannot run here (empty when it can), so the wizard can disable its masked one-click run. */ onSamAvailability?:(reason:string)=>void; /** The Grid wizard's starting point: the current draft, reported while it changes. */ onGridBase?:(base:GridBase)=>void }
 /** Text-to-image workbench: settings left, preview over the prompts, queue right, bottom dock with Media · Models · LoRAs tabs. */
 export function Workbench(props:WorkbenchProps){
  const [project,setProject]=useState<ProjectSnapshot|null>(null);
  return <PreferencePersistenceContext.Provider value={!project&&!props.beginner}><WorkbenchContent {...props} project={project} onProject={setProject}/></PreferencePersistenceContext.Provider>;
 }
-function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage,endpoint,ownedBackend=false,roots={},root,incoming,onCanvasContext,chatRender,onChatRender,onChatStudio,onAnalyze,onFrameActions,onWizardApplied,onSamAvailability,wizard,onOpenVideoPost,forgeHost,forgeActive=true,onOpenPromptForge,onH3ForgeAvailable,planVisible=false,project,onProject}:WorkbenchProps&{project:ProjectSnapshot|null;onProject:(project:ProjectSnapshot|null)=>void}){
+function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage,endpoint,ownedBackend=false,roots={},root,incoming,onCanvasContext,chatRender,onChatRender,onChatStudio,onAnalyze,onFrameActions,onWizardApplied,onSamAvailability,onGridBase,wizard,onOpenVideoPost,forgeHost,forgeActive=true,onOpenPromptForge,onH3ForgeAvailable,planVisible=false,project,onProject}:WorkbenchProps&{project:ProjectSnapshot|null;onProject:(project:ProjectSnapshot|null)=>void}){
  const {t,locale}=useI18n();const native=isTauri();const linuxVideo=nativeVideo();const modelsDir=roots.models;const outputDir=roots.output;const extraModelsKey=(roots.extraModels??[]).join('\n');
  const [media,setMedia]=useState<MediaItem|null>(null);
  const [browsed,setBrowsed]=useState<MediaItem|null>(null);
@@ -1921,6 +1922,50 @@ const promptTools=forgeContext&&<>
  };
  const pickModel=(m:LocalModel)=>switchDraft(pipeline,m,true,false,true);
  // Dark Wizards: prepare an ordinary draft (model, picture, prompt, size); with `run`, Generate starts that draft afterwards.
+ // Grid wizard (UX-22): every cell starts from the draft held before the first cell; a model of another family starts from its
+ // own starting settings; the cell's overrides go on top. Remembered per-model drafts are not touched; `restore` puts the draft back.
+ const gridHeld=useRef<{settings:Record<string,unknown>;checkpoint:string;identity:string;model:LocalModel}|null>(null);
+ const applyGridHandoff=(w:WizardHandoff)=>{
+  const fail=(key:string)=>{const text=t(key);setError(text);onWizardApplied?.(w.n,text);};
+  const g=w.grid;
+  if(g?.restore){const held=gridHeld.current;gridHeld.current=null;if(held){applyStudioSettings(held.settings);setCheckpoint(held.checkpoint);setModelIdentity(held.identity);}onWizardApplied?.(w.n,undefined,{state:'succeeded'});return;}
+  const cell=g?.cell;
+  if(!cell){fail('wizards.handoff.model');return;}
+  if(beginner){fail('grid.run.beginner');return;}
+  if(!gridHeld.current){
+   if(!model){fail('wizards.handoff.model');return;}
+   const settings=captureStudioSettings();for(const key of ['studio.run.checkpoint','studio.run.pipeline','studio.run.brush'])delete settings[key];
+   gridHeld.current={settings,checkpoint,identity:identity(model),model};
+  }
+  const held=gridHeld.current;
+  const m=allModels.find(x=>x.path===cell.model.path)??allModels.find(x=>x.name===cell.model.name);
+  if(!m||pipeBlocked(m)){fail('wizards.handoff.model');return;}
+  if(!applyStudioSettings(held.settings)){fail('grid.run.restore');return;}
+  setHistoryDraft(null);setBrowsed(null);setSelectedJob('');
+  setCheckpoint(m.name);setModelIdentity(identity(m));
+  if(familyOf(m)!==familyOf(held.model))startingSettings(m);
+  setLoras(cell.loras.map(l=>({name:l.name,strength:l.strength,enabled:true})));
+  setPositive(cell.positive);setNegative(cell.negative);
+  setSeedMode('fixed');setSeed(cell.seed);
+  setWildcardSeedMode('fixed');setWildcardPackSeed(cell.wildcardSeed);
+  if(cell.steps!==undefined)setSteps(cell.steps);
+  if(cell.cfg!==undefined)setCfg(cell.cfg);
+  if(cell.sampler)setSampler(cell.sampler);
+  if(cell.scheduler)setScheduler(cell.scheduler);
+  if(cell.width&&cell.height){setWidth(cell.width);setHeight(cell.height);setResolution('fixed');}
+  if(cell.seconds!==undefined){const seconds=cell.seconds;setVideo(v=>({...v,seconds}));}
+  if(cell.denoise!==undefined)setDenoise(cell.denoise);
+  setError('');setWizardStart(w.n);
+ };
+ const submittedSettings=(i:DiagnosticImageIntentV1|VideoIntentV1)=>({model:'checkpoint' in i?i.checkpoint:i.model,positive:i.positivePrompt,negative:i.negativePrompt,seed:i.seed,steps:i.steps,cfg:i.cfg,sampler:i.sampler,scheduler:i.scheduler,width:i.width,height:i.height,loras:(i.loras??[]).map(l=>({name:l.name,strength:l.strength})),...('frames' in i?{frames:i.frames,frameRate:i.frameRate}:{}),...('denoise' in i&&i.denoise!==undefined?{denoise:i.denoise}:{})});
+ const gridBase:GridBase={pipeline,media:isImagePipe(pipeline)?'image':isVideo?'video':null,
+  model:model?{name:model.name,path:model.path,family:model.family??null}:null,models:usable.map(m=>({name:m.name,path:m.path,family:m.family??null})),
+  positive,negative,seed,wildcardSeed:wildcardPackSeed,steps,cfg,sampler,scheduler,width:outputSize.width,height:outputSize.height,
+  ...(isVideo?{seconds:video.seconds}:{}),...(pipeline==='i2i'?{denoise}:{}),loras:activeLoras,
+  samplers:[...(choices?.samplers??[])],schedulers:[...(choices?.schedulers??[])],loraNames:(models??[]).filter(m=>m.category==='loras').map(m=>m.name),
+  ...(beginner?{blocked:'grid.run.beginner'}:{})};
+ const gridBaseKey=JSON.stringify(gridBase);
+ useEffect(()=>{onGridBase?.(JSON.parse(gridBaseKey) as GridBase);},[gridBaseKey]); // eslint-disable-line react-hooks/exhaustive-deps
  const wizardApplied=useRef(0);
  const wizardBeginnerSize=useRef<{model:string;size?:Size;cfg?:number;seconds?:number;sampling?:WizardHandoff['sampling'];resolution?:string}|null>(null);
  const [wizardStart,setWizardStart]=useState<number>();
@@ -1931,6 +1976,7 @@ const promptTools=forgeContext&&<>
  useEffect(()=>{
   if(!wizard||wizardApplied.current===wizard.n||models===null)return;
   wizardApplied.current=wizard.n;wizardJob.current=undefined;movieChain.current=null;setMovieChainAbort(null);setWizardStart(undefined);setWizardMask(undefined);
+  if(wizard.source==='grid'){applyGridHandoff(wizard);return;}
   const fail=(key:string)=>{setError(t(key));onWizardApplied?.(wizard.n,t(key));};
   const m=allModels.find(x=>x.path===wizard.model.path)??allModels.find(x=>x.name===wizard.model.name);
   // Beginner accepts only models its composer can use itself (family starting settings), like its Models page.
@@ -1992,14 +2038,15 @@ const promptTools=forgeContext&&<>
   const n=wizardStart;
   if(n===undefined||wizard?.n!==n||wizardJob.current)return;
   // After the SAM pass Generate re-reads the native queue before it admits the next job; Run waits for that instead of failing.
-  if(admissionBlocked||samBusy||nativeRefining||scanning)return;
+  // A grid cell may change the prompt or wildcard seed: wait until the wildcard expansion matches the draft.
+  if(admissionBlocked||samBusy||nativeRefining||scanning||(!isMusic&&wildcardPacks.pending))return;
   setWizardStart(undefined);lastError.current='';
   void run().then(started=>{
    if(!started){onWizardApplied?.(n,undefined,{state:'unknown',error:lastError.current||t('wizards.run.notStarted')});return;}
    wizardJob.current={n,job:started.job,intent:started.intent};
    onWizardApplied?.(n,undefined,{state:started.job.state,job:started.job,...(started.job.progress?{value:started.job.progress.value,max:started.job.progress.max}:{})});
   },e=>onWizardApplied?.(n,undefined,{state:'unknown',error:e instanceof Error?e.message:String(e)}));
- },[wizardStart,admissionBlocked,samBusy,nativeRefining,scanning]); // eslint-disable-line react-hooks/exhaustive-deps
+ },[wizardStart,admissionBlocked,samBusy,nativeRefining,scanning,wildcardPacks.pending]); // eslint-disable-line react-hooks/exhaustive-deps
  // Masking needs the mounted editor with the picture's size; Run starts one commit after the mask layers exist.
  useEffect(()=>{
   const pending=wizardMask;
@@ -2031,7 +2078,7 @@ const promptTools=forgeContext&&<>
   const path=output&&found.state==='succeeded'?jobOutputPath(found,output):undefined;
   const problem=found.state!=='succeeded'?(found.error||t(found.state==='cancelled'?'wizards.run.cancelled':'wizards.run.failed')):(path?undefined:t('wizards.run.noFile'));
   onWizardApplied?.(held.n,undefined,{state:found.state,job:found,
-   ...(path?{picture:{path,width:'width' in held.intent?held.intent.width:0,height:'height' in held.intent?held.intent.height:0,seed:held.intent.seed,checkpoint:'checkpoint' in held.intent?held.intent.checkpoint:held.intent.model,...(found.metadata?.generationMs!=null?{ms:found.metadata.generationMs}:{}),...(isVideoRun?{video:true}:{}),...(isMusicRun?{audio:true}:{})}}:{}),
+   ...(path?{picture:{path,width:'width' in held.intent?held.intent.width:0,height:'height' in held.intent?held.intent.height:0,seed:held.intent.seed,checkpoint:'checkpoint' in held.intent?held.intent.checkpoint:held.intent.model,...(found.metadata?.generationMs!=null?{ms:found.metadata.generationMs}:{}),...(isVideoRun?{video:true}:{}),...(isMusicRun?{audio:true}:{}),...(isMusicRun?{}:{settings:submittedSettings(held.intent as DiagnosticImageIntentV1|VideoIntentV1)})}}:{}),
    ...(problem?{error:problem}:{})});
  },[jobs]); // eslint-disable-line react-hooks/exhaustive-deps
  // Movie Maker chain: report every step's job (progress, then the finished clip) with the shot it belongs to.

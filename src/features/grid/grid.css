@@ -1,0 +1,20 @@
+/* Grid wizard: layout only; cards, buttons, fields and notes use the shared forge/action skins. */
+.grid-wizard { gap: 10px; }
+.grid-base-line { margin: 0; overflow-wrap: anywhere; }
+.grid-name input { width: 100%; box-sizing: border-box; }
+.grid-line { display: grid; grid-template-columns: 64px minmax(120px, 160px) minmax(0, 1fr) auto auto; gap: 6px; align-items: center; min-width: 0; }
+.grid-line:has(.grid-line-find) { grid-template-columns: 64px minmax(120px, 160px) minmax(100px, 180px) minmax(0, 1fr) auto auto; }
+.grid-line > select, .grid-line > input { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.grid-line-role { font-size: 12px; opacity: 0.8; }
+.grid-line-tools { display: inline-flex; gap: 4px; }
+.grid-line-count, .grid-line > .error-message { grid-column: 2 / -1; margin: 0; font-size: 12px; }
+@media (max-width: 900px) { .grid-line, .grid-line:has(.grid-line-find) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .grid-line-count, .grid-line > .error-message { grid-column: 1 / -1; } }
+.grid-results { display: grid; gap: 4px; overflow: auto; max-height: 60vh; align-items: center; min-width: 0; }
+.grid-results-head { font-size: 12px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grid-results-y { text-align: right; max-width: 160px; }
+.grid-result { display: grid; place-items: center; min-height: 64px; aspect-ratio: 1; overflow: hidden; border: 1px solid rgb(var(--ink-rgb) / 0.15); border-radius: 6px; background: var(--deep); }
+.grid-result.is-current { border-color: var(--blue); }
+.grid-result img, .grid-result video { width: 100%; height: 100%; object-fit: contain; }
+.grid-live { max-height: 24vh; }
+.grid-check { display: flex; gap: 8px; align-items: center; margin: 0; }
+.grid-check input { width: auto; margin: 0; flex: none; }

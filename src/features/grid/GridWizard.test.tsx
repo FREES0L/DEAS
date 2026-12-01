@@ -1,0 +1,130 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { I18nProvider } from '../../i18n/I18nProvider';
+import { GridWizard } from './GridWizard';
+import type { GridBase } from '../../lib/grid';
+import type { WizardHandoff, WizardRun } from '../../lib/wizards';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true, convertFileSrc: (p: string) => `asset://${p}` }));
+
+const h3 = { name: 'MiniMaxH3/h3_turbo.safetensors', path: '/m/h3', family: 'minimax-h3' };
+const h3b = { name: 'MiniMaxH3/h3_base.safetensors', path: '/m/h3b', family: 'minimax-h3' };
+const base: GridBase = {
+  pipeline: 't2i', media: 'image', model: h3, models: [h3, h3b], positive: 'a __color__ car', negative: '', seed: 42, wildcardSeed: 7,
+  steps: 8, cfg: 1, sampler: 'euler', scheduler: 'simple', width: 1024, height: 768, loras: [],
+  samplers: ['euler', 'er_sde'], schedulers: ['simple', 'beta'], loraNames: ['MiniMaxH3/style.safetensors'],
+};
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const calls = (name: string) => vi.mocked(invoke).mock.calls.filter(([c]) => c === name).map(([, a]) => a as Record<string, any>);
+
+beforeEach(() => {
+  localStorage.clear(); localStorage.setItem('deas.locale.v1', 'en');
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const a = args as Record<string, any>;
+    if (command === 'native_grid_export') return '/out/grids/' + a.request.name;
+    if (command === 'native_wildcard_choices') return a.name === 'color' ? ['red', 'deep blue, glossy'] : [];
+    if (command === 'native_media_reveal') return undefined;
+    throw new Error(`Unexpected ${command}`);
+  });
+  // jsdom has no canvas or image decoding: a stub context and a PNG blob are enough to drive the export.
+  const ctx = { fillRect: vi.fn(), fillText: vi.fn(), drawImage: vi.fn(), measureText: (s: string) => ({ width: s.length * 8 }), set fillStyle(_: string) {}, set font(_: string) {}, set textAlign(_: string) {}, set textBaseline(_: string) {} };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (done: BlobCallback) { done(new Blob([PNG], { type: 'image/png' })); });
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, blob: async () => new Blob([PNG]) })));
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1024, height: 768, close: vi.fn() })));
+});
+afterEach(() => { cleanup(); vi.resetAllMocks(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+function harness(gridBase: GridBase | undefined = base) {
+  const sent: Omit<WizardHandoff, 'n'>[] = [];
+  let n = 10;
+  const onPrepare = vi.fn((h: Omit<WizardHandoff, 'n'>) => { sent.push(h); n++; });
+  const el = (outcome?: { n: number; error?: string; run?: WizardRun }) => <I18nProvider><GridWizard base={gridBase} onPrepare={onPrepare} handoff={n} outcome={outcome}/></I18nProvider>;
+  const view = render(el());
+  const reply = (run?: WizardRun, error?: string) => view.rerender(el({ n, ...(run ? { run } : {}), ...(error ? { error } : {}) }));
+  return { sent, onPrepare, view, reply, last: () => n };
+}
+const lineAt = (i: number) => document.querySelectorAll<HTMLElement>('[data-grid-line]')[i];
+const setValues = (i: number, text: string) => fireEvent.change(lineAt(i).querySelector('[data-grid-line-values]')!, { target: { value: text } });
+
+it('previews the Cartesian cell count, marks values Generate does not offer and keeps Run blocked until a cell can render', async () => {
+  harness();
+  expect(screen.getByText(/h3_turbo · Image · 1024×768 · 8 steps · CFG 1 · euler \/ simple · seed 42/)).toBeTruthy();
+  expect((document.querySelector('[data-grid-run]') as HTMLButtonElement).disabled).toBe(true);
+  setValues(0, 'h3_turbo, h3_base, nope');
+  expect(lineAt(0).querySelector('[data-grid-line-error]')?.textContent).toBe('“nope” is not a model Generate offers for this pipeline.');
+  fireEvent.click(document.querySelector('[data-grid-line-new]')!);
+  fireEvent.change(lineAt(1).querySelector('[data-grid-line-kind]')!, { target: { value: 'steps' } });
+  setValues(1, '4..6');
+  expect(document.querySelector('[data-grid-count]')?.textContent).toBe('9 cells: 6 to render, 0 skipped, 3 invalid');
+  expect(lineAt(1).querySelector('[data-grid-line-role]')?.textContent).toBe('Y');
+  expect((document.querySelector('[data-grid-run]') as HTMLButtonElement).disabled).toBe(false);
+});
+
+it('fills a prompt-replace line from the wildcard list named in its find text', async () => {
+  harness();
+  fireEvent.change(lineAt(0).querySelector('[data-grid-line-kind]')!, { target: { value: 'prompt' } });
+  fireEvent.change(lineAt(0).querySelector('[data-grid-line-find]')!, { target: { value: '__color__' } });
+  fireEvent.click(within(lineAt(0)).getByRole('button', { name: 'Fill from wildcard' }));
+  await waitFor(() => expect((lineAt(0).querySelector('[data-grid-line-values]') as HTMLInputElement).value).toBe('red || deep blue, glossy'));
+  expect(calls('native_wildcard_choices')[0]).toEqual({ name: 'color', offset: 0 });
+  expect(document.querySelector('[data-grid-count]')?.textContent).toBe('2 cells: 2 to render, 0 skipped, 0 invalid');
+});
+
+it('runs every cell through Generate one after the other, restores the draft, then exports cells, grid picture and HTML into one folder', async () => {
+  const h = harness();
+  setValues(0, 'h3_turbo, h3_base');
+  fireEvent.click(document.querySelector('[data-grid-run]')!);
+  expect(h.sent[0]).toMatchObject({ wizard: 'grid', source: 'grid', pipeline: 't2i', run: true, model: { path: '/m/h3' }, grid: { cell: { model: h3, seed: 42, wildcardSeed: 7, positive: 'a __color__ car' } } });
+  h.reply({ state: 'running', value: 3, max: 8 });
+  expect(document.querySelector('[data-grid-progress]')?.textContent).toBe('Cell 1 of 2: h3_turbo — Drawing… 3/8');
+  const settings = { model: h3.name, positive: 'a red car', negative: '', seed: 42, steps: 8, cfg: 1, sampler: 'euler', scheduler: 'simple', width: 1024, height: 768, loras: [] };
+  h.reply({ state: 'succeeded', picture: { path: '/out/job1/a.png', width: 1024, height: 768, seed: 42, checkpoint: h3.name, ms: 4200, settings } });
+  expect(h.sent[1]).toMatchObject({ grid: { cell: { model: h3b } }, run: true });
+  h.reply({ state: 'failed', error: 'out of memory' });
+  // The last cell settles: Generate's draft is restored before anything is saved.
+  expect(h.sent[2]).toMatchObject({ source: 'grid', grid: { restore: true } });
+  expect(h.sent[2].run).toBeUndefined();
+  h.reply({ state: 'succeeded' });
+  await waitFor(() => expect(calls('native_grid_export')).toHaveLength(1));
+  const req = calls('native_grid_export')[0].request;
+  expect(req.name).toMatch(/^grid-\d{8}-\d{4}$/);
+  expect(req.files).toEqual([{ source: '/out/job1/a.png', target: 'cells/c0.png' }]);
+  expect(req.pictures.map((p: { target: string }) => p.target)).toEqual(['grid-1.png']);
+  expect(req.texts.map((t: { target: string }) => t.target)).toEqual(['index.html', 'grid.json']);
+  const manifest = JSON.parse(req.texts[1].content);
+  expect(manifest.cells.map((c: { state: string }) => c.state)).toEqual(['done', 'failed']);
+  expect(manifest.cells[0]).toMatchObject({ file: 'cells/c0.png', ms: 4200, settings: { positive: 'a red car' } });
+  expect(manifest.cells[1].error).toBe('out of memory');
+  await waitFor(() => expect(document.querySelector('[data-grid-exported]')?.textContent).toContain('/out/grids/'));
+  expect(document.querySelector('[data-grid-cell="1"]')?.getAttribute('data-grid-cell-state')).toBe('failed');
+  fireEvent.click(document.querySelector('[data-grid-reveal]')!);
+  await waitFor(() => expect(calls('native_media_reveal')).toHaveLength(1));
+});
+
+it('stops after the current cell when asked, and stops on the first failure when continuing is off', async () => {
+  const h = harness();
+  setValues(0, 'h3_turbo, h3_base');
+  fireEvent.click(document.querySelector('[data-grid-keep-going]')!);
+  fireEvent.click(document.querySelector('[data-grid-run]')!);
+  h.reply(undefined, 'Pick a model in Generate first.');
+  expect(h.sent).toHaveLength(2);
+  expect(h.sent[1].grid).toEqual({ restore: true });
+  h.reply({ state: 'succeeded' });
+  await waitFor(() => expect(document.querySelector('[data-grid-export-error]')?.textContent).toBe('No cell was rendered, so nothing was saved.'));
+  expect(calls('native_grid_export')).toHaveLength(0);
+});
+
+it('asks for confirmation above 64 cells and says why it cannot run without a model or for music', () => {
+  harness();
+  fireEvent.change(lineAt(0).querySelector('[data-grid-line-kind]')!, { target: { value: 'seed' } });
+  setValues(0, '1..65');
+  expect((document.querySelector('[data-grid-run]') as HTMLButtonElement).disabled).toBe(true);
+  expect(document.querySelector('[data-grid-blocked]')?.textContent).toBe('65 cells: confirm the size of this grid first.');
+  fireEvent.click(within(document.querySelector('[data-grid-confirm]') as HTMLElement).getByRole('checkbox'));
+  expect((document.querySelector('[data-grid-run]') as HTMLButtonElement).disabled).toBe(false);
+  cleanup();
+  harness({ ...base, media: null, pipeline: 't2m' });
+  expect(document.querySelector('[data-grid-blocked]')?.textContent).toBe('Grids compare pictures or videos; music pipelines are not supported.');
+});

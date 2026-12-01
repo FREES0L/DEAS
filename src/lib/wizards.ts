@@ -69,7 +69,7 @@ export interface WizardPicture { name: string; path: string; src: string }
  * `mask` (masked edits with `run` only) is the *Replace what* text: Generate first masks the picture with its own SAM 3.1 text path, one mask layer per target, and starts the run only when a mask was found.
  */
 export interface WizardHandoff {
-  n: number; wizard: string; strategy: string; pipeline: 't2i' | 'i2i' | 'v2v' | 'i2v' | 't2v' | 'ref2v' | 't2m'; source: 'reference' | 'edit' | 'video' | 'movie'; edit?: 'inpaint' | 'resample';
+  n: number; wizard: string; strategy: string; pipeline: 't2i' | 'i2i' | 'v2v' | 'i2v' | 't2v' | 'ref2v' | 't2m'; source: 'reference' | 'edit' | 'video' | 'movie' | 'grid'; edit?: 'inpaint' | 'resample';
   model: { name: string; path: string }; picture?: WizardPicture; references?: WizardPicture[]; positive: string; size?: Size; /** Movie Maker without a fixed size: Generate's aspect becomes this choice (`auto` = its own first-reference rule) and keeps or takes `resolution`. */ aspect?: string; /** Movie Maker: Generate's resolution choice (`model` or a Settings → resolution name) for an `aspect` hand-over. */ resolution?: string; run?: boolean; mask?: string; denoise?: number;
   /** Masked edits: grow the SAM mask by this many pixels and set Generate's Mask blur. */
   maskGrow?: number; maskBlur?: number;
@@ -91,13 +91,18 @@ export interface WizardHandoff {
   videoRefs?: WizardVideoRef[];
   /** Movie Maker shot: this shot's LoRAs for its model (installed names, strengths); Generate's LoRA list is replaced by them. */
   loras?: { name: string; strength: number }[];
+  /**
+   * Grid wizard (`source: 'grid'`): `cell` runs Generate's current draft with this cell's overrides (Generate keeps the draft as it was
+   * before the first cell and starts every cell from it); `restore` puts that draft back and runs nothing.
+   */
+  grid?: { cell?: import('./grid').GridCellHandoff; restore?: true };
   /** Movie Maker shot in the H3 audio-reference mode: the slice of the music track given to REF2VA as an audio reference (seconds into the track). */
   audioRef?: { name: string; path: string; src: string; trimStart: number; trimEnd: number };
 }
 /** A Movie Maker scene reference as Generate's References editor holds it, plus the file name and webview URL. */
 export type WizardVideoRef = import('./movieManifest').SceneRef & { name: string; src: string };
 /** The picture a wizard's own run produced, in that job's native-held output folder. */
-export interface WizardRunPicture { path: string; width: number; height: number; seed: number; checkpoint: string; ms?: number; video?: boolean; /** A music job's audio file (width and height are 0). */ audio?: boolean }
+export interface WizardRunPicture { path: string; width: number; height: number; seed: number; checkpoint: string; ms?: number; video?: boolean; /** A music job's audio file (width and height are 0). */ audio?: boolean; /** The submitted values (the Grid wizard's per-cell record). */ settings?: import('./gridExport').GridCellSettings }
 /**
  * Progress and outcome of a wizard run. Generate owns the submission, the queue and the polling; the wizard only shows
  * what its hand-over became and can stop that one job. `job` is the native-held status, kept so Stop targets it.

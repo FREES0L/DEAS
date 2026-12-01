@@ -55,7 +55,7 @@ A wizard is a data entry in `src/wizards/builtin.json`: its input fields, whethe
 
 ## Not yet included
 
-The planned Mood, Movie Maker and Grid Generator wizards are tracked in the [plan](PLAN.md#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator).
+The planned Mood wizard and the Grid wizard's second release (stitched comparison video, saved named grids, side-by-side grid comparison) are tracked in the [plan](PLAN.md#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator).
 
 ## Movie Maker
 
@@ -146,3 +146,37 @@ The **Music** step sits below the Film step and needs a music file you choose; t
 - **Speech:** external dialogue is never layered over H3's own speech; speech in the film comes from H3 for now. If you later pass the music to H3 as an audio reference instead (planned, optional), that mode and this mix are exclusive per movie, so the music is never doubled.
 - **Missing file:** reopening a movie reports a music file that is no longer there.
 - **Needs:** the desktop app and FFmpeg (with ffprobe) on PATH.
+
+## Grid
+
+Renders many variants of one Generate draft and lays them out for comparison, like SwarmUI's Grid Generator. It works for every picture and video pipeline of Generate (Image, Image edit, Text/Image/Video/References → Video); music pipelines are not supported. Advanced mode only.
+
+**Starting point.** Every cell starts from Generate's **current draft** — model, pipeline, prompts, input media, references, LoRAs, wildcards and all settings. The Grid card shows that draft in one line; change anything in Generate (**Open Generate**) and the grid picks it up until you press **Run grid**. When the grid ends, Generate's draft is put back exactly as it was; remembered per-model drafts are not touched.
+
+**Lines.** Each line replaces one setting with a list of values. The first line is the **X** axis, the second **Y**, further lines become **pages** (one grid per combination). Up to six lines, up to 100 values each, up to 1024 cells; more than 64 cells need an explicit *Yes, render all* tick.
+
+| Setting | Values | Notes |
+|---|---|---|
+| Model | model names (the **Add…** list offers the models Generate accepts for this pipeline) | Only models of the draft's pipeline — an image model cannot be mixed with a video model. A model of **another family** starts from that model's own Steps, CFG, sampler, scheduler and size, and without the draft's LoRAs; other lines still override them. |
+| LoRA | `none`, `name`, `name:strength`, several joined with `+` | Added on top of the draft's LoRAs; a LoRA already in the draft takes the line's strength. |
+| Steps, CFG, Seed, Wildcard seed | numbers or ranges | |
+| Sampler, Scheduler | names the backend lists | |
+| Size | `1024x768` … | Must keep the model's pixel multiple (for example 32 for MiniMax H3). |
+| Prompt replace, Negative replace | the text to find, then the replacements | Every occurrence is replaced. A wildcard token such as `__outfit__` works as the text to find; **Fill from wildcard** fills the values with every choice of that list (first 100). |
+| Video seconds | numbers | Video pipelines only. |
+| Denoise | 0–1 | Image edit only. |
+
+Syntax (as in SwarmUI): separate values with commas, or with `||` when a value contains commas; numbers accept `4..8` and `1..3..0.5` ranges; a value starting with `SKIP:` stays in the grid but is not rendered.
+
+**Fair comparison.** The seed is the same for every cell (the draft's seed, even if Generate rolls seeds) unless a Seed line varies it; the wildcard seed is pinned the same way, so every cell expands `__names__` and `{a|b}` identically. Different models never produce "the same" picture from the same seed.
+
+**Running.** The preview counts cells to render, skipped (`SKIP:`) and invalid values (unknown model or LoRA, a sampler the backend lacks, an off-grid size, missing find text). **Run grid** hands one cell at a time to Generate, which runs it through its own Run path and queue — the Run Plan, admission and logs are those of a normal Generate job. Cells of one model run together so each model loads once; their places in the grid never change. **Stop grid** stops the running cell and ends the grid; *Continue with the next cell when one fails* (on by default) decides whether a failed cell ends the grid.
+
+**Result folder.** When the grid ends, every finished cell is copied (never moved) into a new folder `Output/grids/<grid name>/` (`-2`, `-3` … if the name exists; nothing is overwritten):
+
+- `cells/` — the rendered pictures or videos, one file per cell;
+- `grid-1.png`, `grid-2.png` … — one labelled grid picture per page (X labels on top, Y labels on the left; video cells show their first frame);
+- `index.html` — an offline viewer: choose which line is X and which is Y, pick the values of the other lines, change the cell size, hide labels, click a cell for its exact settings (model, seed, steps, CFG, sampler, size, LoRAs, prompts, render time). Videos play muted in the grid, with *Play / pause all* and *Restart all*;
+- `grid.json` — the same record as data.
+
+**Open folder** shows it in the file manager. A stitched comparison video of a video grid, saved named grids and side-by-side grid comparison follow in the next release.
