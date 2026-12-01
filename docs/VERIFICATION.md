@@ -1,5 +1,16 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.3.66 (published)
+
+- Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.66> (Latest, not a draft, not a prerelease), pinned with `--target` to source commit `1de7f2efa9ecaf1a0c9fc2325d39f5f6eda92175`. It rolls up 0.3.65. Built locally, unsigned, four-asset fallback set; the Windows exe is cross-compiled and not runtime-accepted on Windows; no GPU run of the new features.
+- Assets, hashed from the re-downloaded published set (`gh release download v0.3.66` → `sha256sum -c SHA256SUMS`: all OK):
+  - `deas-linux-amd64` `575c52ae1a3404bdeda6b04c101bbf3585981ac482495d3de1cc66f1841441c0`
+  - `deas.exe` `38cb250df49c5aeaeb878aa2a2a3432099547745768c73f63e3389b2457acc92`
+  - `SHA256SUMS` `4ca500bea45c1f25afd8fc6f4ebd7ee2d498a18e6f23a9b7bc9cbc234cfb7a03`
+  - `BUILD-MANIFEST.json` `6abdcbff9ab5aa00fed09b3e0a60652fc2189bdfa2daabb0100a684ed534cdac`
+- Gates: typecheck, core (280), python, vitest (2596 of 2597; `Workbench.part4` IPC-fixture timeout is a load flake, 88/88 alone), `cargo fmt --check`, clippy release and all-targets, `cargo xwin check` and `xwin clippy` all-targets, serial `cargo test --locked` (2094 passed; the two `backend::tests` shutdown-timing tests failed under full-suite load and pass in `backend::tests`, 36/36), Linux glibc floor 2.39, `ldd` clean, current `dist/assets/index-*.js` embedded in both binaries.
+- Not verified: real GPU/model runs of Preview only, 20+ LoRAs and the Hi-Res single window; Windows runtime; native WebKitGTK/WebView2 rendering; the Pony writer against a live LLM.
+
 ## Release 0.3.64 (published)
 
 - Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.64>. It is **Latest**, not a draft and not a prerelease, and is pinned with `--target` to the built source commit `b3c7815ea079d22aee3f336c4ccafebdd9231ac1`. The tag `v0.3.64` resolves to that commit on both remotes. It rolls up 0.3.63 and 0.3.64. Hosted *Release DEAS* and *Verify DEAS* are `disabled_manually`, so the assets were built locally and uploaded by hand.
