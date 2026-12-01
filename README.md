@@ -22,9 +22,9 @@ Seven languages, themed throughout. See [current status and limitations](docs/PL
 
 [Documentation](docs/README.md) · [Getting started](docs/GETTING-STARTED.md) · [News](docs/NEWS.md) · [Changelog](docs/CHANGELOG.md) · [Credits](docs/CREDITS.md)
 
-[![DEAS — Infinite Creation: a 44-second tour of Beginner and Advanced mode, Dark Wizards, every image, video and music pipeline, the one-click Backend and TVE remastering (click for the MP4 with soundtrack)](assets/deas-ad-readme.webp)](https://github.com/darksidewalker/DEAS/raw/main/assets/deas-ad-readme.mp4)
+[![DEAS — Infinite Creation: a 44-second tour of Beginner and Advanced mode, Dark Wizards, every image, video and music pipeline, the one-click Backend and TVE remastering (click to watch on YouTube with sound)](assets/deas-ad-readme.webp)](https://youtu.be/HiVhQfamCAI)
 
-*Silent preview — click it to download the [MP4 with sound](https://github.com/darksidewalker/DEAS/raw/main/assets/deas-ad-readme.mp4) (4.6 MB).*
+*Silent preview — click it to [watch on YouTube with sound](https://youtu.be/HiVhQfamCAI), or [download the MP4](https://github.com/darksidewalker/DEAS/raw/main/assets/deas-ad-readme.mp4) (4.6 MB).*
 
 ## Install and start
 
