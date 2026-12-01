@@ -45,6 +45,15 @@ pub struct GridExportRequest {
     pub files: Vec<GridFile>,
     pub texts: Vec<GridText>,
     pub pictures: Vec<GridPicture>,
+    /// Share-safe export: pictures lose their text/EXIF metadata, videos are remuxed without container metadata.
+    #[serde(default)]
+    pub clean: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GridFinishRequest {
+    pub folder: String,
+    pub texts: Vec<GridText>,
 }
 
 /// Folder-name stem: letters, digits, `.`, `_`, `-`; everything else becomes `-`; never empty, at most 60 characters.
@@ -197,6 +206,10 @@ pub fn export(
         fs::create_dir(dir.join("cells")).map_err(|_| "GRID_EXPORT_WRITE".to_string())?;
         for (f, source) in req.files.iter().zip(&sources) {
             let target = dir.join(&f.target);
+            if req.clean {
+                copy_clean(source, &target)?;
+                continue;
+            }
             let mut input = fs::File::open(source).map_err(|_| "GRID_EXPORT_SOURCE".to_string())?;
             let mut out = fs::OpenOptions::new()
                 .write(true)
@@ -220,16 +233,122 @@ pub fn export(
     Ok(dir)
 }
 
+/// A copy without generation metadata: pictures through the clean-export chunk filter, videos through a stream-copy remux.
+fn copy_clean(source: &Path, target: &Path) -> Result<(), String> {
+    let ext = source
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+        let bytes = fs::read(source).map_err(|_| "GRID_EXPORT_SOURCE".to_string())?;
+        let clean = crate::media_export::strip_picture(&ext, &bytes)
+            .map_err(|_| "GRID_EXPORT_CLEAN".to_string())?;
+        return write_new(target, &clean);
+    }
+    if ext == "gif" {
+        // GIF comment blocks are not stripped; refuse rather than claim a clean copy.
+        return Err("GRID_EXPORT_CLEAN".into());
+    }
+    if target.exists() {
+        return Err("GRID_EXPORT_WRITE".into());
+    }
+    crate::media_export::remux(source, target).map_err(|_| "GRID_EXPORT_CLEAN".to_string())
+}
+
+/// A grid folder this command family created: a direct child of `<output>/grids`.
+pub fn grid_folder(output: &Path, folder: &str) -> Result<PathBuf, String> {
+    let grids =
+        fs::canonicalize(output.join("grids")).map_err(|_| "GRID_EXPORT_FOLDER".to_string())?;
+    let dir = fs::canonicalize(folder).map_err(|_| "GRID_EXPORT_FOLDER".to_string())?;
+    if dir.parent() != Some(grids.as_path()) || !dir.is_dir() {
+        return Err("GRID_EXPORT_FOLDER".into());
+    }
+    Ok(dir)
+}
+
+/// Writes the viewer and manifest into an exported grid folder once its videos exist; never overwrites a file.
+pub fn finish(req: &GridFinishRequest, output: &Path) -> Result<(), String> {
+    let dir = grid_folder(output, &req.folder)?;
+    if req.texts.is_empty() || req.texts.len() > 8 {
+        return Err("GRID_EXPORT_LIMIT".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for t in &req.texts {
+        if !target_ok(&t.target, &TEXT_EXT, false)
+            || !seen.insert(t.target.to_ascii_lowercase())
+            || t.content.len() > MAX_TEXT
+        {
+            return Err("GRID_EXPORT_TARGET".into());
+        }
+    }
+    for t in &req.texts {
+        write_new(&dir.join(&t.target), t.content.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Which of these files still exist as regular files inside the allowed roots (metadata only; nothing is opened).
+pub fn present(files: &[String], allowed: &[PathBuf]) -> Vec<bool> {
+    let roots: Vec<PathBuf> = allowed
+        .iter()
+        .filter_map(|r| fs::canonicalize(r).ok())
+        .collect();
+    files
+        .iter()
+        .map(|f| {
+            Path::new(f).is_absolute()
+                && fs::canonicalize(f)
+                    .is_ok_and(|real| real.is_file() && roots.iter().any(|r| real.starts_with(r)))
+        })
+        .collect()
+}
+
+pub(crate) fn allowed_roots(
+    engine: &crate::install::Engine,
+) -> Result<(PathBuf, Vec<PathBuf>), String> {
+    let output = crate::media::star::output_root(engine)?;
+    let environment = engine
+        .approved_plan()
+        .map(|plan| PathBuf::from(&plan.request.storage_path));
+    let allowed = std::iter::once(output.clone()).chain(environment).collect();
+    Ok((output, allowed))
+}
+
+#[tauri::command]
+pub async fn native_grid_finish(
+    request: GridFinishRequest,
+    engine: tauri::State<'_, crate::install::Engine>,
+) -> Result<(), String> {
+    let (output, _) = allowed_roots(&engine)?;
+    let result = finish(&request, &output);
+    if let Err(code) = &result {
+        crate::logs::push(
+            crate::logs::Source::Deas,
+            &format!("ERROR: Grid wizard operation=finish failed code={code}"),
+        );
+    }
+    result
+}
+
+#[tauri::command]
+pub async fn native_grid_check(
+    files: Vec<String>,
+    engine: tauri::State<'_, crate::install::Engine>,
+) -> Result<Vec<bool>, String> {
+    if files.len() > 2 * MAX_FILES {
+        return Err("GRID_EXPORT_LIMIT".into());
+    }
+    let (_, allowed) = allowed_roots(&engine)?;
+    Ok(present(&files, &allowed))
+}
+
 #[tauri::command]
 pub async fn native_grid_export(
     request: GridExportRequest,
     engine: tauri::State<'_, crate::install::Engine>,
 ) -> Result<String, String> {
-    let output = crate::media::star::output_root(&engine)?;
-    let environment = engine
-        .approved_plan()
-        .map(|plan| PathBuf::from(&plan.request.storage_path));
-    let allowed: Vec<PathBuf> = std::iter::once(output.clone()).chain(environment).collect();
+    let (output, allowed) = allowed_roots(&engine)?;
     let files = request.files.len();
     let result = tauri::async_runtime::spawn_blocking(move || export(&request, &output, &allowed))
         .await
@@ -271,7 +390,91 @@ mod tests {
                 target: "grid-1.png".into(),
                 bytes: [PNG, b"rest"].concat(),
             }],
+            clean: false,
         }
+    }
+
+    fn png_with_text() -> Vec<u8> {
+        let chunk = |kind: &[u8], data: &[u8]| {
+            let mut c = (data.len() as u32).to_be_bytes().to_vec();
+            c.extend_from_slice(kind);
+            c.extend_from_slice(data);
+            c.extend_from_slice(&[0, 0, 0, 0]);
+            c
+        };
+        [
+            PNG.to_vec(),
+            chunk(b"IHDR", &[0; 13]),
+            chunk(b"tEXt", b"prompt\0a secret prompt"),
+            chunk(b"IDAT", b"x"),
+            chunk(b"IEND", b""),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn share_safe_export_strips_picture_metadata_and_finish_writes_the_viewer_once() {
+        let out = tempfile::tempdir().unwrap();
+        let cell = out.path().join("a.png");
+        fs::write(&cell, png_with_text()).unwrap();
+        let mut r = req(vec![(cell.to_string_lossy().into(), "cells/c0.png")]);
+        r.texts.clear();
+        r.clean = true;
+        let dir = export(&r, out.path(), &[out.path().to_path_buf()]).unwrap();
+        let copied = fs::read(dir.join("cells/c0.png")).unwrap();
+        assert!(!copied.windows(6).any(|w| w == b"secret"));
+        assert!(copied.windows(4).any(|w| w == b"IDAT"));
+        assert!(
+            fs::read(&cell).unwrap().windows(6).any(|w| w == b"secret"),
+            "the source keeps its metadata"
+        );
+        let texts = || {
+            vec![GridText {
+                target: "index.html".into(),
+                content: "<html>".into(),
+            }]
+        };
+        let folder = dir.to_string_lossy().to_string();
+        finish(
+            &GridFinishRequest {
+                folder: folder.clone(),
+                texts: texts(),
+            },
+            out.path(),
+        )
+        .unwrap();
+        assert_eq!(
+            finish(
+                &GridFinishRequest {
+                    folder: folder.clone(),
+                    texts: texts()
+                },
+                out.path()
+            )
+            .unwrap_err(),
+            "GRID_EXPORT_WRITE"
+        );
+        let root = out.path().to_string_lossy().to_string();
+        assert_eq!(
+            finish(
+                &GridFinishRequest {
+                    folder: root,
+                    texts: texts()
+                },
+                out.path()
+            )
+            .unwrap_err(),
+            "GRID_EXPORT_FOLDER"
+        );
+        let files = [
+            cell.to_string_lossy().to_string(),
+            out.path().join("gone.png").to_string_lossy().to_string(),
+            "rel.png".to_string(),
+        ];
+        assert_eq!(
+            present(&files, &[out.path().to_path_buf()]),
+            vec![true, false, false]
+        );
     }
 
     #[test]

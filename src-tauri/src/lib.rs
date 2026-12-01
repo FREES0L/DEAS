@@ -74,6 +74,8 @@ pub mod model_families;
 pub mod movie_mix;
 pub mod movie_stitch;
 pub mod grid_export;
+pub mod grid_store;
+pub mod grid_video;
 pub mod movie_store;
 pub mod music_source;
 pub mod recipe_prerequisites;

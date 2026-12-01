@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { expandRange, gridKindsFor, planGrid, runOrder, splitValues, gridFolderName, type GridBase, type GridLine } from '../src/lib/grid.ts';
-import { buildManifest, cellAt, cellFileName, exportedManifest, gridHtml, gridImageLayout, gridPages, type GridCellResult } from '../src/lib/gridExport.ts';
+import { cellSignature, expandRange, gridKindsFor, planGrid, runOrder, splitValues, gridFolderName, type GridBase, type GridLine } from '../src/lib/grid.ts';
+import { buildManifest, cellAt, cellFileName, compareAxes, compareCell, exportedManifest, gridHtml, gridImageLayout, gridPages, shareSafeManifest, videoJobs, type GridCellResult, type GridManifest } from '../src/lib/gridExport.ts';
+import { parseSavedGrid } from '../src/lib/gridSaved.ts';
 
 const h3 = { name: 'MiniMaxH3/h3_turbo.safetensors', path: '/m/h3', family: 'minimax-h3' };
 const h3b = { name: 'MiniMaxH3/h3_base.safetensors', path: '/m/h3b', family: 'minimax-h3' };
@@ -91,4 +92,76 @@ test('export: manifest with relative cell files, pages beyond X/Y, image layout 
   const html = gridHtml({ ...m, base: { ...m.base, positive: '</script><img src=x onerror=alert(1)>' } }, { xAxis: 'X' });
   assert.ok(html.includes('<script id="grid-data" type="application/json">'));
   assert.equal(html.split('</script>').length - 1, 2);
+});
+
+const done = (plan: ReturnType<typeof planGrid>, keys?: string[]) => new Map<string, GridCellResult>(plan.cells.filter(c => !keys || keys.includes(c.key)).map(c => [c.key, { key: c.key, coords: c.coords, labels: c.labels, state: 'done', file: `/out/${c.key}.mp4`, settings: { model: 'm', positive: 'secret prompt', negative: '', seed: 1, steps: 8, cfg: 1, sampler: 'euler', scheduler: 'simple', width: 1, height: 1, loras: [] }, signature: 'sig' }]));
+
+test('preset lines pick saved Generate presets by name and carry their overrides in the cell', () => {
+  const presets = [{ name: 'Cinematic', settings: { 'studio.run.cfg': 3 } }, { name: 'Fast', settings: { 'studio.run.steps': 4 } }];
+  const plan = planGrid({ ...base, presets }, [line('preset', 'cinematic || Fast || nope')]);
+  assert.deepEqual(plan.cells.map(c => c.handoff.preset?.name), ['Cinematic', 'Fast', undefined]);
+  assert.deepEqual([plan.cells[2].error, plan.cells[2].param], ['grid.value.preset', 'nope']);
+  assert.ok(gridKindsFor({ media: 'image', pipeline: 't2i' }).includes('preset'));
+});
+
+test('cell signatures change with the cell and with the draft values the grid sees, not with the cell key', () => {
+  const a = planGrid(base, [line('steps', '4, 8')]), b = planGrid(base, [line('steps', '8, 4')]);
+  assert.equal(cellSignature(base, a.cells[1]), cellSignature(base, b.cells[0]));
+  assert.notEqual(cellSignature(base, a.cells[0]), cellSignature(base, a.cells[1]));
+  assert.notEqual(cellSignature(base, a.cells[0]), cellSignature({ ...base, cfg: 2 }, a.cells[0]));
+});
+
+test('comparison videos: at most 16 places each, whole rows when X fits, 4x4 tiles otherwise, empty places kept, pages numbered', () => {
+  const vbase = { ...base, media: 'video' as const, pipeline: 't2v' };
+  const small = planGrid(vbase, [line('steps', '1..3'), line('cfg', '1, 2', undefined, 1)]);
+  const m1 = exportedManifest(buildManifest('v', vbase, small, done(small, ['0-0', '1-0', '2-1']), 'now'));
+  const j1 = videoJobs(m1);
+  assert.deepEqual(j1.map(j => [j.output, j.columns, j.rows]), [['grid-video-1.mp4', 3, 2]]);
+  assert.deepEqual(j1[0].cells.map(c => c?.file ?? null), ['cells/c0-0.mp4', 'cells/c1-0.mp4', null, null, null, 'cells/c2-1.mp4']);
+  const tall = planGrid(vbase, [line('steps', '1..5'), line('cfg', '1..5', undefined, 1), line('seed', '1, 2', undefined, 2)]);
+  const j2 = videoJobs(exportedManifest(buildManifest('v', vbase, tall, done(tall), 'now')));
+  assert.deepEqual(j2.map(j => [j.output, j.columns, j.rows]), [['grid-video-1-1.mp4', 5, 3], ['grid-video-1-2.mp4', 5, 2], ['grid-video-2-1.mp4', 5, 3], ['grid-video-2-2.mp4', 5, 2]]);
+  const wide = planGrid(vbase, [line('seed', '1..17')]);
+  const j3 = videoJobs(exportedManifest(buildManifest('v', vbase, wide, done(wide), 'now')));
+  assert.deepEqual(j3.map(j => j.columns * j.rows), [4, 4, 4, 4, 1]);
+  assert.ok(j3.every(j => j.columns * j.rows <= 16));
+});
+
+test('share-safe manifests drop prompts, LoRAs and per-cell settings but keep the axis labels', () => {
+  const plan = planGrid(base, [line('steps', '4, 8')]);
+  const m = shareSafeManifest(buildManifest('s', base, plan, done(plan), 'now'));
+  assert.equal(m.shareSafe, true);
+  assert.equal(JSON.stringify(m).includes('secret prompt'), false);
+  assert.equal(JSON.stringify(m).includes('a red car'), false);
+  assert.deepEqual(m.axes[0].values, ['4', '8']);
+  assert.equal(m.cells[0].file, '/out/0.mp4');
+});
+
+test('side-by-side comparison matches axes by kind and value label, reports missing and fixed axes', () => {
+  const a = buildManifest('a', base, planGrid(base, [line('steps', '4, 8'), line('cfg', '1, 2', undefined, 1)]), new Map(), 'now');
+  const bPlan = planGrid(base, [line('cfg', '2, 1'), line('steps', '8, 4', undefined, 1), line('seed', '5, 6', undefined, 2)]);
+  const b: GridManifest = buildManifest('b', base, bPlan, done(bPlan), 'now');
+  assert.deepEqual(compareAxes(a, b), { map: [1, 0], missing: [], fixed: ['seed'] });
+  // a: steps=8 (x1), cfg=2 (y1) -> b: cfg=2 is x0, steps=8 is y0, seed held at its first value.
+  assert.equal(compareCell(a, b, [1, 1])?.key, '0-0-0');
+  const c = buildManifest('c', base, planGrid(base, [line('sampler', 'euler')]), new Map(), 'now');
+  assert.deepEqual(compareAxes(a, c).missing, ['steps', 'cfg']);
+  assert.equal(compareCell(buildManifest('d', base, planGrid(base, [line('steps', '12')]), new Map(), 'now'), b, [0]), undefined);
+});
+
+test('saved grids parse back with their lines and options; foreign or damaged files are refused', () => {
+  const text = JSON.stringify({ format: 'deas-grid-config', version: 1, id: 'g1', name: 'Mine', lines: [{ id: 'a', kind: 'steps', values: '4..8' }, { id: 'b', kind: 'prompt', values: 'x', find: 'red' }],
+    keepGoing: false, video: { enabled: false, audio: { x: 1, y: 0 } }, shareSafe: true, createdAt: 'c', updatedAt: 'u', last: { format: 'deas-grid', version: 1, axes: [], base: {}, cells: [{ key: '0', coords: [0], labels: ['4'], state: 'done' }, { bad: true }] } });
+  const g = parseSavedGrid(text)!;
+  assert.deepEqual([g.name, g.lines.length, g.lines[1].find, g.keepGoing, g.video, g.shareSafe, g.last?.cells.length], ['Mine', 2, 'red', false, { enabled: false, audio: { x: 1, y: 0 } }, true, 1]);
+  assert.equal(parseSavedGrid('{"format":"deas-movie"}'), null);
+  assert.equal(parseSavedGrid(text.replace('"steps"', '"nonsense"')), null);
+  assert.equal(parseSavedGrid('{'), null);
+});
+
+test('the viewer lists the comparison videos of the folder', () => {
+  const plan = planGrid(base, [line('steps', '4')]);
+  const html = gridHtml({ ...buildManifest('v', base, plan, new Map(), 'now'), videos: [{ file: 'grid-video-1.mp4', page: [], part: 1, columns: 1, rows: 1, cells: ['0'] }] }, { videos: 'Comparison videos' });
+  assert.ok(html.includes('"videos":[{"file":"grid-video-1.mp4"'));
+  assert.ok(html.includes("m.videos&&m.videos.length"));
 });

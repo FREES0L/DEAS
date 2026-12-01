@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.71
+
+- **Grid wizard, release 2 (owner request: phase 2 of the grid).**
+  - **Comparison video** for video grids (*Stitch a comparison video*, on by default): every page of cells as one labelled mosaic in the export folder (`grid-video-1.mp4` …), each cell letterboxed into the same box with its X/Y values, cut to the shortest clip, at most 16 cells per video (bigger pages split into rows or 4×4 tiles), sound none or one chosen X/Y place, AV1 8-bit CRF 24 with NVENC, else SVT-AV1 or libaom. The HTML viewer lists the videos.
+  - **Saved grids**: save, reopen, save as copy and delete named grids; a saved grid remembers its last run.
+  - **Resume and re-render**: finished cells whose settings are unchanged (and whose files still exist) are reused — *Resume* renders only the missing, failed or changed cells; click cells to select them and *Re-render selected*. Every run still exports into its own folder.
+  - **Compare with** another saved grid side by side, matched by setting and value.
+  - **Generate presets** as a line: only a preset's own settings go onto the draft.
+  - **Share-safe export** (off by default): no prompts or settings in the HTML viewer and `grid.json`, cells copied without generation metadata.
+  - Fixed: after a run, editing the lines did not update the preview (the finished run's plan stayed on screen).
+
 ## 0.3.70
 
 - **Grid wizard, release 1 (owner request: a SwarmUI-style grid in Dark Wizards for any model, mixed settings, wildcards and LoRAs).** **Dark Wizards → Grid** takes Generate's current draft as the starting point and adds lines that override one setting each — model (same pipeline only), LoRA (added on top, `name:strength`, `+` to stack), steps, CFG, sampler, scheduler, seed, size, prompt or negative replace (a `__wildcard__` token can be the find text and *Fill from wildcard* lists its choices), wildcard seed, video seconds and image-edit denoise — with SwarmUI's syntax (`,` or `||`, `4..8` / `1..3..0.5` ranges, `SKIP:`). First line = X, second = Y, more lines = pages; up to 1024 cells, more than 64 need a confirmation. Every cell runs through Generate's own Run path and queue with the seed and wildcard seed pinned; a model of another family starts from its own starting settings; cells of one model run together. When the grid ends Generate's draft is restored and the finished cells are copied into a new `Output/grids/<name>/` folder with a labelled `grid-N.png` per page, an offline `index.html` viewer (switch X/Y and page values, cell size, per-cell settings, videos play in the grid) and `grid.json`. Picture and video pipelines; music is not supported; Advanced mode only. The stitched comparison video, saved named grids and grid comparison follow in release 2 (PLAN UX-22). Docs: `docs/DARK-WIZARDS.md` → *Grid*.

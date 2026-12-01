@@ -1,4 +1,4 @@
-import type { GridBase, GridKind, GridMedia, GridPlan } from './grid';
+import type { GridBase, GridKind, GridMedia, GridPlan } from './grid.ts';
 
 /** What one cell became. `file` is the job's output (absolute) until export copies it into the grid folder. */
 export type GridCellState = 'pending' | 'running' | 'done' | 'failed' | 'cancelled' | 'skipped' | 'invalid';
@@ -6,12 +6,18 @@ export interface GridCellSettings {
   model: string; positive: string; negative: string; seed: number; steps: number; cfg: number; sampler: string; scheduler: string;
   width: number; height: number; loras: { name: string; strength: number }[]; frames?: number; frameRate?: number; denoise?: number;
 }
-export interface GridCellResult { key: string; coords: number[]; labels: string[]; state: GridCellState; error?: string; file?: string; ms?: number; settings?: GridCellSettings }
+export interface GridCellResult { key: string; coords: number[]; labels: string[]; state: GridCellState; error?: string; file?: string; ms?: number; settings?: GridCellSettings; /** `cellSignature` of the render (resume reuses only equal ones). */ signature?: string; /** Reused from an earlier run instead of rendered again. */ reused?: boolean }
+/** One stitched comparison video of the export folder. */
+export interface GridVideo { file: string; page: number[]; part: number; columns: number; rows: number; cells: string[]; encoder?: string }
 export interface GridManifest {
   format: 'deas-grid'; version: 1; name: string; createdAt: string; media: GridMedia; pipeline: string;
   base: Pick<GridBase, 'positive' | 'negative' | 'seed' | 'steps' | 'cfg' | 'sampler' | 'scheduler' | 'width' | 'height' | 'loras'> & { model: string };
   axes: { kind: GridKind; find?: string; values: string[] }[];
   cells: GridCellResult[];
+  /** Stitched comparison videos written into the folder (video grids). */
+  videos?: GridVideo[];
+  /** Exported without prompts and settings; cell files without generation metadata. */
+  shareSafe?: boolean;
 }
 
 /** Relative name of a cell's file inside the grid folder (`cells/x1-y0.png`). */
@@ -75,6 +81,7 @@ th.y{text-align:right;vertical-align:middle;max-width:220px}td{padding:3px;verti
 .cell{width:var(--cell);border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#0b0c10;cursor:zoom-in;position:relative}
 .cell img,.cell video{display:block;width:100%;height:auto}.cell .state{padding:24px 8px;text-align:center;color:var(--muted);font-size:12px}
 .cell .state.failed{color:#e88}.hide-labels th{display:none}
+#videos{padding:16px 16px 0;display:grid;gap:12px}#videos h2{font-size:14px;margin:0;color:var(--accent)}#videos figure{margin:0}#videos video{max-width:100%;max-height:70vh;display:block}#videos figcaption{color:var(--muted);font-size:12px}
 #detail{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;z-index:5;padding:24px;overflow:auto}
 #detail.open{display:grid;grid-template-columns:minmax(0,3fr) minmax(260px,1fr);gap:20px}
 #detail img,#detail video{max-width:100%;max-height:90vh;justify-self:center}#detail dl{margin:0}#detail dt{color:var(--muted);margin-top:8px}#detail dd{margin:0;white-space:pre-wrap;word-break:break-word}
@@ -83,6 +90,7 @@ th.y{text-align:right;vertical-align:middle;max-width:220px}td{padding:3px;verti
 <label><span data-l="cellSize"></span><input id="size" type="range" min="96" max="1024" step="16" value="320"></label>
 <label><input id="labels" type="checkbox" checked><span data-l="showLabels"></span></label>
 <span id="videoTools" hidden><button id="play" type="button"></button> <button id="restart" type="button"></button></span></header>
+<section id="videos" hidden></section>
 <main id="main"></main>
 <div id="detail" role="dialog" aria-modal="true"></div>
 <script id="grid-data" type="application/json">${data}</script>
@@ -121,7 +129,68 @@ $('#labels').onchange=e=>$('#main').classList.toggle('hide-labels',!e.target.che
 const vids=()=>[...document.querySelectorAll('#main video')];
 $('#play').onclick=()=>{const v=vids(),p=v.some(x=>x.paused);v.forEach(x=>p?x.play():x.pause());};
 $('#restart').onclick=()=>vids().forEach(x=>{x.currentTime=0;x.play();});
+if(m.videos&&m.videos.length){const box=$('#videos');box.hidden=false;box.append(el('h2',{text:L.videos||'Comparison videos'}));
+ m.videos.forEach(v=>{const p=v.page.map((x,i)=>m.axes[i+2]?m.axes[i+2].values[x]:'').filter(Boolean).join(' · ');const vid=el('video',{src:v.file,controls:'',preload:'metadata',playsinline:''});
+  box.append(el('figure',{},gone(vid),el('figcaption',{text:[v.file,p,v.part>1||m.videos.some(o=>o!==v&&o.page.join()===v.page.join())?(L.part||'part')+' '+v.part:''].filter(Boolean).join(' · ')})));});}
 render();})();
 </script></body></html>
 `;
+}
+
+/** The manifest without prompts and generation settings (share-safe export); axis labels the user chose stay. */
+export function shareSafeManifest(m: GridManifest): GridManifest {
+  return { ...m, shareSafe: true, base: { ...m.base, positive: '', negative: '', loras: [] }, cells: m.cells.map(({ settings: _settings, signature: _signature, ...c }) => c) };
+}
+
+export const GRID_VIDEO_CELLS = 16;
+export interface GridVideoJob { output: string; page: number[]; part: number; columns: number; rows: number; cells: (GridCellResult | null)[]; places: { x: number; y: number }[] }
+/**
+ * Comparison videos of a video grid: one per page, split into tiles of at most 16 places (owner decision) — whole rows when the
+ * X axis has at most 16 values, otherwise 4×4 tiles. Places without a finished cell stay in the layout as empty, labelled boxes.
+ */
+export function videoJobs(m: GridManifest): GridVideoJob[] {
+  const columns = Math.max(1, m.axes[0]?.values.length ?? 1), rows = Math.max(1, m.axes[1]?.values.length ?? 1);
+  const tileColumns = columns <= GRID_VIDEO_CELLS ? columns : 4;
+  const tileRows = Math.max(1, Math.min(rows, Math.floor(GRID_VIDEO_CELLS / tileColumns)));
+  const jobs: GridVideoJob[] = [];
+  gridPages(m).forEach((page, pageIndex) => {
+    let part = 0;
+    for (let y0 = 0; y0 < rows; y0 += tileRows) for (let x0 = 0; x0 < columns; x0 += tileColumns) {
+      const w = Math.min(tileColumns, columns - x0), h = Math.min(tileRows, rows - y0);
+      const places: { x: number; y: number }[] = [];
+      for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) places.push({ x, y });
+      const cells = places.map(({ x, y }) => { const c = cellAt(m, x, y, page); return c?.state === 'done' && c.file ? c : null; });
+      if (!cells.some(Boolean)) continue;
+      part++;
+      jobs.push({ output: '', page, part, columns: w, rows: h, cells, places });
+    }
+    const mine = jobs.filter(j => j.page === page);
+    for (const j of mine) j.output = `grid-video-${pageIndex + 1}${mine.length > 1 ? `-${j.part}` : ''}.mp4`;
+  });
+  return jobs;
+}
+
+/** Label of a place in a comparison video: its X and Y values. */
+export const placeLabel = (m: GridManifest, x: number, y: number) => [m.axes[0]?.values[x], m.axes[1]?.values[y]].filter(v => v !== undefined && v !== '').join(' · ');
+
+/**
+ * Side-by-side comparison: the other grid's cell for this grid's cell, matched by axis (kind and find text) and value label.
+ * An axis of this grid the other one lacks makes the comparison partial (`missing`); an axis only the other grid has is held at
+ * its first value (`fixed`).
+ */
+export function compareAxes(a: Pick<GridManifest, 'axes'>, b: Pick<GridManifest, 'axes'>) {
+  const same = (x: GridManifest['axes'][number], y: GridManifest['axes'][number]) => x.kind === y.kind && (x.find ?? '') === (y.find ?? '');
+  const map = a.axes.map(x => b.axes.findIndex(y => same(x, y)));
+  return { map, missing: a.axes.filter((_, i) => map[i] < 0).map(x => x.kind), fixed: b.axes.filter((y, j) => !map.includes(j)).map(y => y.kind) };
+}
+export function compareCell(a: GridManifest, b: GridManifest, coords: number[]): GridCellResult | undefined {
+  const { map } = compareAxes(a, b);
+  const target = b.axes.map(() => 0);
+  for (let i = 0; i < a.axes.length; i++) {
+    const j = map[i]; if (j < 0) continue;
+    const k = b.axes[j].values.indexOf(a.axes[i].values[coords[i]] ?? '');
+    if (k < 0) return undefined;
+    target[j] = k;
+  }
+  return b.cells.find(c => c.coords.every((v, i) => v === target[i]));
 }

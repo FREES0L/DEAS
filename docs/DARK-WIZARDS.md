@@ -55,7 +55,7 @@ A wizard is a data entry in `src/wizards/builtin.json`: its input fields, whethe
 
 ## Not yet included
 
-The planned Mood wizard and the Grid wizard's second release (stitched comparison video, saved named grids, side-by-side grid comparison) are tracked in the [plan](PLAN.md#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator).
+The planned Mood wizard is tracked in the [plan](PLAN.md#ux-22--dark-wizards-tab--replace-priority-1-movie-maker-mood-grid-generator).
 
 ## Movie Maker
 
@@ -159,6 +159,7 @@ Renders many variants of one Generate draft and lays them out for comparison, li
 |---|---|---|
 | Model | model names (the **Add…** list offers the models Generate accepts for this pipeline) | Only models of the draft's pipeline — an image model cannot be mixed with a video model. A model of **another family** starts from that model's own Steps, CFG, sampler, scheduler and size, and without the draft's LoRAs; other lines still override them. |
 | LoRA | `none`, `name`, `name:strength`, several joined with `+` | Added on top of the draft's LoRAs; a LoRA already in the draft takes the line's strength. |
+| Generate preset | names of saved presets (**Add…** lists them) | Only the settings the preset stores go onto the draft, before the model and the other lines; a preset's model and pipeline are ignored. A preset with settings this version does not know is refused, as in the Presets dock. |
 | Steps, CFG, Seed, Wildcard seed | numbers or ranges | |
 | Sampler, Scheduler | names the backend lists | |
 | Size | `1024x768` … | Must keep the model's pixel multiple (for example 32 for MiniMax H3). |
@@ -176,7 +177,16 @@ Syntax (as in SwarmUI): separate values with commas, or with `||` when a value c
 
 - `cells/` — the rendered pictures or videos, one file per cell;
 - `grid-1.png`, `grid-2.png` … — one labelled grid picture per page (X labels on top, Y labels on the left; video cells show their first frame);
-- `index.html` — an offline viewer: choose which line is X and which is Y, pick the values of the other lines, change the cell size, hide labels, click a cell for its exact settings (model, seed, steps, CFG, sampler, size, LoRAs, prompts, render time). Videos play muted in the grid, with *Play / pause all* and *Restart all*;
+- `grid-video-1.mp4` … — video grids only, with **Stitch a comparison video** on (the default): every cell of a page in one labelled mosaic, each cell letterboxed into the same box and labelled with its X/Y values, **cut to the shortest clip**, at most **16 cells per video** (larger pages are split into whole rows, or 4×4 tiles when X has more than 16 values: `grid-video-1-1.mp4`, `grid-video-1-2.mp4` …; places without a finished cell stay as labelled empty boxes). **Sound** is *None* or the cell at one X/Y place. Encoded as **AV1 8-bit, CRF/CQ 24** with NVIDIA NVENC when available, else SVT-AV1 or libaom (needs FFmpeg on PATH; a failed video is reported and does not stop the export);
+- `index.html` — an offline viewer: choose which line is X and which is Y, pick the values of the other lines, change the cell size, hide labels, click a cell for its exact settings (model, seed, steps, CFG, sampler, size, LoRAs, prompts, render time). Videos play muted in the grid, with *Play / pause all* and *Restart all*; the comparison videos are listed on top;
 - `grid.json` — the same record as data.
 
-**Open folder** shows it in the file manager. A stitched comparison video of a video grid, saved named grids and side-by-side grid comparison follow in the next release.
+**Share-safe export: leave out prompts and settings** (off by default) keeps prompts, LoRAs and per-cell settings out of `index.html` and `grid.json`, and copies the cells without their embedded generation metadata (pictures lose text/EXIF chunks, videos are remuxed without container metadata). The axis labels stay as you wrote them — a prompt-replace line still shows its values.
+
+**Open folder** shows it in the file manager.
+
+**Saved grids.** **Save grid** stores the name, lines and options under the app data folder (`grids/`); after that, every run updates the saved grid with its results — which cells finished, their files (the copies in the export folder) and the export folder. Pick a saved grid in **Saved grids** to reopen it; **Save as copy** duplicates it; **Delete** (after confirming) removes only the saved configuration, never rendered cells or export folders.
+
+**Resume and re-render.** Every finished cell carries a signature of what was rendered: the pipeline, the draft's model, steps, CFG, sampler, scheduler, size, seconds/denoise and the cell's own values, prompts, seed and LoRAs. When the current lines and draft produce cells with the same signature as finished ones of the last run (or of the reopened saved grid) and their files still exist, the preview says *N already rendered* and **Resume: render N missing** renders only the rest (failed, stopped, new or changed cells); the reused cells are copied into the new export folder like the others. After a run, click cells to select them; **Re-render selected** renders just those again (the rest is reused where possible). Every run exports into its own new folder, so earlier results are never overwritten. Draft parts the grid does not see — input media, references, post-processing — are not part of the signature: change those and use **Run grid** for a full render.
+
+**Compare with.** Pick another saved grid with results: its cells appear beside this grid's at the same places, matched by setting and value label (axis order does not matter). A setting only this grid has makes the comparison partial; a setting only the other grid has is held at its first value — both are named under the picker.

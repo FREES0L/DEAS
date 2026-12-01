@@ -102,6 +102,7 @@ import { dialectOf, labelCharacters, nativeTarget } from '../../lib/forge';
 import { chatRenderSize, type ChatRenderOutcome, type ChatRenderRequest, type ChatStudio } from '../../lib/chat';
 import type { WizardHandoff, WizardRun } from '../../lib/wizards';
 import type { GridBase } from '../../lib/grid';
+import { merge as mergeSetting } from '../../lib/presetSettings';
 import { jobOutputPath } from '../../lib/wizards';
 import { PresetPanel } from '../presets/PresetPanel';
 import { WildcardPanel } from '../wildcards/WildcardPanel';
@@ -1940,7 +1941,10 @@ const promptTools=forgeContext&&<>
   const held=gridHeld.current;
   const m=allModels.find(x=>x.path===cell.model.path)??allModels.find(x=>x.name===cell.model.name);
   if(!m||pipeBlocked(m)){fail('wizards.handoff.model');return;}
-  if(!applyStudioSettings(held.settings)){fail('grid.run.restore');return;}
+  // A preset line: only the keys that preset stores go onto the held draft (model and pipeline stay the grid's).
+  const start=cell.preset?Object.fromEntries(Object.entries(held.settings).map(([key,value])=>[key,Object.hasOwn(cell.preset!.settings,key)&&!['studio.run.checkpoint','studio.run.pipeline','studio.run.brush'].includes(key)?mergeSetting(value,cell.preset!.settings[key]):value])):held.settings;
+  if(cell.preset&&Object.keys(cell.preset.settings).some(key=>!['studio.run.checkpoint','studio.run.pipeline','studio.run.brush'].includes(key)&&!Object.hasOwn(held.settings,key))){fail('grid.run.preset');return;}
+  if(!applyStudioSettings(start)){fail(cell.preset?'grid.run.preset':'grid.run.restore');return;}
   setHistoryDraft(null);setBrowsed(null);setSelectedJob('');
   setCheckpoint(m.name);setModelIdentity(identity(m));
   if(familyOf(m)!==familyOf(held.model))startingSettings(m);

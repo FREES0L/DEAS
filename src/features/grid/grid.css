@@ -18,3 +18,12 @@
 .grid-live { max-height: 24vh; }
 .grid-check { display: flex; gap: 8px; align-items: center; margin: 0; }
 .grid-check input { width: auto; margin: 0; flex: none; }
+.grid-saved { align-items: end; }
+.grid-saved > .forge-field { flex: 1 1 260px; min-width: 0; }
+.grid-saved select, .grid-wizard [data-grid-compare] select { max-width: 100%; }
+button.grid-result { padding: 0; cursor: pointer; font: inherit; color: inherit; }
+.grid-result.is-selected { outline: 2px solid var(--blue); outline-offset: -2px; }
+.grid-compare { display: grid; gap: 12px; min-width: 0; }
+.grid-compare.is-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 900px) { .grid-compare.is-pair { grid-template-columns: minmax(0, 1fr); } }
+.grid-compare-side { display: grid; gap: 6px; min-width: 0; align-content: start; }

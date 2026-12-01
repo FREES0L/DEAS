@@ -16,15 +16,26 @@ const base: GridBase = {
   samplers: ['euler', 'er_sde'], schedulers: ['simple', 'beta'], loraNames: ['MiniMaxH3/style.safetensors'],
 };
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+let presets: { name: string; settings: Record<string, unknown> }[] = [];
+let store = new Map<string, any>();
 const calls = (name: string) => vi.mocked(invoke).mock.calls.filter(([c]) => c === name).map(([, a]) => a as Record<string, any>);
 
 beforeEach(() => {
   localStorage.clear(); localStorage.setItem('deas.locale.v1', 'en');
+  presets = []; store = new Map();
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.open = false; } });
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const a = args as Record<string, any>;
     if (command === 'native_grid_export') return '/out/grids/' + a.request.name;
+    if (command === 'native_grid_finish' || command === 'native_media_reveal' || command === 'native_grid_delete') return undefined;
+    if (command === 'native_grid_video') return { path: '/out/grids/x/' + a.request.output, encoder: 'av1_nvenc', labels: true, width: 1, height: 1 };
+    if (command === 'native_grid_check') return a.files.map((f: string) => !f.includes('gone'));
     if (command === 'native_wildcard_choices') return a.name === 'color' ? ['red', 'deep blue, glossy'] : [];
-    if (command === 'native_media_reveal') return undefined;
+    if (command === 'native_presets_read') return presets;
+    if (command === 'native_grid_list') return { grids: [...store.values()].map(g => ({ id: g.id, name: g.name, cells: g.last?.cells.length ?? 0, done: g.last?.cells.filter((c: { state: string }) => c.state === 'done').length ?? 0, updated: 1 })), damaged: 0 };
+    if (command === 'native_grid_save') { const g = JSON.parse(a.grid); store.set(g.id, g); return g.id; }
+    if (command === 'native_grid_open') return JSON.stringify(store.get(a.id));
     throw new Error(`Unexpected ${command}`);
   });
   // jsdom has no canvas or image decoding: a stub context and a PNG blob are enough to drive the export.
@@ -92,10 +103,17 @@ it('runs every cell through Generate one after the other, restores the draft, th
   expect(req.name).toMatch(/^grid-\d{8}-\d{4}$/);
   expect(req.files).toEqual([{ source: '/out/job1/a.png', target: 'cells/c0.png' }]);
   expect(req.pictures.map((p: { target: string }) => p.target)).toEqual(['grid-1.png']);
-  expect(req.texts.map((t: { target: string }) => t.target)).toEqual(['index.html', 'grid.json']);
-  const manifest = JSON.parse(req.texts[1].content);
+  expect(req.texts).toEqual([]);
+  expect(req.clean).toBe(false);
+  await waitFor(() => expect(calls('native_grid_finish')).toHaveLength(1));
+  const finish = calls('native_grid_finish')[0].request;
+  expect(finish.folder).toBe('/out/grids/' + req.name);
+  expect(finish.texts.map((t: { target: string }) => t.target)).toEqual(['index.html', 'grid.json']);
+  const manifest = JSON.parse(finish.texts[1].content);
   expect(manifest.cells.map((c: { state: string }) => c.state)).toEqual(['done', 'failed']);
   expect(manifest.cells[0]).toMatchObject({ file: 'cells/c0.png', ms: 4200, settings: { positive: 'a red car' } });
+  expect(manifest.videos).toBeUndefined();
+  expect(calls('native_grid_video')).toHaveLength(0);
   expect(manifest.cells[1].error).toBe('out of memory');
   await waitFor(() => expect(document.querySelector('[data-grid-exported]')?.textContent).toContain('/out/grids/'));
   expect(document.querySelector('[data-grid-cell="1"]')?.getAttribute('data-grid-cell-state')).toBe('failed');
@@ -127,4 +145,106 @@ it('asks for confirmation above 64 cells and says why it cannot run without a mo
   cleanup();
   harness({ ...base, media: null, pipeline: 't2m' });
   expect(document.querySelector('[data-grid-blocked]')?.textContent).toBe('Grids compare pictures or videos; music pipelines are not supported.');
+});
+
+const settings = (positive: string) => ({ model: h3.name, positive, negative: '', seed: 42, steps: 8, cfg: 1, sampler: 'euler', scheduler: 'simple', width: 1024, height: 768, loras: [] });
+async function runTwoCells(h: ReturnType<typeof harness>, files: [string, string], states: ['succeeded' | 'failed', 'succeeded' | 'failed'] = ['succeeded', 'succeeded'], video = false) {
+  for (const [i, file] of files.entries()) {
+    h.reply(states[i] === 'succeeded' ? { state: 'succeeded', picture: { path: file, width: 1024, height: 768, seed: 42, checkpoint: h3.name, settings: settings('p'), ...(video ? { video: true } : {}) } } : { state: 'failed', error: 'boom' });
+  }
+  h.reply({ state: 'succeeded' });
+}
+
+it('video grids stitch a comparison video into the folder with the chosen sound, and the viewer lists it; share-safe drops settings and asks for clean copies', async () => {
+  const h = harness({ ...base, media: 'video', pipeline: 't2v', seconds: 5 });
+  setValues(0, 'h3_turbo, h3_base');
+  fireEvent.click(document.querySelector('[data-grid-share-safe]')!);
+  expect((document.querySelector('[data-grid-video]') as HTMLInputElement).checked).toBe(true);
+  fireEvent.change(document.querySelector('[data-grid-video-audio]')!, { target: { value: '1-0' } });
+  fireEvent.click(document.querySelector('[data-grid-run]')!);
+  await runTwoCells(h, ['/out/j1/a.mp4', '/out/j2/b.mp4'], ['succeeded', 'succeeded'], true);
+  await waitFor(() => expect(calls('native_grid_finish')).toHaveLength(1));
+  expect(calls('native_grid_export')[0].request.clean).toBe(true);
+  const v = calls('native_grid_video')[0].request;
+  expect(v).toMatchObject({ output: 'grid-video-1.mp4', columns: 2, rows: 1, audio: 1, cells: [{ file: 'cells/c0.mp4', label: 'h3_turbo' }, { file: 'cells/c1.mp4', label: 'h3_base' }] });
+  const manifest = JSON.parse(calls('native_grid_finish')[0].request.texts[1].content);
+  expect(manifest.shareSafe).toBe(true);
+  expect(manifest.videos).toEqual([{ file: 'grid-video-1.mp4', page: [], part: 1, columns: 2, rows: 1, cells: ['0', '1'], encoder: 'av1_nvenc' }]);
+  expect(JSON.stringify(manifest)).not.toContain('a __color__ car');
+  expect(manifest.cells[0].settings).toBeUndefined();
+  await waitFor(() => expect(document.querySelector('[data-grid-videos]')?.textContent).toBe('1 comparison video(s) saved in the folder.'));
+});
+
+it('Resume reuses finished cells whose files still exist and renders only the rest; selected cells render again', async () => {
+  const h = harness();
+  setValues(0, 'h3_turbo, h3_base');
+  fireEvent.click(document.querySelector('[data-grid-run]')!);
+  await runTwoCells(h, ['/out/j1/a.png', '/out/j2/b.png'], ['succeeded', 'failed']);
+  await waitFor(() => expect(calls('native_grid_finish')).toHaveLength(1));
+  // A seed line: seed 42 is the draft's seed, so those cells match the first run; the finished one is reused, the failed one and the seed-7 cells render.
+  fireEvent.click(document.querySelector('[data-grid-line-new]')!);
+  fireEvent.change(lineAt(1).querySelector('[data-grid-line-kind]')!, { target: { value: 'seed' } });
+  setValues(1, '42, 7');
+  expect(document.querySelector('[data-grid-count]')?.textContent).toContain('1 already rendered');
+  fireEvent.click(document.querySelector('[data-grid-resume]')!);
+  await waitFor(() => expect(h.sent.length).toBe(4));
+  expect(calls('native_grid_check').at(-1)).toEqual({ files: ['/out/grids/' + calls('native_grid_export')[0].request.name + '/cells/c0.png'] });
+  // Cells of one model run together: h3_turbo at seed 7, then h3_base at 42 (failed before) and 7.
+  expect(h.sent[3]).toMatchObject({ grid: { cell: { model: h3, seed: 7 } } });
+  expect(document.querySelector('[data-grid-cell="0-0"]')?.getAttribute('data-grid-cell-state')).toBe('done');
+  h.reply({ state: 'succeeded', picture: { path: '/out/j3/b.png', width: 1, height: 1, seed: 42, checkpoint: h3b.name, settings: settings('p') } });
+  h.reply({ state: 'succeeded', picture: { path: '/out/j4/c.png', width: 1, height: 1, seed: 42, checkpoint: h3.name, settings: settings('p') } });
+  h.reply({ state: 'succeeded', picture: { path: '/out/j5/d.png', width: 1, height: 1, seed: 42, checkpoint: h3b.name, settings: settings('p') } });
+  expect(h.sent.at(-1)?.grid).toEqual({ restore: true });
+  h.reply({ state: 'succeeded' });
+  await waitFor(() => expect(calls('native_grid_export')).toHaveLength(2));
+  const files = calls('native_grid_export')[1].request.files.map((f: { source: string }) => f.source);
+  expect(files[0]).toMatch(/cells\/c0\.png$/);
+  // Select one finished cell and render only that one again.
+  await waitFor(() => expect(document.querySelector('button[data-grid-cell="1-0"]')).toBeTruthy());
+  fireEvent.click(document.querySelector('button[data-grid-cell="1-0"]')!);
+  fireEvent.click(screen.getByRole('button', { name: 'Re-render selected (1)' }));
+  await waitFor(() => expect(h.sent.at(-1)).toMatchObject({ run: true, grid: { cell: { model: h3b } } }));
+  expect(h.sent.filter(x => x.run).length).toBe(6);
+});
+
+it('saves a grid with its lines and last run, reopens it, deletes it after confirming, and compares two saved grids side by side', async () => {
+  const h = harness();
+  fireEvent.change(document.querySelector('[data-grid-name]')!, { target: { value: 'Models A' } });
+  setValues(0, 'h3_turbo, h3_base');
+  fireEvent.click(document.querySelector('[data-grid-save]')!);
+  await waitFor(() => expect(store.size).toBe(1));
+  const [first] = [...store.values()];
+  expect(first).toMatchObject({ format: 'deas-grid-config', version: 1, name: 'Models A', lines: [{ kind: 'model', values: 'h3_turbo, h3_base' }], keepGoing: true, video: { enabled: true, audio: 'none' }, shareSafe: false });
+  fireEvent.click(document.querySelector('[data-grid-run]')!);
+  await runTwoCells(h, ['/out/j1/a.png', '/out/j2/b.png']);
+  await waitFor(() => expect(store.get(first.id).last?.cells.filter((c: { state: string }) => c.state === 'done')).toHaveLength(2));
+  expect(store.get(first.id).last.folder).toMatch(/^\/out\/grids\//);
+  // A copy with the same last run, then switch back and compare against the copy.
+  fireEvent.click(document.querySelector('[data-grid-save-copy]')!);
+  await waitFor(() => expect(store.size).toBe(2));
+  const copy = [...store.values()].find(g => g.id !== first.id)!;
+  await waitFor(() => expect((document.querySelector('[data-grid-saved-pick]') as HTMLSelectElement).value).toBe(copy.id));
+  fireEvent.change(document.querySelector('[data-grid-saved-pick]')!, { target: { value: first.id } });
+  await waitFor(() => expect(document.querySelector('[data-grid-saved-note]')?.textContent).toBe('Saved grid opened; 2 finished cells can be reused.'));
+  expect((lineAt(0).querySelector('[data-grid-line-values]') as HTMLInputElement).value).toBe('h3_turbo, h3_base');
+  await waitFor(() => expect(document.querySelector('[data-grid-compare-pick]')).toBeTruthy());
+  fireEvent.change(document.querySelector('[data-grid-compare-pick]')!, { target: { value: copy.id } });
+  await waitFor(() => expect(document.querySelector('[data-grid-compare-side]')).toBeTruthy());
+  expect(document.querySelector('[data-grid-cell="compare-1"] img')?.getAttribute('src')).toMatch(/cells\/c1\.png$/);
+  fireEvent.click(document.querySelector('[data-grid-delete]')!);
+  await waitFor(() => expect(document.querySelector('[data-confirm-dialog]')).toBeTruthy());
+  fireEvent.click(document.querySelector('[data-confirm-dialog]')!);
+  await waitFor(() => expect(calls('native_grid_delete')).toEqual([{ id: first.id }]));
+});
+
+it('a preset line hands the preset\'s overrides over with each cell', () => {
+  presets = [{ name: 'Fast', settings: { 'studio.run.steps': 4 } }];
+  const h = harness();
+  return waitFor(() => expect(calls('native_presets_read')).toHaveLength(1)).then(() => {
+    fireEvent.change(lineAt(0).querySelector('[data-grid-line-kind]')!, { target: { value: 'preset' } });
+    setValues(0, 'Fast');
+    fireEvent.click(document.querySelector('[data-grid-run]')!);
+    expect(h.sent[0].grid?.cell?.preset).toEqual({ name: 'Fast', settings: { 'studio.run.steps': 4 } });
+  });
 });

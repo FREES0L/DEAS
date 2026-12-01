@@ -1,4 +1,4 @@
 [[permission]]
 identifier = "allow-native-grids"
-description = "Export a Grid wizard result: copy finished cell files from the Output folder or the owned environment into a fresh Output/grids/<name> folder and write its HTML viewer, manifest and PNG grid pictures there; never overwrites, moves or deletes a source, submits no job."
-commands.allow = ["native_grid_export"]
+description = "Grid wizard: export a result (copy finished cell files from the Output folder or the owned environment into a fresh Output/grids/<name> folder, optionally without metadata, and write its HTML viewer, manifest and PNG grid pictures), stitch AV1 comparison videos from that folder's cells into the same folder, check which result files still exist, and list, open, save and delete saved grid configurations in the app-data grids folder; never overwrites, moves or deletes a rendered file, submits no job."
+commands.allow = ["native_grid_export", "native_grid_finish", "native_grid_check", "native_grid_video", "native_grid_list", "native_grid_open", "native_grid_save", "native_grid_delete"]

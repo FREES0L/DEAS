@@ -7,8 +7,8 @@ import families from '../families/builtin.json' with { type: 'json' };
  */
 
 export type GridMedia = 'image' | 'video';
-export type GridKind = 'model' | 'lora' | 'steps' | 'cfg' | 'sampler' | 'scheduler' | 'seed' | 'size' | 'prompt' | 'negative' | 'wildcardSeed' | 'seconds' | 'denoise';
-export const gridKinds: readonly GridKind[] = ['model', 'lora', 'steps', 'cfg', 'sampler', 'scheduler', 'seed', 'size', 'prompt', 'negative', 'wildcardSeed', 'seconds', 'denoise'];
+export type GridKind = 'model' | 'lora' | 'preset' | 'steps' | 'cfg' | 'sampler' | 'scheduler' | 'seed' | 'size' | 'prompt' | 'negative' | 'wildcardSeed' | 'seconds' | 'denoise';
+export const gridKinds: readonly GridKind[] = ['model', 'lora', 'preset', 'steps', 'cfg', 'sampler', 'scheduler', 'seed', 'size', 'prompt', 'negative', 'wildcardSeed', 'seconds', 'denoise'];
 /** Kinds whose values are numbers and accept `a..b` / `a..b..step` ranges. */
 const numeric = new Set<GridKind>(['steps', 'cfg', 'seed', 'wildcardSeed', 'seconds', 'denoise']);
 export const GRID_MAX_LINES = 6;
@@ -20,6 +20,8 @@ export const GRID_MAX_SEED = Number.MAX_SAFE_INTEGER;
 
 export interface GridModel { name: string; path: string; family?: string | null }
 export interface GridLora { name: string; strength: number }
+/** A Generate preset: the overrides it stores (see lib/presetSettings). */
+export interface GridPreset { name: string; settings: Record<string, unknown> }
 /** Generate's current draft as the grid sees it: every cell starts from these values. */
 export interface GridBase {
   pipeline: string;
@@ -40,6 +42,8 @@ export interface GridBase {
   loraNames: string[];
   /** Why Generate cannot take a grid right now (empty when it can). */
   blocked?: string;
+  /** Generate presets (the wizard reads them; Generate does not report them). */
+  presets?: GridPreset[];
 }
 export interface GridLine { id: string; kind: GridKind; values: string; /** `prompt` / `negative`: the text each value replaces. */ find?: string }
 
@@ -47,7 +51,7 @@ export interface GridLine { id: string; kind: GridKind; values: string; /** `pro
 export interface GridValue { raw: string; label: string; skip: boolean; error?: string; param?: string; set: GridOverride }
 /** What a value (or a whole cell) changes in Generate's draft. Unset fields keep the base value. */
 export interface GridOverride {
-  model?: GridModel; loras?: GridLora[]; steps?: number; cfg?: number; sampler?: string; scheduler?: string;
+  model?: GridModel; loras?: GridLora[]; preset?: GridPreset; steps?: number; cfg?: number; sampler?: string; scheduler?: string;
   seed?: number; width?: number; height?: number; positive?: [string, string][]; negative?: [string, string][];
   wildcardSeed?: number; seconds?: number; denoise?: number;
 }
@@ -62,6 +66,8 @@ export interface GridCell {
 }
 export interface GridCellHandoff {
   model: GridModel; loras: GridLora[]; positive: string; negative: string; seed: number;
+  /** Applied on the draft before the model and the other overrides: only the keys the preset stores. */
+  preset?: GridPreset;
   steps?: number; cfg?: number; sampler?: string; scheduler?: string; width?: number; height?: number;
   /** Pinned like the seed, so every cell expands the wildcards the same way unless a line varies it. */
   wildcardSeed: number; seconds?: number; denoise?: number;
@@ -138,6 +144,10 @@ function parseValue(kind: GridKind, raw: string, line: GridLine, base: GridBase)
     case 'lora': {
       const r = parseLoras(text, base);
       return r.loras ? ok({ loras: r.loras }, r.loras.length ? r.loras.map(l => `${short(l.name)}${l.strength !== 1 ? `:${l.strength}` : ''}`).join(' + ') : 'none') : bad(raw, label, skip, r.error!, r.param);
+    }
+    case 'preset': {
+      const found = (base.presets ?? []).find(x => x.name === text) ?? (base.presets ?? []).find(x => x.name.toLowerCase() === text.toLowerCase());
+      return found ? ok({ preset: found }, found.name) : bad(raw, label, skip, 'grid.value.preset', text);
     }
     case 'steps': { const n = num(text); return Number.isInteger(n) && n >= 1 && n <= 150 ? ok({ steps: n }) : bad(raw, label, skip, 'grid.value.steps'); }
     case 'cfg': { const n = num(text); return n >= 0 && n <= 30 ? ok({ cfg: n }) : bad(raw, label, skip, 'grid.value.cfg'); }
@@ -222,6 +232,7 @@ export function planGrid(base: GridBase, lines: GridLine[]): GridPlan {
       model, loras: mergeLoras(otherFamily ? [] : base.loras, set.loras),
       positive: replaceAll(base.positive, set.positive), negative: replaceAll(base.negative, set.negative),
       seed: set.seed ?? base.seed,
+      ...(set.preset ? { preset: set.preset } : {}),
       ...(set.steps !== undefined ? { steps: set.steps } : {}), ...(set.cfg !== undefined ? { cfg: set.cfg } : {}),
       ...(set.sampler !== undefined ? { sampler: set.sampler } : {}), ...(set.scheduler !== undefined ? { scheduler: set.scheduler } : {}),
       ...(width !== undefined && height !== undefined ? { width, height } : {}),
@@ -247,3 +258,13 @@ export const newLine = (kind: GridKind, n: number, values = ''): GridLine => ({ 
 
 /** File-name-safe stem for a grid's export folder. */
 export const gridFolderName = (name: string) => (name.normalize('NFKD').replace(/[^\w.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60) || 'grid');
+
+/**
+ * What makes two renders of a cell the same: the pipeline, the draft values the grid knows and the cell's hand-over. A finished
+ * cell of an earlier run is reused only when its signature is equal (and its file still exists). Draft parts the grid does not see
+ * (input media, references, post-processing) are not part of it.
+ */
+export function cellSignature(base: GridBase, cell: GridCell): string {
+  const { model, steps, cfg, sampler, scheduler, width, height, seconds, denoise, pipeline, media } = base;
+  return JSON.stringify({ v: 1, pipeline, media, base: { model: model?.path || model?.name, steps, cfg, sampler, scheduler, width, height, seconds, denoise }, cell: cell.handoff });
+}

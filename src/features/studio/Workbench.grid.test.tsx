@@ -59,3 +59,25 @@ test('the Grid wizard is refused in Beginner mode', async () => {
   await waitFor(() => expect(applied).toHaveBeenCalledWith(1, 'The Grid wizard needs Advanced mode.'));
   expect(runWorkbenchJob).not.toHaveBeenCalled();
 });
+
+test('a preset cell puts only that preset\'s keys on the held draft; a preset with unknown keys is refused before running', async () => {
+  vi.mocked(runWorkbenchJob).mockResolvedValue(heldJob('grid-p', 'running'));
+  vi.mocked(scanModels).mockResolvedValue(scanned);
+  localStorage.setItem('deas.pref.studio.run.positive', '"a red car"');
+  localStorage.setItem('deas.pref.studio.run.steps', '20');
+  localStorage.setItem('deas.pref.studio.run.cfg', '6');
+  const applied = vi.fn(), bases: GridBase[] = [];
+  const props = { endpoint: evidence.baseUrl, roots: { models: '/m' }, onWizardApplied: applied, onGridBase: (b: GridBase) => bases.push(b) };
+  const view = render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+  await waitFor(() => expect(bases.at(-1)?.model?.name).toBe('a.safetensors'));
+  const model = bases.at(-1)!.model!;
+  const cell = (preset: GridCellHandoff['preset']): GridCellHandoff => ({ model, loras: [], positive: 'a red car', negative: '', seed: 3, wildcardSeed: 1, preset });
+  const handoff = (n: number, c: GridCellHandoff): WizardHandoff => ({ n, wizard: 'grid', strategy: 'grid', pipeline: 't2i', source: 'grid', model, positive: c.positive, grid: { cell: c }, run: true });
+  view.rerender(<I18nProvider><Workbench {...props} wizard={handoff(1, cell({ name: 'Soft', settings: { 'studio.run.cfg': 2.5, 'studio.run.checkpoint': 'b.safetensors' } }))}/></I18nProvider>);
+  await waitFor(() => expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+  // CFG from the preset, steps from the draft, the model stays the grid's (the preset's checkpoint key is ignored).
+  expect(vi.mocked(runWorkbenchJob).mock.calls[0][1]).toMatchObject({ checkpoint: 'a.safetensors', cfg: 2.5, steps: 20, seed: 3 });
+  view.rerender(<I18nProvider><Workbench {...props} wizard={handoff(2, cell({ name: 'Old', settings: { 'studio.run.notAKey': 1 } }))}/></I18nProvider>);
+  await waitFor(() => expect(applied).toHaveBeenCalledWith(2, 'This preset holds settings this version of Generate does not know; open it in the Presets dock.'));
+  expect(runWorkbenchJob).toHaveBeenCalledTimes(1);
+});

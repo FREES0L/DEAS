@@ -155,7 +155,7 @@ fn read_picture(source: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn strip_picture(ext: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn strip_picture(ext: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
     match ext {
         "png" => strip_png(bytes),
         "jpg" | "jpeg" => strip_jpeg(bytes),
@@ -258,7 +258,7 @@ fn strip_webp(b: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// Stream-copy remux: no re-encode, container/stream/chapter metadata dropped.
-fn remux(source: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn remux(source: &Path, target: &Path) -> Result<(), String> {
     let mut command = Command::new("ffmpeg");
     command
         .args(["-hide_banner", "-v", "error", "-nostdin", "-i"])
