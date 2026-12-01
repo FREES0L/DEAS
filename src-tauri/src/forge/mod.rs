@@ -32,7 +32,14 @@ mod bundle_tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("forge-data");
         let data = super::engine::Data::load(&dir).unwrap();
-        for model in ["illustrious", "anima", "krea2", "moss", "qwen_image"] {
+        for model in [
+            "illustrious",
+            "pony",
+            "anima",
+            "krea2",
+            "moss",
+            "qwen_image",
+        ] {
             assert!(data.pack.models.contains_key(model), "{model}");
         }
         // DEAS-owned writer: base shared rules + its own guide, base controls, no negative.
@@ -48,6 +55,22 @@ mod bundle_tests {
         assert!(qwen.entry["styles"]["Photorealistic"].is_array());
         assert!(qwen.entry["style_placement"].is_null());
         assert!(qwen.segment_blocks["What changed"].contains("Qwen Image 2.1"));
+        // DEAS-owned Pony writer: Illustrious controls, its own score-ladder guide and segments.
+        let pony = &data.pack.models["pony"];
+        assert_eq!(pony.str("base"), Some("illustrious"));
+        assert!(pony.system.starts_with("# PromptForge — Shared Rules"));
+        assert!(pony.system.contains("score_9, score_8_up, score_7_up"));
+        assert!(!pony.system.contains("## Segments to emit"));
+        assert!(pony.entry["quality_presets"]["standard_ladder"].is_array());
+        assert!(pony
+            .str("negative_defaults")
+            .unwrap()
+            .starts_with("score_6, score_5, score_4"));
+        assert_eq!(
+            pony.expected(None),
+            ["Positive prompt", "Negative prompt", "Reasoning"]
+        );
+        assert!(pony.segment_blocks["Negative prompt"].contains("score_6"));
         assert!(data
             .pack
             .shared

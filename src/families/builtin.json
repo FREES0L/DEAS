@@ -1,6 +1,6 @@
 [
   {
-    "id": "sdxl", "imagePrompting": "revision", "multiple": 64, "name": "SDXL · Illustrious · Pony", "forge": "Illustrious", "loader": "checkpoint", "pipelines": ["t2i", "i2i"],
+    "id": "sdxl", "imagePrompting": "revision", "multiple": 64, "name": "SDXL · Illustrious · Pony", "forge": "Illustrious", "forgeVariants": [{"dialect": "Pony", "bases": ["Pony"]}], "loader": "checkpoint", "pipelines": ["t2i", "i2i"],
     "architectures": ["stable-diffusion-xl"], "bases": ["SDXL 1.0", "SDXL Turbo", "SDXL Lightning", "Illustrious", "Pony", "NoobAI"],
     "model": [["conditioner.embedders.1"]],
     "lora": [["lora.te2."], ["output.blocks.5.1.transformer.blocks.1"], ["down.blocks.2.attentions.1.transformer.blocks.9"]],

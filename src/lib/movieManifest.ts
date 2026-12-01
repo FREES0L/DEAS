@@ -4,7 +4,7 @@
  * and exact segment-duration arithmetic. No UI, no persistence and no generation live here; a stage later becomes an ordinary intent.
  */
 export const MOVIE_MANIFEST_VERSION = 1;
-export const MOVIE_LIMITS = { items: 400, deps: 32, revisions: 20, text: 20000, id: 80, sceneRefs: 16, dialogue: 32, loras: 8, media: 32, note: 2000 } as const;
+export const MOVIE_LIMITS = { items: 400, deps: 32, revisions: 20, text: 20000, id: 80, sceneRefs: 16, dialogue: 32, loras: 1024, media: 32, note: 2000 } as const;
 export const LORA_STRENGTH = [-4, 4] as const;
 /** Crossfade length of a *Blend* transition, seconds. */
 export const BLEND_LIMITS = [0.25, 3] as const;
@@ -660,7 +660,7 @@ export function setShotModel(m: MovieManifest, id: string, model: string | null)
   if (!m.items.some(i => i.id === id && i.kind === 'segment')) throw new Error(`Unknown shot ${id}.`);
   return reviseItem(m, id, { model: model ?? undefined });
 }
-/** Replaces a shot's or the music item's LoRAs (at most 8, no repeats, strength clamped to the limits); an empty list clears them. */
+/** Replaces a shot's or the music item's LoRAs (no repeats, strength clamped to the limits); an empty list clears them. */
 export function setShotLoras(m: MovieManifest, id: string, loras: readonly MovieLora[]): MovieManifest {
   if (!m.items.some(i => i.id === id && (i.kind === 'segment' || i.kind === 'music'))) throw new Error(`Unknown shot ${id}.`);
   const seen = new Set<string>(), clean: MovieLora[] = [];

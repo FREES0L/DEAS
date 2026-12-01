@@ -13,7 +13,8 @@ const REQUIRED_NODES: [&str; 6] = [
 ];
 /// Image-to-image (`LoadImage`, `VAEEncode`), split diffusion-model loading and the DaSiWa
 /// Civitai-metadata saver; their absence blocks only the recipe variant that needs them.
-const OPTIONAL_NODES: [&str; 40] = [
+const OPTIONAL_NODES: [&str; 41] = [
+    "PreviewImage",
     crate::jobs::ANIMA_LORA_NODE,
     "DEAS_LyingSigmaSampler",
     "DEAS_ImagePostprocessGate",
@@ -237,6 +238,11 @@ fn h3_regenerate_tuning_ready(nodes: &Value) -> bool {
             && spec[1]["min"].as_f64() == Some(*min)
             && spec[1]["max"].as_f64() == Some(*max)
     })
+}
+
+/// Hi-Res Regenerate can refine the whole video in one temporal window (optional BOOLEAN `temporal_chunking`).
+fn h3_regenerate_temporal_ready(nodes: &Value) -> bool {
+    nodes["DaSiWaH3HiResRegenerate"]["input"]["optional"]["temporal_chunking"][0] == "BOOLEAN"
 }
 
 fn anima_lora_ready(nodes: &Value) -> bool {
@@ -582,6 +588,7 @@ fn parse(base: &reqwest::Url, nodes: &Value) -> Result<Value, String> {
             "h3LowVramTiling":h3_low_vram_tiling_ready(nodes),
             "h3RegenerateOriginal":!options(nodes, "DaSiWaH3HiResRegenerate", "target", |s| s == "Original").is_empty(),
             "h3RegenerateTuning":h3_regenerate_tuning_ready(nodes),
+            "h3RegenerateTemporal":h3_regenerate_temporal_ready(nodes),
             "visionModels":combo(nodes, "CLIPVisionLoader", "clip_name")?,
             "attention":options(nodes, "ModelAttentionBackend", "attention", option),
             "sage":options(nodes, "PathchSageAttentionKJ", "sage_attention", option),
@@ -1762,7 +1769,7 @@ mod tests {
                 "allowlist":{
                     "nodes":["CheckpointLoaderSimple","CLIPTextEncode","EmptyLatentImage","KSampler","VAEDecode","SaveImage","LoraLoader","CLIPVisionLoader","CLIPVisionEncode","unCLIPConditioning"],
                     "checkpoints":["sd/model.safetensors"], "loras":["style/detail.safetensors"], "images":[], "videos":[], "samplers":["euler","dpmpp_2m"], "schedulers":["normal","karras"],
-                    "diffusionModels":[], "ggufDiffusionModels":[], "ggufTextEncoders":[], "ggufClipTypes":[], "ggufDualTextEncoders":[], "ggufDualClipTypes":[], "textEncoders":[], "dualTextEncoders":[], "dualClipTypes":[], "clipTypes":[], "vaes":[], "visionModels":["clip-vit.safetensors"], "attention":[], "sage":[], "compile":[], "upscaleModels":[], "latentUpscaleModels":[], "h3LatentUpscaleModels":[], "frameInterpolationModels":[], "rtxUpscaleModes":[], "audioEncoders":[], "videoPreviews":{}, "faceRefineStill":false, "deropeKeepBackground":false, "h3LatentSharpness":false, "h3LowVramTiling":false, "h3RegenerateOriginal":false, "h3RegenerateTuning":false
+                    "diffusionModels":[], "ggufDiffusionModels":[], "ggufTextEncoders":[], "ggufClipTypes":[], "ggufDualTextEncoders":[], "ggufDualClipTypes":[], "textEncoders":[], "dualTextEncoders":[], "dualClipTypes":[], "clipTypes":[], "vaes":[], "visionModels":["clip-vit.safetensors"], "attention":[], "sage":[], "compile":[], "upscaleModels":[], "latentUpscaleModels":[], "h3LatentUpscaleModels":[], "frameInterpolationModels":[], "rtxUpscaleModes":[], "audioEncoders":[], "videoPreviews":{}, "faceRefineStill":false, "deropeKeepBackground":false, "h3LatentSharpness":false, "h3LowVramTiling":false, "h3RegenerateOriginal":false, "h3RegenerateTuning":false, "h3RegenerateTemporal":false
                 }, "missingNodes":[], "generationReady":false
             })
         );

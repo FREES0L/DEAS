@@ -627,11 +627,33 @@ impl Engine {
         .map(|(id, ok)| crate::backend::DependencyCheck { id, ok })
         .collect()
     }
+    /// A webview refresh restores the saved environment while the owned backend is still running.
+    /// Re-opening the environment that is already open changes nothing, so it is not an error.
+    fn already_open(g: &Inner, root: &Path) -> bool {
+        g.status.state != "running"
+            && g.approved.as_ref().is_some_and(|open| {
+                dunce::canonicalize(&open.plan().request.storage_path)
+                    .is_ok_and(|open| open == root)
+            })
+    }
     fn open_existing(&self, id: &str, confirmed: bool) -> Result<Status, String> {
         if !confirmed {
             return Err("Explicit existing environment approval is required".into());
         }
         let mut g = lock(&self.inner);
+        if self.backend.active() && g.reopen.as_ref().is_some_and(|(token, _)| token == id) {
+            let root = g
+                .reopen
+                .as_ref()
+                .map(|(_, a)| a.plan().request.storage_path.clone());
+            if root
+                .is_some_and(|r| dunce::canonicalize(&r).is_ok_and(|r| Self::already_open(&g, &r)))
+            {
+                // Webview refresh: the environment and its running backend stay exactly as they are.
+                g.reopen = None;
+                return Ok(g.status.clone());
+            }
+        }
         if g.status.state == "running" || self.backend.active() {
             return Err("Wait for installation and stop only the owned backend before changing environments; no service was stopped".into());
         }
@@ -728,7 +750,9 @@ impl Engine {
         let approved = crate::backend::Approved::capture(&plan)?;
         let id = uuid::Uuid::new_v4().to_string();
         let mut g = lock(&self.inner);
-        if g.status.state == "running" || self.backend.active() {
+        let root = Path::new(&plan.request.storage_path).to_path_buf();
+        let refresh = self.backend.active() && Self::already_open(&g, &root);
+        if !refresh && (g.status.state == "running" || self.backend.active()) {
             return Err(
                 "An owned installation/backend is active; no environment was changed".into(),
             );
@@ -3515,6 +3539,33 @@ mod tests {
         engine.shutdown_backend();
         assert!(!status.generation_ready);
         assert!(status.endpoint.unwrap().starts_with("http://127.0.0.1:"));
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn webview_refresh_reopens_the_open_environment_while_its_backend_runs() {
+        let (tmp, _) = crate::backend::tests::fixture(crate::backend::tests::SERVER);
+        let engine = Engine::default();
+        let mut r = request(tmp.path());
+        r.storage_path = tmp.path().to_str().unwrap().into();
+        let plan = engine.plan(r.clone()).unwrap();
+        engine.open_existing(&plan.id, true).unwrap();
+        engine.backend_start().unwrap();
+        crate::backend::tests::await_state(&engine.backend, "running");
+        // The refreshed webview plans and opens the same environment again: no error, no change.
+        let again = engine.plan(r).unwrap();
+        assert!(again.reopen_id.is_some());
+        assert_eq!(
+            engine.open_existing(&again.id, true).unwrap().state,
+            "succeeded"
+        );
+        assert!(engine.backend.active());
+        assert!(lock(&engine.inner).approved.is_some());
+        // A different, already-running environment is still refused.
+        let other = tempfile::tempdir().unwrap();
+        let mut o = request(other.path());
+        o.storage_path = other.path().to_str().unwrap().into();
+        assert!(engine.plan(o).is_err());
+        engine.shutdown_backend();
     }
     #[cfg(windows)]
     #[test]

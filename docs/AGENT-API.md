@@ -209,7 +209,7 @@ file itself works everywhere.
 
 ### 3.3 LoRAs, sigmas, layers, compression [ALL except H3-still]
 
-`loras` (top-level): up to 8 `{name, strength}` pairs — **`strength` is not optional**.
+`loras` (top-level): any number of `{name, strength}` pairs — **`strength` is not optional**.
 RULE: `name` = the FULL index name exactly as `GET /v1/models` prints it (subfolder and
 backslashes included), or the 12-hex handle, or the full 64-hex sha256. A bare filename
 queues and dies at prepare with `"Diagnostic loras are not available on this backend:

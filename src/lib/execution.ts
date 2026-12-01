@@ -78,6 +78,8 @@ export interface DiagnosticImageIntentV1 {
     /** Sample the refine pass in overlapping latent tiles (DaSiWa Tiled Diffusion): tile = the model's native size, overlap blended per step. */
     readonly tiled?: { readonly tileWidth: number; readonly tileHeight: number; readonly overlap: number } };
   /** Options → Output: DaSiWa saver file format and 0–100 compression (PNG level / WebP quality); core SaveImage ignores them. */
+  /** Options → Preview only: results stay in ComfyUI's temp folder instead of the output folder. */
+  readonly previewOnly?: true;
   readonly imageFormat?: 'png' | 'webp';
   readonly imageCompression?: number;
 }
@@ -89,6 +91,8 @@ export const nativeImageReferenceEncoders = Object.freeze({
   'minimax-h3': 'MiniMaxH3ReferenceToVideo',
 } as const);
 /** H3 has 9 core reference slots; the edited picture is always `<Picture 1>`. */
+/** Protocol sanity bound on a LoRA list (mirrors `jobs::MAX_RUN_LORAS`), not a product limit. */
+export const maxRunLoras = 1024;
 export const nativeImageReferenceLimit = (method: string | undefined): number => method === 'minimax-h3' ? 8 : 4;
 
 export interface RunOptions {
@@ -114,6 +118,7 @@ export interface RecipeAllowlist {
   readonly h3LowVramTiling?: boolean;
   readonly h3RegenerateOriginal?: boolean;
   readonly h3RegenerateTuning?: boolean;
+  readonly h3RegenerateTemporal?: boolean;
   readonly videoPreviews?: Record<string, import('./videoPreview').VideoPreviewConfig>;
   readonly nodes: readonly string[];
   readonly checkpoints: readonly string[];
@@ -204,7 +209,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
       .find(f => f.id === id)?.multiple ?? 8;
   })();
   for (const key of Object.keys(input)) {
-    if (!fields.includes(key) && !['lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'imageFormat', 'imageCompression', 'imageReference', 'nativeImageReference', 'skipLayers'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
+    if (!fields.includes(key) && !['lyingSigma', 'animaLoraRemap', 'loras', 'inputImage', 'denoise', 'diffusion', 'family', 'inputResize', 'inputMask', 'maskBlur', 'inpaintCrop', 'inputLayers', 'options', 'sigmas', 'wildcard', 'upscaleModel', 'refine', 'imageFormat', 'imageCompression', 'previewOnly', 'imageReference', 'nativeImageReference', 'skipLayers'].includes(key)) invalid(key, 'Unknown domain intent field.', 'Remove unsupported fields; do not pass widget or canvas state.');
   }
   if (Object.hasOwn(input,'animaLoraRemap')&&typeof input.animaLoraRemap!=='boolean') invalid('animaLoraRemap','Expected a boolean.','Turn Anima LoRA compatibility on or off.');
   if (Object.hasOwn(input,'lyingSigma')&&!isLyingSigma(input.lyingSigma)) invalid('lyingSigma','Invalid Lying Sigma settings.','Use factor -0.999..1 and 0 <= startPercent < endPercent <= 1.');
@@ -234,9 +239,9 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
       Number.isSafeInteger(l[k]) && (l[k] as number) <= 8192 && ((l[k] as number) > 0 || ((k === 'x' || k === 'y') && l[k] === 0)))))) invalid('inputLayers', 'Invalid image layers.', 'Supply 1-4 {image, x, y, width, height} in source pixels on an inputImage.');
   if (Object.hasOwn(input,'wildcard')&&!isWildcardRules(input.wildcard)) invalid('wildcard','Invalid wildcard rules.','Use the original node inputs with bounded selections, weights, seed and token budget.');
   const loras = input.loras ?? [];
-  if (!Array.isArray(loras) || loras.length > 8 || !loras.every(l => isRecord(l) && Object.keys(l).length === 2 && safeComfyModel(l.name)
+  if (!Array.isArray(loras) || loras.length > maxRunLoras || !loras.every(l => isRecord(l) && Object.keys(l).length === 2 && safeComfyModel(l.name)
     && typeof l.strength === 'number' && Number.isFinite(l.strength) && Math.abs(l.strength) <= 10)) {
-    invalid('loras', 'Invalid LoRA list.', 'Supply at most 8 verified {name, strength in [-10, 10]} entries.');
+    invalid('loras', 'Invalid LoRA list.', `Supply at most ${maxRunLoras} verified {name, strength in [-10, 10]} entries.`);
   }
   // The generic canvas wall (PLAN D-15): the latent-grid floor 8, the 8192 edge, the 16.7M
   // product, one-latent-cell alignment. The floor used to read 64, which was one family's
@@ -323,6 +328,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
   if (s !== undefined && !(schedule(s) && s.length === (input.steps as number) + 1)) {
     invalid('sigmas', 'Invalid sigmas.', 'Supply steps + 1 finite values, strictly descending and ending at 0.');
   }
+  if (Object.hasOwn(input, 'previewOnly') && input.previewOnly !== true) invalid('previewOnly', 'Invalid preview-only flag.', 'Use true or omit the field.');
   if (Object.hasOwn(input, 'imageFormat') && !['png', 'webp'].includes(input.imageFormat as string)) invalid('imageFormat', 'Invalid image format.', 'Use png or webp.');
   if (Object.hasOwn(input, 'imageCompression') && !(Number.isInteger(input.imageCompression) && (input.imageCompression as number) >= 0 && (input.imageCompression as number) <= 100)) invalid('imageCompression', 'Invalid image compression.', 'Use an integer from 0 to 100.');
   if (Object.hasOwn(input, 'upscaleModel') && (!Object.hasOwn(input, 'inputResize') || !safeComfyModel(input.upscaleModel))) invalid('upscaleModel', 'Invalid upscale model.', 'Use a listed upscale model together with inputResize.');
@@ -367,7 +373,7 @@ function validateIntent(input: unknown): DiagnosticImageIntentV1 {
 export function compileRecipe(input: unknown, verified: unknown, models:readonly LocalModel[]=[]): CompiledRecipe {
   const intent = validateIntent(input);
   if(intent.componentOverrides!==undefined&&!isComponentOverrides(intent.componentOverrides))throw new RecipeCompileError('INVALID_INTENT','componentOverrides','Invalid component override flags.','Supply the four boolean slot flags.');
-  if (!isRecord(verified) || ['faceRefineStill','deropeKeepBackground','h3LatentSharpness','h3LowVramTiling','h3RegenerateOriginal','h3RegenerateTuning'].some(k=>verified[k]!==undefined&&typeof verified[k]!=='boolean') || !['nodes', 'checkpoints', 'samplers', 'schedulers'].every(key =>
+  if (!isRecord(verified) || ['faceRefineStill','deropeKeepBackground','h3LatentSharpness','h3LowVramTiling','h3RegenerateOriginal','h3RegenerateTuning','h3RegenerateTemporal'].some(k=>verified[k]!==undefined&&typeof verified[k]!=='boolean') || !['nodes', 'checkpoints', 'samplers', 'schedulers'].every(key =>
     Object.hasOwn(verified, key) && Array.isArray(verified[key]) && Array.from(verified[key]).every((v: unknown) => typeof v === 'string' && v.length > 0))) {
     throw new RecipeCompileError('INVALID_ALLOWLIST', 'allowlist', 'Explicit capability/model lists are required.', 'Supply all four string arrays from a verified backend probe.');
   }
@@ -587,6 +593,16 @@ export function compileRecipe(input: unknown, verified: unknown, models:readonly
     graph.M = { class_type: 'DaSiWa_MetadataConfig', inputs: { save_workflow: true, model_hash: '', node_positive: ['2', 0], node_negative: ['3', 0], node_model: ['1', 0], node_latent: ['5', 0] } };
     for (const id of intent.refine ? ['7', 'B7'] : ['7']) {
       graph[id] = { class_type: 'DaSiWa_MetadataImageSaver', inputs: { images: graph[id].inputs.images, filename_prefix: graph[id].inputs.filename_prefix, file_format: intent.imageFormat ?? 'png', compression: intent.imageCompression ?? 44, save_output: true, metadata_config: ['M', 0] } };
+    }
+  }
+  if (intent.previewOnly) {
+    // Final savers write to ComfyUI's temp folder. The DaSiWa saver keeps its metadata and post-save output with save_output off;
+    // plain SaveImage becomes PreviewImage, which has no output for the refine gate.
+    const graph = result.graph as Record<string, ApiNode>;
+    for (const id of intent.refine ? ['7', 'B7'] : ['7']) {
+      if (graph[id].class_type === 'DaSiWa_MetadataImageSaver') graph[id] = { ...graph[id], inputs: { ...graph[id].inputs, save_output: false } };
+      else if (intent.refine) throw new RecipeCompileError('MISSING_CAPABILITY', 'previewOnly', 'Preview only with Refine needs the DaSiWa image saver (Output package).', 'Update the backend node packs or turn Preview only off.');
+      else graph[id] = { class_type: 'PreviewImage', inputs: { images: graph[id].inputs.images } };
     }
   }
   if (intent.wildcard) {

@@ -437,6 +437,8 @@ async fn get(client: &reqwest::Client, base: &reqwest::Url, path: &str) -> Resul
     Ok(value)
 }
 
+/// Protocol sanity bound on a LoRA list, not a product limit: every model chains as many LoRAs as the user selects.
+pub(crate) const MAX_RUN_LORAS: usize = 1024;
 pub(crate) const ANIMA_LORA_NODE: &str = "DEAS_AnimaLoraLoader";
 
 pub(crate) fn compile(i: &Value) -> Result<Value, String> {
@@ -754,8 +756,14 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
     {
         return Err("Invalid imageFormat (png|webp) or imageCompression (0..=100)".into());
     }
+    // Options → Preview only: results stay in ComfyUI's temp folder instead of the output folder.
+    let preview = object.get("previewOnly");
+    if preview.is_some_and(|v| *v != json!(true)) {
+        return Err("Invalid previewOnly: expected true".into());
+    }
     if object.len()
         != fields.len()
+            + usize::from(preview.is_some())
             + usize::from(upscale.is_some())
             + usize::from(refine.is_some())
             + usize::from(face_refine.is_some())
@@ -820,7 +828,7 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
         }
     }
     let loras = loras.map(Vec::as_slice).unwrap_or_default();
-    if loras.len() > 8
+    if loras.len() > MAX_RUN_LORAS
         || loras.iter().any(|l| {
             l.as_object().is_none_or(|o| o.len() != 2)
                 || !l["name"].as_str().is_some_and(comfy_model_name)
@@ -829,7 +837,9 @@ pub(crate) fn compile(i: &Value) -> Result<Value, String> {
                     .is_some_and(|n| n.is_finite() && (-10.0..=10.0).contains(&n))
         })
     {
-        return Err("Invalid loras: at most 8 of {name, strength in [-10, 10]}".into());
+        return Err(format!(
+            "Invalid loras: at most {MAX_RUN_LORAS} of {{name, strength in [-10, 10]}}"
+        ));
     }
     for lora in loras {
         validate_lora_format(lora["name"].as_str().unwrap())?;
@@ -1615,6 +1625,64 @@ pub(crate) fn valid_options(o: &Value) -> bool {
         })
 }
 
+/// Image run whose results are a temporary preview (`previewOnly`), not files in the output folder.
+pub(crate) fn preview_only(intent: &Value) -> bool {
+    intent["previewOnly"] == json!(true)
+}
+
+/// A compiled graph whose image saver writes to ComfyUI's temp folder (`PreviewImage`, or the
+/// DaSiWa saver with `save_output` off), so history lists its files as type `temp`.
+pub(crate) fn graph_is_preview(graph: &Value) -> bool {
+    ["7", "B7"].iter().any(|id| {
+        graph.get(*id).is_some_and(|node| {
+            node["class_type"] == "PreviewImage"
+                || (node["class_type"] == "DaSiWa_MetadataImageSaver"
+                    && node["inputs"]["save_output"] == json!(false))
+        })
+    })
+}
+
+/// Preview-only: the final image savers write to ComfyUI's temp folder. The DaSiWa saver keeps its
+/// metadata and post-save output with `save_output` off; plain `SaveImage` becomes `PreviewImage`,
+/// which has no output for the post-processing gate, so refine/face refine need the DaSiWa saver.
+fn preview_saver(graph: &mut Value, intent: &Value) -> Result<(), String> {
+    if !preview_only(intent) {
+        return Ok(());
+    }
+    for id in ["7", "B7"] {
+        let Some(node) = graph.get(id) else { continue };
+        if node["class_type"] == "DaSiWa_MetadataImageSaver" {
+            graph[id]["inputs"]["save_output"] = json!(false);
+        } else if node["class_type"] == "SaveImage" {
+            if intent.get("refine").is_some() || intent.get("faceRefine").is_some() {
+                return Err("Preview only with Refine or Refine faces needs the DaSiWa image saver (Output package); update the backend packs or turn Preview only off".into());
+            }
+            graph[id] =
+                json!({"class_type":"PreviewImage","inputs":{"images":node["inputs"]["images"]}});
+        }
+    }
+    Ok(())
+}
+
+/// ComfyUI lists Preview-only files as type `temp`; DEAS reads them from the run's media root
+/// (the temp folder) like any output, so the history entry is rewritten to type `output` first.
+fn as_listed_outputs<'a>(entry: &'a Value, graph: &Value) -> std::borrow::Cow<'a, Value> {
+    if !graph_is_preview(graph) {
+        return std::borrow::Cow::Borrowed(entry);
+    }
+    let mut entry = entry.clone();
+    if let Some(nodes) = entry["outputs"].as_object_mut() {
+        for node in nodes.values_mut() {
+            for image in node["images"].as_array_mut().into_iter().flatten() {
+                if image["type"] == "temp" {
+                    image["type"] = json!("output");
+                }
+            }
+        }
+    }
+    std::borrow::Cow::Owned(entry)
+}
+
 /// Civitai links resources only by hash from an A1111 `parameters` chunk, which core
 /// `SaveImage` cannot write; the DaSiWa saver (Output package) adds it beside `prompt`/`workflow`.
 fn civitai_saver(graph: &mut Value, nodes: &Value, intent: &Value) {
@@ -1916,6 +1984,11 @@ impl Jobs {
             {
                 return Err("H3 Hi-Res Regenerate refinement denoise and 2D sharpness need DaSiWa node pack 0.5.55 or newer (denoise and upscale_sharpness inputs). Use Backend → Upgrade → ComfyUI and node packs, then restart the backend".into());
             }
+            if intent["latentUpscale"]["regenerate"].get("temporalChunking").is_some()
+                && allow["h3RegenerateTemporal"] != true
+            {
+                return Err("H3 Hi-Res Regenerate single temporal window needs a newer DaSiWa node pack (temporal_chunking input on DaSiWaH3HiResRegenerate). Use Backend → Upgrade → ComfyUI and node packs, then restart the backend".into());
+            }
             let diffusion = &intent["diffusion"];
             let split = diffusion.is_object();
             let video = crate::jobs_video::is_video(&intent);
@@ -1939,6 +2012,7 @@ impl Jobs {
             let sam3 = crate::jobs_sam3::is_sam3(&intent) || sam3_video;
             if !video && !music && !sam3 {
                 civitai_saver(&mut graph, &allow["nodes"], &intent);
+                preview_saver(&mut graph, &intent)?;
                 if intent.get("faceRefine").is_some() && allow["faceRefineStill"] != true {
                     return Err("H3 image face refinement requires the still_image BOOLEAN adapter input. Update/reopen the owned backend or disable face refinement".into());
                 }
@@ -2606,6 +2680,7 @@ pub(crate) fn transition_output(entry: &Value) -> Result<String, String> {
 
 // Roles come only from the held compiler graph, never filenames or backend-supplied labels.
 pub(crate) fn job_outputs(entry: &Value, graph: &Value) -> Result<Vec<Value>, String> {
+    let entry = &*as_listed_outputs(entry, graph);
     let mut final_outputs = outputs(entry)?;
     // Face refinement windows its source too, but publishes paired B7/7 products.
     if graph["W"]["class_type"] == "DEAS_SAM3VideoWindow" && graph.get("FR").is_none() {
@@ -2755,7 +2830,7 @@ async fn poll_present(job: &mut Job) -> Result<bool, String> {
                 }
             }
         }
-        if let Ok(partial) = outputs(entry) {
+        if let Ok(partial) = outputs(&as_listed_outputs(entry, &job.plan.graph)) {
             if !partial.is_empty() {
                 job.history_outputs = partial;
             }
@@ -2917,7 +2992,8 @@ pub async fn native_job_submit(
             .as_mut()
             .filter(|p| p.id == plan_id && !p.consumed)
         {
-            plan.media_root = job_outputs::MediaRoot::owned(&engine, plan.base.as_str());
+            plan.media_root =
+                job_outputs::MediaRoot::for_intent(&engine, plan.base.as_str(), &plan.intent);
         }
     }
     state.submit(plan_id, confirmed).await

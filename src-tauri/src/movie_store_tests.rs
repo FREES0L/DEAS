@@ -198,7 +198,7 @@ fn shot_model_and_loras_follow_the_rules() {
     m["items"][1]["loras"] =
         json!([{ "name": "a", "strength": 1 }, { "name": "a", "strength": 1 }]);
     assert_eq!(problem(&m), Some("bad LoRAs (shots and the music only)"));
-    m["items"][1]["loras"] = json!((0..9)
+    m["items"][1]["loras"] = json!((0..=crate::jobs::MAX_RUN_LORAS)
         .map(|i| json!({ "name": format!("l{i}"), "strength": 1 }))
         .collect::<Vec<_>>());
     assert_eq!(problem(&m), Some("bad LoRAs (shots and the music only)"));

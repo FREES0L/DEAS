@@ -64,22 +64,18 @@ test('genuine initial MOSS defaults still seed the card negative',async()=>{
  expect(screen.getByLabelText('Steps')).toHaveProperty('value','50');
 });
 
-test('nine active LoRAs block Run; disabling one allows eight without shrinking saved selection',async()=>{
- const loras=Array.from({length:12},(_,i)=>({name:`style-${i}.safetensors`,strength:1,enabled:i<9}));
+test('every active LoRA is sent: more than twenty are not capped, disabled ones stay out, the saved selection is untouched',async()=>{
+ const loras=Array.from({length:30},(_,i)=>({name:`style-${i}.safetensors`,strength:1,enabled:i!==25}));
  localStorage.setItem('deas.pref.studio.run.loras',JSON.stringify(loras));
  vi.mocked(scanModels).mockResolvedValue([...imageModels,...loras.map(l=>({category:'loras',name:l.name,family:'sdxl',path:'/m/'+l.name,size:1,info:null}))]);
  vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,nodes:[...evidence.allowlist.nodes,'LoraLoader'],loras:loras.map(l=>l.name)}});
- vi.mocked(runWorkbenchJob).mockResolvedValue(heldJob('eight-loras','failed'));
+ vi.mocked(runWorkbenchJob).mockResolvedValue(heldJob('many-loras','failed'));
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
- await waitFor(()=>expect(screen.getByRole('alert').textContent).toContain('9 LoRAs are active'));
- expect(run()).toHaveProperty('disabled',true);
- expect(screen.getByRole('alert').textContent).toContain('Disable LoRAs until 8 or fewer are active');
- fireEvent.click(run());expect(runWorkbenchJob).not.toHaveBeenCalled();
- sessionSettings({loras:loras.map((l,i)=>i===8?{...l,enabled:false}:l)});
  await waitFor(()=>expect(run()).toHaveProperty('disabled',false));
- expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.loras')!)).toHaveLength(12);
+ expect(screen.queryByText(/LoRAs are active/)).toBeNull();
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.loras')!)).toHaveLength(30);
  fireEvent.click(run());await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledOnce());
- expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).toHaveProperty('loras',loras.slice(0,8).map(({name,strength})=>({name,strength})));
+ expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).toHaveProperty('loras',loras.filter(l=>l.enabled).map(({name,strength})=>({name,strength})));
 });
 
 test('manual SAM refinement omits enabled Lying Sigma without changing its authoring preference',async()=>{

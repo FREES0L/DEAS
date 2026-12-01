@@ -322,6 +322,7 @@ fn valid_regenerate(r: &Value) -> bool {
             "target",
             "model",
             "spatialTiling",
+            "temporalChunking",
             "strength",
             "denoise",
             "sharpness",
@@ -339,6 +340,8 @@ fn valid_regenerate(r: &Value) -> bool {
                 .is_some_and(|m| comfy_model_name(m) && !crate::jobs::is_gguf(m))
         })
         && r.get("spatialTiling").is_none_or(Value::is_boolean)
+        && r.get("temporalChunking") != Some(&json!(true))
+        && r.get("temporalChunking").is_none_or(Value::is_boolean)
 }
 
 /// `DaSiWaH3HiResRegenerate` in place of the Enhanced Upscale node: the refiner LoRA goes on a clone of
@@ -379,6 +382,10 @@ fn h3_regenerate_node(g: &mut Value, i: &Value, conditioning: Value, latent: Val
     }
     if let Some(s) = r.get("sharpness") {
         node["inputs"]["upscale_sharpness"] = s.clone();
+    }
+    // Off = one temporal window (every window runs the whole refine schedule); only sent when off, so older packs keep working.
+    if r.get("temporalChunking") == Some(&json!(false)) {
+        node["inputs"]["temporal_chunking"] = json!(false);
     }
     node
 }
@@ -1672,7 +1679,7 @@ pub(crate) fn validate(i: &Value) -> Result<&str, String> {
     }
     if i.get("loras").is_some_and(|l| {
         !l.as_array().is_some_and(|a| {
-            a.len() <= 8
+            a.len() <= crate::jobs::MAX_RUN_LORAS
                 && a.iter().all(|x| {
                     x.as_object().is_some_and(|o| o.len() == 2)
                         && x["name"].as_str().is_some_and(comfy_model_name)

@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import type { WildcardRules } from '../../lib/wildcard';
 import { useI18n } from '../../i18n/I18nProvider';
 import { cancelForge, forgeError, forgeH3, forgeModels, labelCharacters, nativeForgeCancel, nativeForgeWrite, nativeTarget, nativeWriteModel, readCast, writePrompt, type ForgeModels, type H3Continuity, type H3Reference } from '../../lib/forge';
-import { isString, usePref } from '../../lib/preferences';
+import { isString, readPref, usePref } from '../../lib/preferences';
 import { discoverLlmModels, hasLlmConfiguration, requestLlmSetup } from '../../lib/llm';
 import { checkModel } from '../../lib/modelCheck';
 import { ModelAdvice } from '../../components/ModelAdvice';
@@ -191,13 +191,24 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
         setWarnings(Array.isArray(out.warnings) ? out.warnings.filter((w): w is string => typeof w === 'string').slice(0, 8).map(w => w.slice(0, 2048)) : []);
         setResult(out.simple_prompt); setDraftFit(fit); setDrafts(d => [{ text: out.simple_prompt, fit }, ...d].slice(0, 3));
       } else if (nativeTarget(dialect)) {
-        // PromptForge's whole pipeline in DEAS (canon, tag search, clean-up) as if only the prompt had been filled in:
-        // every control at PromptForge's default. The hammer is a quick text rewrite: pictures belong to the Prompt Forge tab.
-        const out = await nativeForgeWrite(root!, { target: nativeTarget(dialect)!, brief, model: nativeWriteModel(forge.model), controls: {} });
+        // PromptForge's whole pipeline in DEAS (canon, tag search, clean-up) with the settings the Prompt Forge tab
+        // remembers for this target (Detail, Creativity, lighting, quality, style, length, mode), so the hammer and the tab write
+        // the same prompt. Pictures, tags, camera tiles and the canvas belong to the Prompt Forge tab.
+        const target = nativeTarget(dialect)!;
+        const text = (key: string) => readPref(`forge.native.${target}.${key}`, '', isString);
+        const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+        const lighting = readPref('forge.native.lighting', 0, num);
+        const unit = readPref<string>('forge.native.lengthUnit', '', isString);
+        const length = readPref('forge.native.lengthValue', 120, num);
+        const quality = text('quality'), style = text('style'), mode = text('mode');
+        const out = await nativeForgeWrite(root!, { target, brief, model: nativeWriteModel(forge.model), ...(mode ? { mode } : {}), controls: {
+          detail, creativity, ...(lighting ? { lighting } : {}), ...(quality ? { qualityPreset: quality } : {}), ...(style ? { style } : {}),
+          ...((unit === 'words' || unit === 'tokens') && Number.isInteger(length) ? { maxLength: { unit, value: length } } : {}),
+        } });
         if (request.current !== current || current.cancelled) return;
         setResult(out.prompt); setWarnings(out.warnings);
       } else {
-        const out = await writePrompt(endpoint, root!, { model: forge.model, write_for: dialect!, idea: brief, images: image ? [image] : [] });
+        const out = await writePrompt(endpoint, root!, { model: forge.model, write_for: dialect!, idea: brief, detail, creativity, images: image ? [image] : [] });
         if (request.current !== current || current.cancelled) return;
         setResult(out.prompt); setBlind(!!image && !out.saw_images);
       }

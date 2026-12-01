@@ -259,6 +259,18 @@ it('Keep current closes the hammer without touching the prompt', async () => {
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
 });
 
+it('hammer writes with the settings the Prompt Forge tab remembers for the target', async () => {
+  localStorage.setItem('deas.pref.forge.detail', '8'); localStorage.setItem('deas.pref.forge.creativity', '3');
+  localStorage.setItem('deas.pref.forge.native.anima.quality', JSON.stringify('masterpiece')); localStorage.setItem('deas.pref.forge.native.anima.style', JSON.stringify('Anime'));
+  localStorage.setItem('deas.pref.forge.native.lengthUnit', JSON.stringify('words')); localStorage.setItem('deas.pref.forge.native.lengthValue', '60');
+  render(<I18nProvider><ForgeButton endpoint="http://127.0.0.1:8188" root="/env" dialect="Anima" value="girl in rain" onApply={vi.fn()}/></I18nProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'Prompt Forge' }));
+  await waitFor(() => expect(screen.getByRole('option', { name: 'qwen' })).toBeTruthy());
+  fireEvent.click(screen.getByRole('button', { name: 'Write' }));
+  await waitFor(() => expect(nativeCalls()).toHaveLength(1));
+  expect(nativeCalls()[0].request.controls).toEqual({ detail: 8, creativity: 3, qualityPreset: 'masterpiece', style: 'Anime', maxLength: { unit: 'words', value: 60 } });
+});
+
 it('hammer rewrites an image prompt with the native Forge, applies after review and undoes', async () => {
   const apply = vi.fn();
   render(<I18nProvider><ForgeButton endpoint="http://127.0.0.1:8188" root="/env" dialect="Anima" value="girl in rain" onApply={apply}/></I18nProvider>);
@@ -269,7 +281,7 @@ it('hammer rewrites an image prompt with the native Forge, applies after review 
   await waitFor(() => expect(screen.getByRole('textbox', { name: 'Result' })).toBeTruthy());
   // The node's Prompt Writer is not involved: the model id loses its node prefix and the brief goes to DEAS's own engine.
   expect(forgeCalls().filter(c => c.route === 'write')).toEqual([]);
-  expect(nativeCalls()).toEqual([{ root: '/env', request: expect.objectContaining({ target: 'anima', model: 'qwen', brief: 'girl in rain', controls: {} }) }]);
+  expect(nativeCalls()).toEqual([{ root: '/env', request: expect.objectContaining({ target: 'anima', model: 'qwen', brief: 'girl in rain', controls: { detail: 5, creativity: 5 } }) }]);
   // The prompt in the box and the rewrite side by side; nothing changes until the new one is chosen.
   expect((screen.getByRole('textbox', { name: 'Current prompt' }) as HTMLTextAreaElement).value).toBe('girl in rain');
   expect(apply).not.toHaveBeenCalled();
@@ -302,7 +314,7 @@ it('hammer on an image model is a text rewrite even with an image-to-image sourc
   fireEvent.click(screen.getByRole('button', { name: 'Write' }));
   await screen.findByRole('button', { name: 'Use new prompt' });
   expect(forgeCalls().filter(c => c.route === 'write')).toEqual([]);
-  expect(nativeCalls()).toEqual([{ root: '/env', request: expect.objectContaining({ target: 'krea2', brief: 'girl in rain', controls: {} }) }]);
+  expect(nativeCalls()).toEqual([{ root: '/env', request: expect.objectContaining({ target: 'krea2', brief: 'girl in rain', controls: { detail: 5, creativity: 5 } }) }]);
 });
 
 it('hammer is disabled for a model without a prompt dialect', () => {

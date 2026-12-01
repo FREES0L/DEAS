@@ -419,6 +419,7 @@ fn prompt_route<'a>(data: &'a Data, name: &str) -> PromptRoute<'a> {
 /// Dialects with a native writer in this engine, and its pack key (`lib/forge.ts::nativeTarget`).
 const NATIVE_WRITERS: &[(&str, &str)] = &[
     ("Illustrious", "illustrious"),
+    ("Pony", "pony"),
     ("Anima", "anima"),
     ("Krea2", "krea2"),
     ("MOSS", "moss"),
@@ -1718,7 +1719,7 @@ mod tests {
             ("MOSS-Image", "MOSS"),
             ("qwen-image-2.1", "Qwen Image 2.1"),
             ("qwen-image-2.1-turbo", "Qwen Image 2.1"),
-            ("Pony", "Illustrious"),
+            ("Pony", "Pony"),
         ] {
             assert_eq!(prompt_route(&data, name), PromptRoute::Forge(expected));
         }

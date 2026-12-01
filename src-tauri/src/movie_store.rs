@@ -24,7 +24,7 @@ const KINDS: [&str; 7] = [
 const MAX_REFS: usize = 16;
 const MAX_MEDIA: usize = 32;
 const MAX_DIALOGUE: usize = 32;
-const MAX_LORAS: usize = 8;
+const MAX_LORAS: usize = crate::jobs::MAX_RUN_LORAS;
 const STATES: [&str; 4] = ["planned", "done", "stale", "failed"];
 
 const MEDIA: [&str; 3] = ["image", "video", "audio"];

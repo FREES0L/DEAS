@@ -323,7 +323,7 @@ test('optional LoRAs chain after the checkpoint and must be verified', () => {
   assert.deepEqual(compileRecipe({ ...intent, loras: [] }, allowlist).graph, compileRecipe(intent, allowlist).graph);
   rejects({ ...intent, loras }, { ...allowlist, nodes: [...allowlist.nodes, 'LoraLoader'] }, 'MISSING_MODEL', 'loras');
   rejects({ ...intent, loras }, { ...allowlist, loras: loras.map(l => l.name) }, 'MISSING_CAPABILITY', 'LoraLoader');
-  for (const bad of ['x', [{ name: '../a', strength: 1 }], [{ name: 'a', strength: 11 }], [{ name: 'a', strength: 1, extra: 1 }], Array(9).fill({ name: 'a', strength: 1 })]) {
+  for (const bad of ['x', [{ name: '../a', strength: 1 }], [{ name: 'a', strength: 11 }], [{ name: 'a', strength: 1, extra: 1 }], Array(1025).fill({ name: 'a', strength: 1 })]) {
     rejects({ ...intent, loras: bad }, allowlist, 'INVALID_INPUT', 'loras');
   }
 });

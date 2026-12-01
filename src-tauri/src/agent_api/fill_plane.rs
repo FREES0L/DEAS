@@ -3538,7 +3538,7 @@ pub(crate) fn check_passthrough_shape(key: &str, value: &Value) -> Result<(), Ap
             let loras = value
                 .as_array()
                 .ok_or_else(|| invalid("loras must be an array of {name, strength}".to_owned()))?;
-            if loras.len() > 8
+            if loras.len() > crate::jobs::MAX_RUN_LORAS
                 || loras.iter().any(|lora| {
                     lora.as_object().is_none_or(|object| object.len() != 2)
                         || !lora["name"]
@@ -3547,9 +3547,10 @@ pub(crate) fn check_passthrough_shape(key: &str, value: &Value) -> Result<(), Ap
                         || !lora["strength"].as_f64().is_some_and(finite)
                 })
             {
-                return Err(invalid(
-                    "loras must be at most 8 {name, strength} pairs".to_owned(),
-                ));
+                return Err(invalid(format!(
+                    "loras must be at most {} {{name, strength}} pairs",
+                    crate::jobs::MAX_RUN_LORAS
+                )));
             }
             for lora in loras {
                 if let Some(name) = lora["name"].as_str() {

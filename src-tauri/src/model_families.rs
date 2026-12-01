@@ -30,6 +30,13 @@ const MAX_VALUES: u64 = 1 << 20;
 const MAX_GGUF_DIMS: u32 = 8;
 
 #[derive(Deserialize)]
+struct ForgeVariant {
+    dialect: String,
+    #[serde(default)]
+    bases: Vec<String>,
+}
+
+#[derive(Deserialize)]
 struct Family {
     id: String,
     loader: String,
@@ -37,6 +44,10 @@ struct Family {
     components: std::collections::HashMap<String, Vec<String>>,
     #[serde(default)]
     forge: Option<String>,
+    /// Further Prompt Forge dialects this family is written for (SDXL: Pony), each reached by its
+    /// own name or by the model bases it lists, ahead of the family's main dialect.
+    #[serde(default, rename = "forgeVariants")]
+    forge_variants: Vec<ForgeVariant>,
     #[serde(default, rename = "clipType")]
     clip_type: Option<String>,
     #[serde(default, rename = "skipLayerCount")]
@@ -266,6 +277,12 @@ pub(crate) fn validate_override(category: &str, id: &str) -> Result<(), String> 
 
 pub(crate) fn prompt_forge_target(name: &str) -> Option<&'static str> {
     let name = name.trim();
+    let variant = families().iter().flat_map(|f| &f.forge_variants).find(|v| {
+        v.dialect.eq_ignore_ascii_case(name) || v.bases.iter().any(|b| b.eq_ignore_ascii_case(name))
+    });
+    if let Some(variant) = variant {
+        return Some(variant.dialect.as_str());
+    }
     families()
         .iter()
         .find(|f| {

@@ -155,7 +155,7 @@ fn validate(i: &Value) -> Result<(Intent, &'static Value), String> {
     }
     if let Some(loras) = &m.loras {
         if loras.is_empty()
-            || loras.len() > 8
+            || loras.len() > crate::jobs::MAX_RUN_LORAS
             || loras.iter().any(|l| {
                 !comfy_model_name(&l.name)
                     || !l.strength.is_finite()

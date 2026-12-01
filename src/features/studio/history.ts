@@ -80,7 +80,7 @@ function restorableAce(intent:AceStepMusicIntent):boolean {
  if(!profile||intent.version!==1||intent.mode!=='t2m'||intent.planning!=='off'||!isAceSettings(intent.ace))return false;
  if(Object.keys(raw).some(k=>!['recipeId','version','family','mode','planning','checkpoint','style','lyrics','seed','maxDuration','steps','cfg','sampler','scheduler','outputPrefix','ace','diffusion','loras','audioEnhance'].includes(k)&&raw[k]!==undefined))return false;
  const loras=raw.loras;
- if(loras!==undefined&&(!Array.isArray(loras)||!loras.length||loras.length>8||loras.some(l=>!l||typeof l!=='object'||Object.keys(l).length!==2||typeof (l as {name?:unknown}).name!=='string'||!Number.isFinite((l as {strength?:unknown}).strength))))return false;
+ if(loras!==undefined&&(!Array.isArray(loras)||!loras.length||loras.length>1024||loras.some(l=>!l||typeof l!=='object'||Object.keys(l).length!==2||typeof (l as {name?:unknown}).name!=='string'||!Number.isFinite((l as {strength?:unknown}).strength))))return false;
  if(!safeOutputPrefix(intent.outputPrefix))return false;
  if(['checkpoint','sampler','scheduler','outputPrefix'].some(k=>typeof raw[k]!=='string'||!(raw[k] as string).trim()))return false;
  if(typeof intent.style!=='string'||typeof intent.lyrics!=='string'||!Number.isSafeInteger(intent.seed)||intent.seed<0)return false;

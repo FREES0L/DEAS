@@ -77,7 +77,7 @@ import { setShotLoras, setShotModel } from '../src/lib/movieManifest.ts';
 import { shotSettings } from '../src/lib/movieSegments.ts';
 import { chainHandoff, chainOf } from '../src/lib/movieChainRun.ts';
 
-test('a shot may have its own model and LoRAs: clamped, de-duplicated, capped, and the shot goes outdated', () => {
+test('a shot may have its own model and LoRAs: clamped, de-duplicated, and the shot goes outdated', () => {
   let m = completeItem(film(), 'seg-1', { outputId: '/o/a.mp4' });
   m = setShotModel(m, 'seg-1', 'MiniMaxH3/other.safetensors');
   m = setShotLoras(m, 'seg-1', [{ name: 'a.safetensors', strength: 9 }, { name: 'a.safetensors', strength: 1 }, { name: 'b.safetensors', strength: -7 }, { name: 'c.safetensors', strength: NaN }]);
@@ -86,7 +86,7 @@ test('a shot may have its own model and LoRAs: clamped, de-duplicated, capped, a
   assert.equal(manifestProblem(m), undefined);
   assert.equal(setShotModel(m, 'seg-1', null).items.find(i => i.id === 'seg-1')!.model, undefined);
   assert.equal(setShotLoras(m, 'seg-1', []).items.find(i => i.id === 'seg-1')!.loras, undefined);
-  assert.equal(setShotLoras(m, 'seg-1', Array.from({ length: 12 }, (_, i) => ({ name: `l${i}`, strength: 1 }))).items.find(i => i.id === 'seg-1')!.loras!.length, 8);
+  assert.equal(setShotLoras(m, 'seg-1', Array.from({ length: 12 }, (_, i) => ({ name: `l${i}`, strength: 1 }))).items.find(i => i.id === 'seg-1')!.loras!.length, 12);
   assert.throws(() => setShotModel(m, 'brief', 'x'), /Unknown shot/);
   assert.throws(() => setShotLoras(m, 'nope', []), /Unknown shot/);
   const bad = { ...m, items: m.items.map(i => i.id === 'brief' ? { ...i, loras: [] } : i) };

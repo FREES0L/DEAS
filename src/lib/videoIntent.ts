@@ -83,7 +83,7 @@ export interface H3LatentUpscale { model:string; scale:number; steps:number; den
 export type H3RegenerateTarget='1080P'|'2K'|'4K'|'Original';
 export const h3RegenerateTargets:readonly H3RegenerateTarget[]=['1080P','2K','4K','Original'];
 /** Hi-Res preset with independent LoRA strength and optional shared refinement/2D-tier controls; absent tuning retains the full preset. */
-export interface H3RegenerateUpscale { model:string; regenerate:{lora:string;target:H3RegenerateTarget;strength?:number;denoise?:number;sharpness?:number;spatialTiling?:boolean;model?:string}; scale?:never; steps?:never; denoise?:never; advanced?:never }
+export interface H3RegenerateUpscale { model:string; regenerate:{lora:string;target:H3RegenerateTarget;strength?:number;denoise?:number;sharpness?:number;spatialTiling?:boolean;/** false = one temporal window (default on: windows of up to 30 latent tokens, each running every refine step) */temporalChunking?:false;model?:string}; scale?:never; steps?:never; denoise?:never; advanced?:never }
 export interface LtxLatentUpscale { model:string; scale:2; regenerate?:never }
 /** Matches Python round, not JavaScript's half-up rounding. */
 const roundHalfEven=(x:number)=>{const lo=Math.floor(x);return x-lo===0.5?(lo%2===0?lo:lo+1):Math.round(x);};

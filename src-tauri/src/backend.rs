@@ -70,6 +70,9 @@ pub struct Status {
     pub generation_ready: bool,
     #[serde(skip)]
     pub(crate) output_root: Option<PathBuf>,
+    /// ComfyUI's temp folder: where Preview-only results are written (and cleaned on its next start).
+    #[serde(skip)]
+    pub(crate) temp_root: Option<PathBuf>,
     #[serde(skip)]
     pub(crate) input_root: Option<PathBuf>,
     #[serde(skip)]
@@ -83,6 +86,7 @@ impl Default for Status {
             error: None,
             generation_ready: false,
             output_root: None,
+            temp_root: None,
             input_root: None,
             model_roots: vec![],
         }
@@ -725,6 +729,7 @@ fn terminate(inner: &mut Inner, grace: Duration) {
     inner.environment_lock = None;
     inner.status.endpoint = None;
     inner.status.output_root = None;
+    inner.status.temp_root = None;
     inner.status.input_root = None;
     inner.status.model_roots.clear();
 }
@@ -946,6 +951,11 @@ impl Lifecycle {
             .find(|pair| pair[0] == "--output-directory")
             .map(|pair| PathBuf::from(&pair[1]))
             .unwrap_or_else(|| root.join("ComfyUI/output"));
+        let temp_root = folder_args
+            .windows(2)
+            .find(|pair| pair[0] == "--temp-directory")
+            .map(|pair| PathBuf::from(&pair[1]))
+            .unwrap_or_else(|| root.join("ComfyUI/temp"));
         // The input root joins the snapshot: LoadImage/LoadVideo resolve input-folder
         // names against exactly this argv value, and the door-side i2i canvas law
         // (jobs::check_input_canvas) reads placed files from it.
@@ -1082,6 +1092,7 @@ impl Lifecycle {
         inner.status = Status {
             state: "starting".into(),
             output_root: Some(output_root),
+            temp_root: Some(temp_root),
             input_root: Some(input_root),
             model_roots,
             ..Status::default()

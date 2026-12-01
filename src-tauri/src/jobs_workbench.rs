@@ -299,7 +299,7 @@ impl Jobs {
         let media_root = engine.and_then(|engine| {
             crate::validate_base_url(&base_url)
                 .ok()
-                .and_then(|base| job_outputs::MediaRoot::owned(engine, base.as_str()))
+                .and_then(|base| job_outputs::MediaRoot::for_intent(engine, base.as_str(), &intent))
         });
         let model_roots = engine
             .map(|engine| LocalModels::owned(engine, &base_url))

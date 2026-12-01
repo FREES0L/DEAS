@@ -26,7 +26,7 @@ export const labelCharacters = (label = ''): string[] => label.startsWith('chara
 
 export const H3 = 'MiniMax H3';
 /** Dialects named by the family plugin, in family order. */
-export const dialects = [...new Set((families as { forge?: string }[]).flatMap(f => f.forge ? [f.forge] : []))];
+export const dialects = [...new Set((families as { forge?: string; forgeVariants?: { dialect: string }[] }[]).flatMap(f => [...(f.forge ? [f.forge] : []), ...(f.forgeVariants ?? []).map(v => v.dialect)]))];
 export const dialectOf = (family?: string) => (families as { id: string; forge?: string }[]).find(f => f.id === family)?.forge;
 
 const call = <T>(baseUrl: string, root: string, route: string, body: object) => invoke<T>('native_forge', { baseUrl, root, route, body });
@@ -66,7 +66,7 @@ export interface LayoutRewriteRequest { task: 'scene' | 'item'; width: number; h
 export const layoutRewrite = (root: string, model: string, request: LayoutRewriteRequest) => invoke<string>('native_forge_layout_rewrite', { root, model, request });
 export const nativeForgeTargets = (root: string) => invoke<NativeTargets>('native_forge_targets', { root });
 /** Family dialect -> native writer key; dialects without one stay on the node pack. */
-export const nativeTarget = (dialect?: string) => ({ Illustrious: 'illustrious', Anima: 'anima', Krea2: 'krea2', MOSS: 'moss', 'Qwen Image 2.1': 'qwen_image' } as Record<string, string>)[dialect ?? ''];
+export const nativeTarget = (dialect?: string) => ({ Illustrious: 'illustrious', Pony: 'pony', Anima: 'anima', Krea2: 'krea2', MOSS: 'moss', 'Qwen Image 2.1': 'qwen_image' } as Record<string, string>)[dialect ?? ''];
 /** Discovery qualifies model ids by provider; native requests take the bare id. */
 export const nativeModelId = (id: string) => id.replace(/^(local|openai|ollama):/, '');
 /** The native writer runs a local GGUF itself, so it keeps the `local:` prefix that says so. */

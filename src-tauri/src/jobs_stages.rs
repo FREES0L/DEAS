@@ -273,6 +273,7 @@ fn stage(id: &str, class: &str) -> &'static str {
         "VAEEncode" | "VAEEncodeTiled" => "encode",
         "DaSiWa_MetadataImageSaver"
         | "SaveImage"
+        | "PreviewImage"
         | "SaveVideo"
         | "DEAS_H3StreamVideoSave"
         | "DEAS_SourceVideoStreamSave"
@@ -349,6 +350,7 @@ fn settings(inputs: &Value) -> String {
         "guard_strength",
         "continuity_mask_strength",
         "upscale_sharpness",
+        "temporal_chunking",
         "detection_threshold",
         "max_objects",
         "detect_interval",

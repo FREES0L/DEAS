@@ -2109,13 +2109,21 @@ pub async fn native_forge_targets(root: String) -> Result<Value, String> {
                 .get(key)
                 .or_else(|| m.str("base").and_then(|b| order.get(b)))
                 .map_or(&none, |o| &o.entry);
+            // A DEAS-owned writer lists its own presets in its declared order (the base's order names other presets).
+            let own_presets = m
+                .entry
+                .get("order")
+                .and_then(|o| o.get("quality_presets"))
+                .and_then(Value::as_array)
+                .map(|a| Keys(a.iter().filter_map(|v| v.as_str().map(String::from)).collect()));
+            let preset_order = own_presets.as_ref().unwrap_or(&order.quality_presets);
             json!({
                 "key": key,
                 "label": m.str("label").unwrap_or(key),
                 "modes": m.modes().into_iter().filter(|x| !HIDDEN_MODES.contains(&x.as_str())).collect::<Vec<_>>(),
                 "defaultMode": m.str("default_mode"),
                 "optional": m.optional(),
-                "qualityPresets": names(m.entry.get("quality_presets"), &order.quality_presets),
+                "qualityPresets": names(m.entry.get("quality_presets"), preset_order),
                 "styles": names(m.entry.get("styles"), &order.styles),
                 "aspectRatios": m.entry.get("aspect_ratios").cloned().unwrap_or(Value::Null),
                 "hasNegative": m.entry.get("has_negative").and_then(Value::as_bool) != Some(false),

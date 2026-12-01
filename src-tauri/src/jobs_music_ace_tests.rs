@@ -217,7 +217,7 @@ fn ace_loras_are_bounded_safetensors_with_finite_strength() {
         json!([{"name":"../a.safetensors","strength":1}]),
         json!([{"name":"a.safetensors","strength":11}]),
         json!([{"name":"a.safetensors","strength":1,"extra":1}]),
-        json!((0..9)
+        json!((0..=crate::jobs::MAX_RUN_LORAS)
             .map(|n| json!({"name":format!("{n}.safetensors"),"strength":1}))
             .collect::<Vec<_>>()),
     ] {

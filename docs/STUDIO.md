@@ -119,9 +119,17 @@ source-bound sidecars, never the weights, and do not bypass structural validatio
 roots clears the editing selection. Library retains its normal browsing actions;
 bulk controls live in Studio.
 
+## Preview only
+
+**Options → Output → Preview only** (off by default) writes image results to the backend's temporary
+folder (`ComfyUI/temp`) instead of the Output folder, so tests and prompt experiments leave nothing to
+delete. The result shows, compares and exports as usual; **Save PNG as…** keeps it. The temporary folder
+is cleared when the backend restarts, so old previews in Recent history can show as missing. Video runs are
+always saved. With Refine the DaSiWa image saver (Output package) is required.
+
 ## Selected LoRAs and named sets
 
-Click **LoRAs · count** below the model picker to edit selected weights (-10 to 10)
+There is no limit on active LoRAs. Click **LoRAs · count** below the model picker to edit selected weights (-10 to 10)
 and remove selections. The compact thumbnail list has its own scrollbar; its heading
 and **Add LoRAs** button stay in place, and Saved sets scrolls independently. Drag
 the grip beside a row to reorder it. Holding near the list's top/bottom edge scrolls

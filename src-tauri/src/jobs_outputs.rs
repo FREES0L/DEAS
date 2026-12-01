@@ -32,13 +32,31 @@ impl MediaRoot {
             .ok()?;
         (identity == self.identity).then_some(self.path.as_path())
     }
+    #[cfg(test)]
     pub(super) fn owned(engine: &crate::install::Engine, base: &str) -> Option<Self> {
+        Self::owned_root(engine, base, false)
+    }
+    /// The root a run's results live in: the output folder, or ComfyUI's temp folder for Preview-only.
+    pub(super) fn for_intent(
+        engine: &crate::install::Engine,
+        base: &str,
+        intent: &Value,
+    ) -> Option<Self> {
+        Self::owned_root(engine, base, super::preview_only(intent))
+    }
+    fn owned_root(engine: &crate::install::Engine, base: &str, temp: bool) -> Option<Self> {
         let status = engine.backend.status();
         if status.state != "running"
             || crate::validate_base_url(status.endpoint.as_deref()?).ok()?
                 != crate::validate_base_url(base).ok()?
         {
             return None;
+        }
+        if temp {
+            // ComfyUI creates its temp folder on the first preview; the owned environment holds it.
+            let root = status.temp_root?;
+            std::fs::create_dir_all(&root).ok()?;
+            return Self::capture(root).ok();
         }
         Self::capture(status.output_root?).ok()
     }
@@ -378,7 +396,14 @@ impl Jobs {
         url.query_pairs_mut()
             .append_pair("filename", image["filename"].as_str().unwrap())
             .append_pair("subfolder", image["subfolder"].as_str().unwrap())
-            .append_pair("type", "output");
+            .append_pair(
+                "type",
+                if super::graph_is_preview(&job.plan.graph) {
+                    "temp"
+                } else {
+                    "output"
+                },
+            );
         let mut response = client()?
             .get(url)
             .header(

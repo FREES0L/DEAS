@@ -6285,3 +6285,50 @@ fn the_family_grid_refuses_an_off_grid_canvas_and_names_the_family_grid() {
     bare["height"] = json!(24);
     compile(&bare).expect("an unnamed family keeps the latent-grid floor");
 }
+
+#[test]
+fn preview_only_writes_to_temp_and_lists_history_as_output() {
+    let mut i = intent();
+    i["previewOnly"] = json!(true);
+    assert!(compile(&i).is_ok());
+    for bad in [json!(false), json!("yes"), json!(1)] {
+        let mut b = intent();
+        b["previewOnly"] = bad;
+        assert!(compile(&b).unwrap_err().contains("previewOnly"));
+    }
+    let plain = compile(&intent()).unwrap();
+    assert!(!graph_is_preview(&plain));
+    // Plain SaveImage becomes PreviewImage; the DaSiWa saver keeps its metadata with save_output off.
+    let mut core = plain.clone();
+    preview_saver(&mut core, &i).unwrap();
+    assert_eq!(core["7"]["class_type"], "PreviewImage");
+    assert_eq!(
+        core["7"]["inputs"],
+        json!({"images": plain["7"]["inputs"]["images"]})
+    );
+    assert!(graph_is_preview(&core));
+    let mut meta = plain.clone();
+    civitai_saver(
+        &mut meta,
+        &json!(["DaSiWa_MetadataConfig", "DaSiWa_MetadataImageSaver"]),
+        &i,
+    );
+    preview_saver(&mut meta, &i).unwrap();
+    assert_eq!(meta["7"]["class_type"], "DaSiWa_MetadataImageSaver");
+    assert_eq!(meta["7"]["inputs"]["save_output"], false);
+    assert!(graph_is_preview(&meta));
+    // Without the flag nothing changes; refine needs the saver's post-save output.
+    let mut untouched = plain.clone();
+    preview_saver(&mut untouched, &intent()).unwrap();
+    assert_eq!(untouched, plain);
+    let mut refining = plain.clone();
+    let mut with_refine = i.clone();
+    with_refine["refine"] = json!({});
+    assert!(preview_saver(&mut refining, &with_refine).is_err());
+    // ComfyUI reports the files as type temp; DEAS reads them from the temp root as outputs.
+    let entry = json!({"outputs":{"7":{"images":[{"filename":"DEAS_00001_.png","subfolder":"","type":"temp"}]}}});
+    assert!(job_outputs(&entry, &plain).is_err());
+    let listed = job_outputs(&entry, &core).unwrap();
+    assert_eq!(listed[0]["type"], "output");
+    assert_eq!(listed[0]["filename"], "DEAS_00001_.png");
+}
