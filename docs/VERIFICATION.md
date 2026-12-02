@@ -6563,3 +6563,66 @@ machine rather than regressions here.
 49 196 544 bytes), `…exe.old` removed, no DEAS or python process left, SSH tunnels closed. Left for the
 next session: `handoff\deas.exe` and `handoff\deas66.exe` (0.3.72 cross-builds), `fault66_run.ps1`,
 `restore_final.ps1`, `killpython.ps1`.
+
+## v0.3.72 published, and the Windows update path measured through to the restart click
+
+The release was staged with the documented local build (`./build-linux.sh --release`, then
+`gh release create`) from `6b0d9928`:
+
+| Asset | Size | SHA-256 |
+| --- | --- | --- |
+| `deas.exe` (x86_64-pc-windows-msvc) | 48 911 360 | `ab1da63d477c8f86cace78fed40cc7895b9c6e41d175af8e4023d1f117f06656` |
+| `deas-linux-amd64` | 42 409 024 | `493c8f7bacf3c54fc21170be01cbb6b050edea1afbbf10604dd18eb04cae9629` |
+| `BUILD-MANIFEST.json` | 405 | direct glibc floor 2.39, rustc 1.97.0, node v22.23.5, unsigned |
+
+**The reporter's own flow, replayed.** A scratch folder got the published **v0.3.66** `deas.exe`
+(48 812 544 bytes) and was driven over CDP (WebView2 remote debugging on loopback through a tunnel; the
+WebKit inspector variable alone does not open a CDP port on Windows - `WEBVIEW2_ADDITIONAL_BROWSER_
+ARGUMENTS=--remote-debugging-port=…` does). Welcome screen -> *A beginner*; the copy then found the new
+release and installed it on its own:
+
+```
+deas.exe      len=48 911 360  ver=0.3.72
+deas.exe.old  len=48 812 544  ver=0.3.66
+```
+
+The notice read *"Das DEAS-Update ist installiert. Jetzt neu starten, um es zu verwenden, oder Später
+wählen…"*. Clicking **Jetzt neu starten** left `Get-Process deas` at the same PID (2124, started
+18:31:20) and the UI still printed **DEAS v0.3.66**. That is the defect of #64 reproducing - **on a 0.3.66
+client**, whose restart code is the old one: a self-update replaces the file on disk, never the code that
+is currently executing. The fix in `180c0a6b` can therefore only be judged when a client that already
+contains it (>= 0.3.72) is offered a newer release; the folder used here is now a 0.3.72 install on that
+host, so the check at v0.3.73 is: click *Neustart*, expect a new PID and the new version string. Full
+notes: [#64](https://github.com/darksidewalker/DEAS/issues/64).
+
+## The owner's Linux per-generation numbers (H3 video), recorded from the app's own history
+
+Run on the Linux test box with 0.3.72 (`origin: studio`, owned backend at `127.0.0.1:33141`,
+minimax-h3, 544x704, 107 frames, 8 steps, CFG 1), read back from `recent-generation-history.json`:
+
+| Time | Checkpoint | State | `generationMs` | Peak samples | Peak stats |
+| --- | --- | --- | --- | --- | --- |
+| 17:49:26 | `dasiwa_minimax_h3_ref2va_v5xs_pruned_graviton_turbo_int8_row-wise_convrot_runtime_mixed` | **failed** | - | 8 | VRAM 33.5 GB, disk read 365 MiB/s |
+| 17:49:47 | same | **succeeded** | **47 990 ms** | 48 | GPU 100 %, 378 W, VRAM 33.4 GB, **disk read 5 774 MiB/s** |
+| 17:50:51 | `minimax_h3_ref2va_pruned_int8_convrot` (model swap) | **cancelled by the owner** | - | 46 | GPU 100 %, 359 W, disk read 1 977 MiB/s |
+
+Two honest caveats, both recorded rather than papered over:
+
+- The failed first row's reason is **not recoverable**: its error text is *"The backend rejected or failed
+  this attempt; see its session diagnostics"*, and central Logs live only in memory - after the app
+  closed, that promptId exists in exactly one file (the history itself). That gap is now
+  [#69](https://github.com/darksidewalker/DEAS/issues/69).
+- The model-swap row was cancelled at ~46 s, so it shows the swap *starting* to stream weights
+  (1 977 MiB/s reads, GPU already at 100 %) but gives no completed swap time. The cold-vs-warm video pair
+  B-08 asks for is therefore still incomplete; the successful row is a cold-weights generation (its own
+  disk-read peak is 5.8 GB/s, consistent with streaming a quantized H3 from storage).
+
+## Library probe for #68 (owner-approved file in the real model library)
+
+`checkpoints/Illustrious/deas-refresh-probe.safetensors` (65 910 B, valid safetensors, toy tensors) added
+while the app ran: `POST /v1/models/refresh` answered `{"ok":true,"refreshed":218,"roots":["primary saved
+models folder"]}` and `GET /v1/models?q=deas-refresh-probe` returned the file with
+`family=None detectedFamily=None component=None`. So a checkpoint added at runtime **is** indexed and the
+refresh door **does** name its roots; the file is simply known-but-unusable, and the pickers keep only
+entries with a `component`, so it disappears without a trace. Probes deleted, index back to 217 models.
+Diagnosis and next step in [#68](https://github.com/darksidewalker/DEAS/issues/68).
