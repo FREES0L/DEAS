@@ -600,6 +600,28 @@ impl Engine {
         }
         Some(triton_expected(&plan) && triton_installed(Path::new(&plan.request.storage_path)))
     }
+    /// For the running owned backend at `base`: whether its own saved startup selects an attention
+    /// kernel Torch Dynamo cannot trace, which makes Torch Compile's `inductor` unusable even when
+    /// Triton is installed. Only a claim for that exact endpoint; false means "no claim".
+    pub(crate) fn owned_compile_unsafe_attention(&self, base: &str) -> bool {
+        let status = self.backend.status();
+        if status.state != "running"
+            || crate::validate_base_url(status.endpoint.as_deref().unwrap_or_default()).ok()
+                != crate::validate_base_url(base).ok()
+        {
+            return false;
+        }
+        let guard = lock(&self.inner);
+        let Some(approved) = guard.approved.as_ref() else {
+            return false;
+        };
+        let plan = approved.plan();
+        crate::startup::compile_unsafe_attention(
+            Path::new(plan.request.storage_path.as_str()),
+            Some(plan),
+        )
+        .is_some()
+    }
     /// Read-only dependency check for the owned backend; lists every check, launches nothing.
     pub(crate) fn backend_test(&self) -> Vec<crate::backend::DependencyCheck> {
         let g = lock(&self.inner);
@@ -3491,13 +3513,31 @@ mod tests {
         use crate::jobs::validate_compile_triton as check;
         let inductor = serde_json::json!({"options":{"compile":"inductor"}});
         let graphs = serde_json::json!({"options":{"compile":"cudagraphs"}});
-        assert!(check(&inductor, Some(false))
+        assert!(check(&inductor, Some(false), false)
             .unwrap_err()
             .contains("needs Triton"));
-        assert!(check(&inductor, Some(true)).is_ok());
-        assert!(check(&inductor, None).is_ok());
-        assert!(check(&graphs, Some(false)).is_ok());
-        assert!(check(&serde_json::json!({}), Some(false)).is_ok());
+        assert!(check(&inductor, Some(true), false).is_ok());
+        assert!(check(&inductor, None, false).is_ok());
+        assert!(check(&graphs, Some(false), false).is_ok());
+        assert!(check(&serde_json::json!({}), Some(false), false).is_ok());
+    }
+    #[test]
+    fn torch_compile_inductor_is_refused_while_the_backend_starts_comfy_kitchen_attention() {
+        use crate::jobs::validate_compile_triton as check;
+        let inductor = serde_json::json!({"options":{"compile":"inductor"}});
+        // Triton is installed; the environment's own attention flag is still the blocker
+        // (measured on Windows 0.3.71: the job died at the sampler).
+        let error = check(&inductor, Some(true), true).unwrap_err();
+        assert!(error.contains("Comfy Kitchen attention"), "{error}");
+        assert!(error.contains("Attention backend"), "{error}");
+        assert!(check(&inductor, Some(true), false).is_ok());
+        assert!(check(
+            &serde_json::json!({"options":{"compile":"cudagraphs"}}),
+            Some(true),
+            true
+        )
+        .is_ok());
+        assert!(check(&serde_json::json!({"options": {}}), Some(true), true).is_ok());
     }
     #[test]
     fn only_revision_mismatches_are_repairable_not_modified_sources() {

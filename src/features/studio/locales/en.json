@@ -712,6 +712,8 @@
   "studio.run.opt.off": "Off",
   "studio.run.opt.attention.sage": "Needs the sageattention Python package in the backend; without it the job fails.",
   "studio.run.opt.compile.kitchen": "Not combinable with Comfy Kitchen attention.",
+  "studio.run.opt.compile.beta": "Beta",
+  "studio.run.opt.compile.startupKitchen": "This environment starts with Comfy Kitchen attention, whose kernel Dynamo cannot trace, so inductor cannot run. Choose another compile backend or Off, or switch Attention backend under Backend → Startup optimizations.",
   "studio.run.metadata.apply": "Use these settings",
   "studio.run.metadata.skipped": "Not carried over: {items}",
   "studio.run.metadata.applied": "All settings applied.",

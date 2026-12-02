@@ -144,6 +144,8 @@ export interface RecipeAllowlist {
   readonly compile?: readonly string[];
   /** Owned GPU environment only: whether Triton (needed by Torch Compile's `inductor` backend) is installed. Absent = not judged (external or CPU backend). */
   readonly triton?: boolean;
+  /** Owned environment only: its saved startup selects an attention kernel Torch Dynamo cannot trace, which makes `inductor` unusable whatever Triton is. Absent = not judged. */
+  readonly attentionCompileUnsafe?: boolean;
   readonly upscaleModels?: readonly string[];
   readonly latentUpscaleModels?: readonly string[];
   /** Core `FrameInterpolationModelLoader` files (RIFE) and the installed RTX node's upscale modes, for TVE post-processing. */

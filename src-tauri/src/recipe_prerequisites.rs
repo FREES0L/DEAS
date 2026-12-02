@@ -612,7 +612,18 @@ pub async fn native_recipe_prerequisites(
     engine: tauri::State<'_, crate::install::Engine>,
 ) -> Result<Value, String> {
     let triton = engine.owned_triton(&base_url);
-    recipe_prerequisites(base_url, triton).await
+    let unsafe_attention = engine.owned_compile_unsafe_attention(&base_url);
+    let mut evidence = recipe_prerequisites(base_url, triton).await?;
+    apply_owned_compile_claims(&mut evidence, triton, unsafe_attention);
+    Ok(evidence)
+}
+/// What the owned environment (and only it) claims about Torch Compile: whether Triton is there, and
+/// whether its own startup selects an attention kernel Dynamo cannot trace. A non-owned endpoint has
+/// neither claim, so both fields stay absent and the Studio card does not speak for it.
+fn apply_owned_compile_claims(evidence: &mut Value, triton: Option<bool>, unsafe_attention: bool) {
+    let Some(triton) = triton else { return };
+    evidence["allowlist"]["triton"] = Value::Bool(triton);
+    evidence["allowlist"]["attentionCompileUnsafe"] = Value::Bool(unsafe_attention);
 }
 /// Read-only discovery; `triton` is the owned GPU environment's Triton state, `None` elsewhere.
 pub async fn recipe_prerequisites(base_url: String, triton: Option<bool>) -> Result<Value, String> {
@@ -640,6 +651,27 @@ pub async fn recipe_prerequisites(base_url: String, triton: Option<bool>) -> Res
         evidence["allowlist"]["triton"] = Value::Bool(triton);
     }
     Ok(evidence)
+}
+
+#[cfg(test)]
+mod owned_compile_claim_tests {
+    use super::apply_owned_compile_claims;
+    use serde_json::json;
+
+    #[test]
+    fn the_owned_environment_names_both_compile_claims_and_a_foreign_endpoint_names_neither() {
+        let mut evidence = json!({"allowlist": {}});
+        apply_owned_compile_claims(&mut evidence, Some(true), true);
+        assert_eq!(evidence["allowlist"]["triton"], json!(true));
+        assert_eq!(evidence["allowlist"]["attentionCompileUnsafe"], json!(true));
+        apply_owned_compile_claims(&mut evidence, Some(false), false);
+        assert_eq!(evidence["allowlist"]["attentionCompileUnsafe"], json!(false));
+        // A remote or stopped backend makes no claim, so the card keeps its generic hint.
+        let mut foreign = json!({"allowlist": {}});
+        apply_owned_compile_claims(&mut foreign, None, true);
+        assert!(foreign["allowlist"]["triton"].is_null());
+        assert!(foreign["allowlist"]["attentionCompileUnsafe"].is_null());
+    }
 }
 
 #[cfg(test)]

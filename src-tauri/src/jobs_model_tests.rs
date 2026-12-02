@@ -22,6 +22,41 @@ fn model_file(root: &Path, category: &str, name: &str) -> PathBuf {
 /// tensor that fills the file, and the file is sparse, so nothing lands on disk. Used to make the
 /// host-memory estimator see a huge footprint deterministically, without depending on the test
 /// machine's RAM.
+/// Mark a file sparse before extending it. Linux holes come free with `set_len`; NTFS only holes
+/// when the sparse attribute is set first, otherwise a 2 GiB-times-several extension is a plain
+/// allocation and fails with `ERROR_DISK_FULL` on a volume that cannot hold it.
+#[cfg(windows)]
+fn make_sparse(path: &Path) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Ioctl::FSCTL_SET_SPARSE;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    let mut returned: u32 = 0;
+    // `SetFileInformationByHandle` cannot set the sparse attribute; the documented way is this
+    // control code, and it has to arrive before the file is extended.
+    let ok = unsafe {
+        DeviceIoControl(
+            file.as_raw_handle() as _,
+            FSCTL_SET_SPARSE,
+            core::ptr::null(),
+            0,
+            core::ptr::null_mut(),
+            0,
+            &mut returned,
+            core::ptr::null_mut(),
+        )
+    };
+    assert_ne!(
+        ok,
+        0,
+        "the fixture volume must accept sparse files: {}",
+        std::io::Error::last_os_error()
+    );
+}
+
+#[cfg(not(windows))]
+fn make_sparse(_path: &Path) {}
+
 async fn huge_declaration(root: &Path, category: &str, name: &str, gib: u64) -> PathBuf {
     let path = root.join(category).join(name);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -34,6 +69,8 @@ async fn huge_declaration(root: &Path, category: &str, name: &str, gib: u64) -> 
     let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
     bytes.extend(&header);
     std::io::Write::write_all(&mut file, &bytes).unwrap();
+    drop(file);
+    make_sparse(&path);
     std::fs::File::options()
         .write(true)
         .open(&path)

@@ -712,6 +712,8 @@
   "studio.run.opt.off": "Désactivé",
   "studio.run.opt.attention.sage": "Nécessite le paquet Python sageattention dans le backend ; sinon la tâche échoue.",
   "studio.run.opt.compile.kitchen": "Non combinable avec l’attention Comfy Kitchen.",
+  "studio.run.opt.compile.beta": "Bêta",
+  "studio.run.opt.compile.startupKitchen": "Cet environnement démarre avec l’attention Comfy Kitchen, dont Dynamo ne peut pas tracer le kernel ; inductor ne peut donc pas s’exécuter. Choisis un autre backend de compilation ou Arrêt, ou change le backend d’attention dans Backend → Optimisations de démarrage.",
   "studio.run.metadata.apply": "Reprendre ces réglages",
   "studio.run.metadata.skipped": "Non repris : {items}",
   "studio.run.metadata.applied": "Tous les réglages ont été repris.",

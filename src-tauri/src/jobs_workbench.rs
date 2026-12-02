@@ -70,13 +70,22 @@ impl Session {
 
 /// Torch Compile's default `inductor` backend generates Triton kernels on the GPU. Refuse it before any
 /// upload when the job targets the owned GPU backend and that environment has no usable Triton;
-/// external and CPU backends (`owned_triton = None`) are not judged here.
+/// external and CPU backends (`owned_triton = None`) are not judged here. `unsafe_attention` is the
+/// same owned environment answering for itself: its saved startup selects an attention kernel Dynamo
+/// cannot trace, so compiling dies inside the sampler whatever Triton is installed.
 pub(crate) fn validate_compile_triton(
     intent: &Value,
     owned_triton: Option<bool>,
+    unsafe_attention: bool,
 ) -> Result<(), String> {
-    if intent["options"]["compile"].as_str() == Some("inductor") && owned_triton == Some(false) {
+    if intent["options"]["compile"].as_str() != Some("inductor") {
+        return Ok(());
+    }
+    if owned_triton == Some(false) {
         return Err("Torch Compile (inductor) needs Triton, which this owned environment does not have for its GPU; run Backend → Upgrade to install it, or choose another compile backend or Off".into());
+    }
+    if unsafe_attention {
+        return Err("Torch Compile (inductor) cannot run while this backend starts with Comfy Kitchen attention: Torch Dynamo cannot trace that kernel, and the run dies inside the sampler. Choose another compile backend or Off, or pick another Attention backend under Backend → Startup optimizations (the Speed+ preset selects Comfy Kitchen)".into());
     }
     Ok(())
 }
@@ -246,7 +255,13 @@ impl Jobs {
             .and_then(|e| e.approved_plan())
             .map(|p| p.request.backend);
         crate::jobs_video_post::validate_rtx_hardware(&intent, plan_backend.as_ref())?;
-        validate_compile_triton(&intent, engine.and_then(|e| e.owned_triton(&base_url)))?;
+        validate_compile_triton(
+            &intent,
+            engine.and_then(|e| e.owned_triton(&base_url)),
+            engine
+                .map(|e| e.owned_compile_unsafe_attention(&base_url))
+                .unwrap_or(false),
+        )?;
         let held = Arc::new(Jobs(
             Arc::new(Mutex::new(Session {
                 studio: true,

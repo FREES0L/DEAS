@@ -33,6 +33,11 @@ const PACKAGES: [(&str, &str); 2] = [
 
 /// Named presets, resolved against the installed hardware at every start (a new GPU re-resolves them).
 const PRESETS: [&str; 3] = ["speed", "compatibility", "off"];
+/// Attention flags whose kernel Torch Dynamo cannot trace, so Torch Compile's `inductor` dies inside
+/// the sampler. Measured on the Windows test host (0.3.71 session): `--use-ck-attention` + inductor
+/// fails with a `__dlpack__` FakeTensor error in `comfy_kitchen.prequantize_int8_attention`. The
+/// other members of the attention group are not measured, so they are not refused.
+const COMPILE_UNSAFE_ATTENTION: [&str; 1] = ["--use-ck-attention"];
 /// ComfyUI's paid API node catalogue. Current cores only; the probe below decides.
 const PARTNER_FLAG: &str = "--disable-partner-nodes";
 
@@ -179,6 +184,18 @@ pub fn packages(root: &Path) -> Vec<&'static str> {
         .collect()
 }
 
+/// Which compile-unsafe attention flag this environment's effective startup selects (`None` when it
+/// selects none of them). Presets resolve against the installed plan, exactly like `args`.
+pub fn compile_unsafe_attention(
+    root: &Path,
+    plan: Option<&crate::install::Plan>,
+) -> Option<&'static str> {
+    resolve(read(root).ok()?, plan)
+        .flags
+        .iter()
+        .find_map(|flag| COMPILE_UNSAFE_ATTENTION.iter().find(|unsafe_flag| **unsafe_flag == *flag).copied())
+}
+
 pub fn read(root: &Path) -> Result<Startup, String> {
     match std::fs::read(root.join(FILE)) {
         Ok(bytes) => serde_json::from_slice(crate::bom_free(&bytes))
@@ -298,6 +315,51 @@ mod tests {
             fast: fast.iter().map(|f| f.to_string()).collect(),
             ..Default::default()
         }
+    }
+
+    fn gpu_plan(cc: &str) -> crate::install::Plan {
+        let mut p: crate::install::Plan = serde_json::from_value(serde_json::json!({
+            "id":"p","request":{"storagePath":"/env","backend":"nvidia","features":[],"options":{"sage":false,"radial":false,"flash":false,"ffmpeg":false},"comfyRef":"master"},
+            "steps":[],"warnings":[],"unsupportedOptions":[],"canExecute":true,"hardware":null,"torch":null
+        }))
+        .unwrap();
+        p.hardware = Some(
+            serde_json::from_value(serde_json::json!({
+                "vendor":"NVIDIA","name":"GPU","uuid":"u","driverVersion":"1","computeCapability":cc
+            }))
+            .unwrap(),
+        );
+        p
+    }
+
+    #[test]
+    fn compile_unsafe_attention_follows_the_resolved_startup_not_the_saved_text() {
+        let root = tempfile::tempdir().unwrap();
+        let rtx = gpu_plan("12.0");
+        // No saved file means Speed+, which resolves to Comfy Kitchen attention on this GPU.
+        assert_eq!(
+            compile_unsafe_attention(root.path(), Some(&rtx)),
+            Some("--use-ck-attention")
+        );
+        // Speed+ on a GPU too old for the INT8 kernel never selects it, so nothing is blocked.
+        assert_eq!(compile_unsafe_attention(root.path(), Some(&gpu_plan("6.1"))), None);
+        write(root.path(), Startup { preset: Some("compatibility".into()), ..Default::default() }).unwrap();
+        assert_eq!(compile_unsafe_attention(root.path(), Some(&rtx)), None);
+        write(root.path(), s(&["--use-pytorch-cross-attention"], &[])).unwrap();
+        assert_eq!(compile_unsafe_attention(root.path(), Some(&rtx)), None);
+        // An explicit choice is named whatever the plan is; the user picked that kernel.
+        write(root.path(), s(&["--use-ck-attention"], &[])).unwrap();
+        assert_eq!(
+            compile_unsafe_attention(root.path(), Some(&rtx)),
+            Some("--use-ck-attention")
+        );
+        assert_eq!(
+            compile_unsafe_attention(root.path(), Some(&gpu_plan("6.1"))),
+            Some("--use-ck-attention")
+        );
+        // Sage and Flash are not measured as compile-unsafe, so only Comfy Kitchen is listed here.
+        write(root.path(), s(&[], &["autotune"])).unwrap();
+        assert_eq!(compile_unsafe_attention(root.path(), Some(&rtx)), None);
     }
 
     #[test]

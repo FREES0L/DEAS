@@ -712,6 +712,8 @@
   "studio.run.opt.off": "Kapalı",
   "studio.run.opt.attention.sage": "Backendta sageattention Python paketi gerekir; yoksa iş başarısız olur.",
   "studio.run.opt.compile.kitchen": "Comfy Kitchen attention ile birlikte kullanılamaz.",
+  "studio.run.opt.compile.beta": "Beta",
+  "studio.run.opt.compile.startupKitchen": "Bu ortam Comfy Kitchen attention ile başlıyor; Dynamo bu çekirdeği izleyemediği için inductor çalışamaz. Başka bir derleme backend’i ya da Kapalı seçin veya Backend → Başlangıç optimizasyonları içinde Attention backend’i değiştirin.",
   "studio.run.metadata.apply": "Bu ayarları kullan",
   "studio.run.metadata.skipped": "Aktarılamadı: {items}",
   "studio.run.metadata.applied": "Tüm ayarlar uygulandı.",

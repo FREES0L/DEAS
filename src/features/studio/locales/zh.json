@@ -712,6 +712,8 @@
   "studio.run.opt.off": "关闭",
   "studio.run.opt.attention.sage": "后端需要 Python 包 sageattention；缺少时任务会失败。",
   "studio.run.opt.compile.kitchen": "不能与 Comfy Kitchen 注意力同时使用。",
+  "studio.run.opt.compile.beta": "测试",
+  "studio.run.opt.compile.startupKitchen": "此环境以 Comfy Kitchen attention 启动，Dynamo 无法追踪该内核，因此 inductor 无法运行。请选择其他编译后端或“关闭”，或在“后端 → 启动优化”中更改 Attention 后端。",
   "studio.run.metadata.apply": "使用这些设置",
   "studio.run.metadata.skipped": "未能套用：{items}",
   "studio.run.metadata.applied": "已套用所有设置。",

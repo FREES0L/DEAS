@@ -34,6 +34,27 @@ describe('run options', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/no Triton for its GPU/);
   });
 
+  it('drops inductor while the environment itself starts with Comfy Kitchen attention', () => {
+    // The Windows 0.3.71 session: Triton installed, inductor selected, and the job still died in the
+    // sampler because the backend's own startup (Speed+) passes --use-ck-attention.
+    const compiling = { ...allow, nodes: [...allow.nodes, 'TorchCompileModel'], compile: ['inductor', 'cudagraphs'], triton: true };
+    const pick: OptionsPref = { ...defaultOptions, compile: 'inductor' };
+    expect(runOptions(pick, compiling)).toEqual({ compile: 'inductor' });
+    expect(runOptions(pick, { ...compiling, attentionCompileUnsafe: true })).toBeUndefined();
+    expect(runOptions({ ...pick, compile: 'cudagraphs' }, { ...compiling, attentionCompileUnsafe: true })).toEqual({ compile: 'cudagraphs' });
+    render(<I18nProvider><OptionsPanel value={pick} onChange={() => {}} allow={{ ...compiling, attentionCompileUnsafe: true }} imageInput={false} onRead={() => {}} canRead /></I18nProvider>);
+    const select = screen.getByRole('combobox', { name: 'torch.compile' }) as HTMLSelectElement;
+    expect((select.querySelector('option[value="inductor"]') as HTMLOptionElement).disabled).toBe(true);
+    expect((select.querySelector('option[value="cudagraphs"]') as HTMLOptionElement).disabled).toBe(false);
+    expect(select.querySelector('option[value="inductor"]')!.textContent).toContain('inductor (Beta)');
+    expect(screen.getByRole('alert').textContent).toMatch(/Comfy Kitchen attention/);
+    // Without the claim (external backend), the generic hint stays and inductor is selectable.
+    cleanup();
+    render(<I18nProvider><OptionsPanel value={pick} onChange={() => {}} allow={compiling} imageInput={false} onRead={() => {}} canRead /></I18nProvider>);
+    expect((screen.getByRole('combobox', { name: 'torch.compile' }).querySelector('option[value="inductor"]') as HTMLOptionElement).disabled).toBe(false);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('rejects stale or malformed remembered state', () => {
     expect(isOptionsPref(all)).toBe(true);
     for (const bad of [null, { ...all, tile: 500 }, { ...all, cache: 'TeaCache' }, { ...all, threshold: 4 }, { ...all, vae: 'x' }, { ...all, sigmas: 3 }, { ...all, chunkHeadroom: 5 }, { ...all, output: { codec: 'H.266' } }]) expect(isOptionsPref(bad)).toBe(false);

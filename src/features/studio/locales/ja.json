@@ -712,6 +712,8 @@
   "studio.run.opt.off": "オフ",
   "studio.run.opt.attention.sage": "バックエンドに Python パッケージ sageattention が必要です。無い場合ジョブは失敗します。",
   "studio.run.opt.compile.kitchen": "Comfy Kitchen アテンションとは併用できません。",
+  "studio.run.opt.compile.beta": "ベータ",
+  "studio.run.opt.compile.startupKitchen": "この環境は Comfy Kitchen アテンションで起動するため、Dynamo がそのカーネルを追跡できず inductor は実行できません。別のコンパイルバックエンドか Off を選ぶか、バックエンド → 起動最適化 でアテンションバックエンドを変更してください。",
   "studio.run.metadata.apply": "この設定を使う",
   "studio.run.metadata.skipped": "引き継げませんでした: {items}",
   "studio.run.metadata.applied": "すべての設定を適用しました。",

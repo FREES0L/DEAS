@@ -712,6 +712,8 @@
   "studio.run.opt.off": "Выкл.",
   "studio.run.opt.attention.sage": "Требуется Python-пакет sageattention в бэкенде; без него задание упадёт.",
   "studio.run.opt.compile.kitchen": "Несовместимо с attention Comfy Kitchen.",
+  "studio.run.opt.compile.beta": "бета",
+  "studio.run.opt.compile.startupKitchen": "Эта среда запускается с attention Comfy Kitchen, чей ядро Dynamo не может проследить, поэтому inductor не работает. Выберите другой backend компиляции или «Выкл.», либо смените Attention backend в «Бэкенд → Оптимизации запуска».",
   "studio.run.opt.compile.noTriton": "В этом окружении нет Triton для его GPU, поэтому компилятор inductor не может работать. Бэкенд → Обновить установит его; другие бэкенды компиляции останутся доступны.",
   "studio.run.indexGap": "Бэкенд видит {count} файл(ов) модели вне этого индекса. Обновление проверит настроенные папки моделей.",
   "studio.run.backendOnlyLora": "Из списка ComfyUI; локальные метаданные недоступны.",
