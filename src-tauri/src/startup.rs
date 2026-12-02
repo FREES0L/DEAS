@@ -193,7 +193,12 @@ pub fn compile_unsafe_attention(
     resolve(read(root).ok()?, plan)
         .flags
         .iter()
-        .find_map(|flag| COMPILE_UNSAFE_ATTENTION.iter().find(|unsafe_flag| **unsafe_flag == *flag).copied())
+        .find_map(|flag| {
+            COMPILE_UNSAFE_ATTENTION
+                .iter()
+                .find(|unsafe_flag| **unsafe_flag == *flag)
+                .copied()
+        })
 }
 
 pub fn read(root: &Path) -> Result<Startup, String> {
@@ -342,8 +347,18 @@ mod tests {
             Some("--use-ck-attention")
         );
         // Speed+ on a GPU too old for the INT8 kernel never selects it, so nothing is blocked.
-        assert_eq!(compile_unsafe_attention(root.path(), Some(&gpu_plan("6.1"))), None);
-        write(root.path(), Startup { preset: Some("compatibility".into()), ..Default::default() }).unwrap();
+        assert_eq!(
+            compile_unsafe_attention(root.path(), Some(&gpu_plan("6.1"))),
+            None
+        );
+        write(
+            root.path(),
+            Startup {
+                preset: Some("compatibility".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(compile_unsafe_attention(root.path(), Some(&rtx)), None);
         write(root.path(), s(&["--use-pytorch-cross-attention"], &[])).unwrap();
         assert_eq!(compile_unsafe_attention(root.path(), Some(&rtx)), None);

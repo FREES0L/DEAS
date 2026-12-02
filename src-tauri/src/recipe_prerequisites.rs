@@ -665,7 +665,10 @@ mod owned_compile_claim_tests {
         assert_eq!(evidence["allowlist"]["triton"], json!(true));
         assert_eq!(evidence["allowlist"]["attentionCompileUnsafe"], json!(true));
         apply_owned_compile_claims(&mut evidence, Some(false), false);
-        assert_eq!(evidence["allowlist"]["attentionCompileUnsafe"], json!(false));
+        assert_eq!(
+            evidence["allowlist"]["attentionCompileUnsafe"],
+            json!(false)
+        );
         // A remote or stopped backend makes no claim, so the card keeps its generic hint.
         let mut foreign = json!({"allowlist": {}});
         apply_owned_compile_claims(&mut foreign, None, true);
