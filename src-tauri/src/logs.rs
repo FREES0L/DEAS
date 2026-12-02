@@ -528,7 +528,7 @@ mod tests {
                 .any(|entry| entry.text == marker),
             "the appended entry must be readable from the log file"
         );
-        assert_eq!(native_logs_file().map(|p| PathBuf::from(p)), Some(path));
+        assert_eq!(native_logs_file().map(PathBuf::from), Some(path));
     }
 
     #[test]
@@ -570,11 +570,10 @@ mod tests {
             );
         }
         push(Source::Deas, marker);
-        let (mut written, mut size_after) = (0usize, 0u64);
-        {
+        let (written, size_after) = {
             let mut s = store();
-            (written, size_after) = s.rotate_if_over(1);
-        }
+            s.rotate_if_over(1)
+        };
         let entries = restore_entries(&read_tail(&path).unwrap());
         assert!(written > 0, "an oversized file must rotate");
         assert!(

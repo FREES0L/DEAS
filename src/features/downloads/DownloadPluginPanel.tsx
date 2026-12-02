@@ -11,6 +11,7 @@ import { isString, oneOf, usePref } from '../../lib/preferences';
 import { changeModelFiles, editLibraryLora, fetchModelInfo, linkModelInfo, readModelScanStatus, startModelScan } from '../../lib/models';
 import { claimDownloadRefresh, loadInstalledListing, refreshAfterDownloads, reloadAfterFetch, rememberInstalledListing } from './installedListing';
 import { InstalledGallery } from './InstalledGallery';
+import { ScanModeDialog } from './ScanModeDialog';
 import { CatalogGallery,type CatalogCard } from './CatalogGallery';
 import { LibraryGlyph } from './LibraryGlyph';
 import type { LocalModel, LoraEdit, ModelRefreshScope, ModelScanScope, ModelScanStatus } from '../../lib/models';
@@ -120,7 +121,7 @@ function InstalledModels({root,locked,category,setCategory,onCompanion}:{root:st
  const publishInfo=(v:LocalModel)=>{const updates=refreshModelPreviews([v]);setModels(old=>old?patchModels(old,updates):old);publishModelLibrary({root,updates});};
  const fetch=(m:LocalModel)=>{setLastOp('fetch');void io.request(async()=>fetchModelInfo(m.path,(await readAuthStatus()).some(p=>p.providerId==='civitai'&&p.configured),savePreview),publishInfo);};
  const link=(m:LocalModel,url:string)=>{setLastOp('link');void io.request(async()=>linkModelInfo(m.path,url,(await readAuthStatus()).some(p=>p.providerId==='civitai'&&p.configured),savePreview),publishInfo);};
- const [scanScope,setScanScope]=useState<ModelScanScope>('all');
+ const [scanScope,setScanScope]=useState<ModelScanScope>('all');const [askScanMode,setAskScanMode]=useState(false);
  const [scanStatus,setScanStatus]=useState<ModelScanStatus|null>(null);const [statusError,setStatusError]=useState(false);const scanEpoch=useRef(0);
  const scanning=scanStatus?.state==='running';
  const [fileBusy,setFileBusy]=useState(false);
@@ -169,7 +170,7 @@ function InstalledModels({root,locked,category,setCategory,onCompanion}:{root:st
   }catch{if(alive)setStatusError(true);}finally{if(alive)timer=setTimeout(()=>void poll(),1000);}};
   void poll();return()=>{alive=false;clearTimeout(timer);};
  },[root,io.native]);
- const startScan=()=>{scanEpoch.current++;void io.request(async()=>startModelScan(root,scanScope,(await readAuthStatus()).some(p=>p.providerId==='civitai'&&p.configured)),value=>{scanEpoch.current++;setScanStatus(value);});};
+ const startScan=(missingOnly:boolean)=>{scanEpoch.current++;void io.request(async()=>startModelScan(root,scanScope,(await readAuthStatus()).some(p=>p.providerId==='civitai'&&p.configured),missingOnly?{missingOnly:true}:undefined),value=>{scanEpoch.current++;setScanStatus(value);});};
  const fetchBatch=(targets:LocalModel[],missingOnly:boolean)=>{scanEpoch.current++;void io.request(async()=>startModelScan(root,'all',(await readAuthStatus()).some(p=>p.providerId==='civitai'&&p.configured),{paths:targets.map(m=>m.path),missingOnly,savePreview}),value=>{scanEpoch.current++;setScanStatus(value);});};
  const detail=(m:LocalModel)=>{const c=m.info?.civitai;const s=c?.settings;const settings=s?[s.sampler,s.scheduler,s.steps!==undefined&&t('downloads.installed.steps',{n:s.steps}),s.cfgScale!==undefined&&t('downloads.installed.cfg',{n:s.cfgScale}),s.size,s.clipSkip!==undefined&&t('downloads.installed.clipSkip',{n:s.clipSkip})].filter(Boolean).join(' · '):'';
   return <div className="download-picker"><ModelDeclaredBadge model={m}/><ModelAdvice check={checkModel(m)}/><ModelCompanionAdvice model={m} models={models??[]} locked={locked} onOpen={onCompanion}/><dl className="download-identity">
@@ -184,7 +185,8 @@ function InstalledModels({root,locked,category,setCategory,onCompanion}:{root:st
   actions={<>
    {io.native&&!!models&&models.length>0&&<div className="library-scan-tools">
     <label>{t('downloads.installed.scanScope')}<select data-scan-scope aria-label={t('downloads.installed.scanScope')} value={scanScope} disabled={locked||scanning||io.busy} onChange={e=>setScanScope(e.target.value as 'all'|'models'|'loras')}><option value="all">{t('downloads.installed.scopeAll')}</option><option value="models">{t('downloads.installed.scopeModels')}</option><option value="loras">{t('downloads.installed.scopeLoras')}</option></select></label>
-    <button className="action-button" type="button" data-scan-files title={t('downloads.installed.scanAllHelp')} disabled={locked||scanning||fileBusy||io.busy||!scanStatus||statusError} onClick={startScan}>{t('downloads.installed.scanAll')}</button>
+    <button className="action-button" type="button" data-scan-files title={t('downloads.installed.scanAllHelp')} disabled={locked||scanning||fileBusy||io.busy||!scanStatus||statusError} onClick={()=>setAskScanMode(true)}>{t('downloads.installed.scanAll')}</button>
+    {askScanMode&&<ScanModeDialog onDone={mode=>{setAskScanMode(false);if(mode)startScan(mode==='missing');}}/>}
    </div>}
   </>}
   feedback={<>

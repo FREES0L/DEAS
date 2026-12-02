@@ -1,5 +1,19 @@
 # News
 
+## 0.3.73
+
+- **TVE handles long videos.** Upscale model and RIFE now stream the video window by window instead of loading it all at once, so a one-minute clip no longer runs out of GPU memory. Restart the backend once after updating.
+- **TVE jobs appear in the Studio queue** and show their progress in the TVE panel.
+- **Scan Files asks what to scan.** *Library → Installed → Scan Files* now offers **Only without metadata** (skips files that already have a CivitAI match) or **Full scan**.
+- **Unusable checkpoints are named, not hidden.** Studio's checkpoint picker lists model files no pipeline can run under **Not usable** with the reason.
+- **Missing text encoders and VAEs are explained.** An empty *Model files* slot opens and says which folders were searched, what the model family accepts, and why each file there was skipped.
+- **Logs survive a restart.** Central Logs are mirrored into `deas-log.jsonl` in the app data folder and read back on the next start.
+- **Fixed:** the *DEAS app only* update step could be refused (0.3.72 regression).
+
+## 0.3.72
+
+- **Random seeds are never submitted twice**, Chat writes for the checkpoint you named, Torch Compile *inductor* is refused with Comfy Kitchen attention, the backend starts faster on Windows, *Restart now* loads the updated build on Windows, and the update dialog says when there is nothing to update.
+
 ## 0.3.68
 
 - **Generated music plays in the Studio preview again on Linux.** YuE2 and ACE-Step results showed a player that never started.

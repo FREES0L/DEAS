@@ -27,3 +27,23 @@ export function componentFilesNamed(models:readonly LocalModel[],patterns:readon
  const wanted=(model:LocalModel)=>patterns.some(pattern=>(model.name.split(/[\\/]/).pop()??'').toLowerCase().includes(pattern));
  return [...new Set(models.filter(model=>['text_encoders','clip'].includes(model.category)&&checkModel(model).compatibility!=='blocked'&&!/\.gguf$/i.test(model.name)&&(all||wanted(model))).map(model=>model.name))].sort((a,b)=>a.localeCompare(b));
 }
+
+/** Why a slot offers no file (issues #72/#74): which folders were searched, what the family accepts, and why each file found there was passed over. Pure projection of the scanned listing; nothing is loaded. */
+export interface ComponentMiss { folders:string[]; identities:string[]; patterns:string[]; candidates:{name:string;reason:'header'|'name'|'blocked'|'gguf';detail?:string}[]; total:number }
+export function componentMiss(models:readonly LocalModel[],family:ComponentFamily,slot:ComponentSlot,limit=3):ComponentMiss {
+ const folders=slot==='vaes'||slot==='audioVaes'?['vae']:['text_encoders','clip'];
+ const patterns=family[slot]??[],identities=family.components?.[slot]??[];
+ const candidates:ComponentMiss['candidates']=[];let total=0;
+ for(const model of models){
+  if(!folders.includes(model.category))continue;
+  const base=(model.name.split(/[\\/]/).pop()??'').toLowerCase();
+  const check=checkModel(model);
+  const candidate:ComponentMiss['candidates'][number]|null=check.compatibility==='blocked'?{name:model.name,reason:'blocked',detail:check.reasons[0]?.code??'conflict'}
+   :slot!=='textEncoders'&&/\.gguf$/i.test(model.name)?{name:model.name,reason:'gguf'}
+   :model.component?(identities.includes(model.component)?null:{name:model.name,reason:'header',detail:model.component})
+   :patterns.some(pattern=>base.includes(pattern))?null:{name:model.name,reason:'name'};
+  if(!candidate)continue;
+  total++;if(candidates.length<limit)candidates.push(candidate);
+ }
+ return {folders,identities:[...identities],patterns:[...patterns],candidates,total};
+}

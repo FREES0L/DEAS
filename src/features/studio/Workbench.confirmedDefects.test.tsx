@@ -101,3 +101,37 @@ test('manual SAM refinement omits enabled Lying Sigma without changing its autho
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.lyingSigma')!)).toHaveProperty('factor',-0.05);
  expect(runWorkbenchJob).not.toHaveBeenCalled();
 });
+
+test('issue #68: a listed model file no pipeline can run is named in the picker with its reason, not dropped',async()=>{
+ vi.mocked(scanModels).mockResolvedValue([...imageModels,{category:'diffusion_models',name:'probe.safetensors',path:'/m/probe',size:1,info:null},{category:'checkpoints',name:'broken.safetensors',path:'/m/broken',size:1,info:null,metadataError:'bad header'}]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await screen.findByRole('option',{name:'a.safetensors'});
+ const group=document.querySelector('[data-model-picker] optgroup[data-not-offered]')!;
+ expect(group.getAttribute('label')).toBe('Not usable (2)');
+ const options=[...group.querySelectorAll('option')];
+ expect(options.map(o=>o.textContent)).toEqual([expect.stringMatching(/^broken\.safetensors — /),'probe.safetensors — Unknown architecture — no recipe can load it.']);
+ expect(options.every(o=>o.disabled)).toBe(true);
+ fireEvent.change(document.querySelector('[data-model-picker]')!,{target:{value:options[1].value}});
+ expect(document.querySelector('[data-model-picker]')).toHaveProperty('value','a.safetensors');
+});
+
+test('a job admitted from the TVE tab appears in an idle, already mounted Studio queue',async()=>{
+ const {readCurrentWorkbench,pollWorkbench}=await import('../../lib/jobs');
+ const {collection}=await import('./Workbench.testHarness');
+ vi.mocked(scanModels).mockResolvedValue(imageModels);vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
+ const tve={...heldJob('tve-upscale','running',evidence.baseUrl),intent:{recipeId:'video-enhance',version:1,sourceVideo:'deas-input-1.mp4',frameRate:60,seed:1,videoPost:{upscaleModel:'2x.safetensors'}} as never,progress:{value:10,max:3600}};
+ let admitted=false;
+ vi.mocked(readCurrentWorkbench).mockImplementation(async()=>collection(admitted?[tve]:[]));
+ vi.mocked(pollWorkbench).mockImplementation(async()=>collection(admitted?[tve]:[]));
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await screen.findByRole('option',{name:'a.safetensors'});
+ await new Promise(r=>setTimeout(r,1200));
+ const polls=vi.mocked(pollWorkbench).mock.calls.length;
+ await new Promise(r=>setTimeout(r,1200));
+ expect(vi.mocked(pollWorkbench).mock.calls.length).toBe(polls); // idle: nothing to follow
+ expect(document.querySelector('[data-job-id="tve-upscale"]')).toBeNull();
+ admitted=true;
+ window.dispatchEvent(new Event('deas:workbench-admitted'));
+ await waitFor(()=>expect(document.querySelector('[data-job-id="tve-upscale"]')).not.toBeNull(),{timeout:3000});
+},15_000);

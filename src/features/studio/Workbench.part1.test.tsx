@@ -518,8 +518,10 @@ test('checkpoint picker filters mixed inventories on image/video pipeline change
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(evidence);
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
  const picker=document.querySelector<HTMLSelectElement>('[data-model-picker]')!;
- const values=()=>[...picker.options].map(o=>o.value);
+ const values=()=>[...picker.options].filter(o=>!o.closest('optgroup[data-not-offered]')).map(o=>o.value);
  await waitFor(()=>expect(values()).toEqual(['image.safetensors','unknown.safetensors']));
+ // Issue #68: files no pipeline can run stay named, disabled, under their own group.
+ expect([...picker.querySelectorAll('optgroup[data-not-offered] option')].map(o=>[o.textContent?.split(' — ')[0],(o as HTMLOptionElement).disabled])).toEqual([['invalid.safetensors',true],['unknown-split.safetensors',true],['wrong-folder.safetensors',true]]);
  fireEvent.change(screen.getByLabelText('Prompt'),{target:{value:'  image draft\n'}});
  fireEvent.change(screen.getByLabelText('Negative prompt'),{target:{value:''}});
  fireEvent.change(picker,{target:{value:'unknown.safetensors'}});
@@ -625,7 +627,7 @@ test('Wan LOW metadata errors remain visible dependencies of the selected HIGH m
  vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,nodes:[...evidence.allowlist.nodes,'UnetLoaderGGUF'],ggufDiffusionModels:['wan_high.gguf','wan_low.gguf']}});
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
  await waitFor(()=>expect(document.querySelector<HTMLSelectElement>('[data-model-picker]')?.value).toBe(file.name));
- expect(screen.getByText(/Invalid model metadata blocks generation/)).toBeTruthy();
+ expect(screen.getByText(/Invalid model metadata blocks generation/,{ignore:'option,script,style'})).toBeTruthy();
  expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',true);
  expect(runWorkbenchJob).not.toHaveBeenCalled();
 });

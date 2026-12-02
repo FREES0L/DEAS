@@ -185,7 +185,8 @@ listing once for that batch. Library keeps the preview URLs for untouched cards.
 **Refresh models** checks for disk changes in the selected folder or category by
 default. Set **Refresh scope** to **Entire library** to check every category.
 Refresh reuses unchanged index records and reads local files only. **Scan Files**
-retains its explicit whole-folder metadata workflow.
+retains its explicit whole-folder metadata workflow, as a full scan or only for files
+without metadata.
 
 A finished download job that placed files inside the models folder refreshes its
 destination folder once (the whole library when it wrote to the models root, or

@@ -26,7 +26,8 @@ export const changeModelFiles=(root:string,paths:string[],destination?:string)=>
 export type ModelScanScope='all'|'models'|'loras';
 export interface ModelScanStatus { id:string; root:string; state:'idle'|'running'|'succeeded'|'failed'; file:string|null; completed:number; total:number; remaining:number; failed:number }
 /** Native task lifetime is independent of the Library view; one batch at a time app-wide. */
-export const startModelScan=(root:string,scope:ModelScanScope,authenticated:boolean,selection?:{paths:string[];missingOnly:boolean;savePreview:boolean})=>invoke<ModelScanStatus>('native_model_scan_start',{root,scope,authenticated,...selection});
+/** Without `paths` the whole listed library (per scope) is scanned; `missingOnly` then skips files that already carry a found CivitAI record. */
+export const startModelScan=(root:string,scope:ModelScanScope,authenticated:boolean,selection?:{paths:string[];missingOnly:boolean;savePreview:boolean}|{missingOnly:true})=>invoke<ModelScanStatus>('native_model_scan_start',{root,scope,authenticated,...selection});
 export const readModelScanStatus=()=>invoke<ModelScanStatus>('native_model_scan_status');
 
 export interface FamilyBatchReport { updated:LocalModel[];failed:string[] }

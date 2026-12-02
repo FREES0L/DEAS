@@ -698,13 +698,12 @@ mod tests {
         let url = format!("http://{}/", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
             let mut accepts = 0;
-            while let Ok((mut stream, _)) = listener.accept().await {
+            // One request is the whole point of this fixture: a retry would be a second accept.
+            if let Ok((mut stream, _)) = listener.accept().await {
                 accepts += 1;
                 let mut bytes = vec![0; 4096];
                 let _ = stream.read(&mut bytes).await;
                 drop(stream);
-                // One request is the whole point of this fixture: a retry would be a second accept.
-                break;
             }
             accepts
         });

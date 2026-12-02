@@ -154,6 +154,32 @@ test('a preference saved before the RTX memory controls keeps its defaults', () 
   expect(toVideoPost(legacy as Parameters<typeof toVideoPost>[0])).toEqual({ rtx: { denoise: 'High' } });
 });
 
+test('a TVE job announces itself to the Studio queue and shows its running progress', async () => {
+  vi.useFakeTimers();
+  const job = { id: 'j2', baseUrl: 'http://127.0.0.1:7801/', promptId: 'p', outputs: [], error: null, generationReady: false };
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'native_audio_enhance_install_status') return { running: false, mode: '', stage: '', downloaded: 0, total: 0 };
+    if (command === 'native_recipe_prerequisites') return { baseUrl: 'http://127.0.0.1:7801/', recipeId: 'checkpoint-text-to-image-diagnostic', version: 1, allowlist: { nodes: ['DaSiWa_RTX_UpscalerRefiner'], checkpoints: [], loras: [], images: [], samplers: [], schedulers: [], upscaleModels: [] }, missingNodes: [], generationReady: false };
+    if (command === 'native_workbench_current') return { jobs: [], preparing: 0, capacity: 1, stopAvailable: false, admissionEpoch: 4, stopping: false };
+    if (command === 'native_video_post_upload') return 'deas-input-1.mp4';
+    if (command === 'native_workbench_run') return { ...job, state: 'queued' };
+    if (command === 'native_workbench_poll') return { jobs: [{ ...job, state: 'running', progress: { value: 900, max: 7199 } }], preparing: 0, capacity: 1, stopAvailable: true, admissionEpoch: 4, stopping: false };
+    throw new Error(`unexpected ${command}`);
+  });
+  const announced = vi.fn();
+  window.addEventListener('deas:workbench-admitted', announced);
+  render(<I18nProvider><TveBackendEnhance endpoint="http://127.0.0.1:7801/" source={source}/></I18nProvider>);
+  fireEvent.click(document.querySelector('[data-tve-post="denoise"]')!);
+  await act(async () => { fireEvent.click(document.querySelector('[data-tve-enhance]')!); });
+  expect(announced).toHaveBeenCalledOnce();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+  expect(document.querySelector('[data-tve-enhance-job]')?.getAttribute('data-state')).toBe('running');
+  expect(document.querySelector('[data-tve-progress] progress')?.getAttribute('value')).toBe('900');
+  expect(document.querySelector('[data-tve-progress]')?.textContent).toContain('900/7199');
+  window.removeEventListener('deas:workbench-admitted', announced);
+  vi.useRealTimers();
+});
+
 test('the TVE panel polls its own job and shows the backend failure', async () => {
   vi.useFakeTimers();
   const job = { id: 'j1', baseUrl: 'http://127.0.0.1:7801/', promptId: 'p', outputs: [], error: null, generationReady: false };

@@ -58,3 +58,13 @@ test('auto-selection ranks by family pattern order: H3 defaults to the blending 
  expect(vaes[2]).toContain('minimax_h3_sol_vae');
  expect(componentFiles(files,h3,'audioVaes')).toEqual(['MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors']);
 });
+test('componentMiss names the searched folders, the accepted identities and why each found file was passed over (#72/#74)',async()=>{
+ const {componentMiss}=await import('./modelComponents');
+ const files=[model('vae','sdxl_vae.safetensors','sdxl-vae'),model('vae','renamed.safetensors'),model('vae','wan_2.1_vae.gguf'),model('vae','wan_2.1_vae.safetensors','wan-2.1-vae'),model('text_encoders','t5.safetensors','t5-xxl'),{...model('vae','broken.safetensors'),integrity:'truncated'}];
+ const miss=componentMiss(files,family,'vaes');
+ expect(miss).toMatchObject({folders:['vae'],identities:['wan-2.1-vae'],patterns:['wan_2.1_vae'],total:4});
+ expect(miss.candidates).toEqual([{name:'sdxl_vae.safetensors',reason:'header',detail:'sdxl-vae'},{name:'renamed.safetensors',reason:'name'},{name:'wan_2.1_vae.gguf',reason:'gguf'}]);
+ expect(componentMiss(files,family,'vaes',10).candidates.at(-1)).toEqual({name:'broken.safetensors',reason:'blocked',detail:'integrity'});
+ expect(componentMiss(files,family,'textEncoders')).toMatchObject({folders:['text_encoders','clip'],total:1,candidates:[{name:'t5.safetensors',reason:'header',detail:'t5-xxl'}]});
+ expect(componentMiss([],family,'textEncoders')).toMatchObject({total:0,candidates:[]});
+});

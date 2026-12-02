@@ -697,7 +697,7 @@ fn remember_restart_target(path: &std::path::Path) {
     }
 }
 
-#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+#[cfg(all(windows, target_arch = "x86_64"))]
 fn recorded_restart_target() -> Option<std::path::PathBuf> {
     RESTART_TARGET.lock().ok().and_then(|slot| slot.clone())
 }

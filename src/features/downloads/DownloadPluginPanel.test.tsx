@@ -504,13 +504,44 @@ it('lists installed models per folder and fetches CivitAI metadata by hash on re
  // Batch scan: scope selection + long-running hint, then one native background job.
  expect(screen.getByLabelText('Scope')).toBeTruthy();
  expect(screen.getByRole('button',{name:'Scan Files'}).getAttribute('title')).toContain('take a long time');
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true;}});
+ // Scan Files asks first; Cancel starts nothing.
  click('Scan Files');
+ expect(screen.getByRole('dialog',{name:'Scan which files?'})).toBeTruthy();
+ click('Cancel');
+ expect(screen.queryByRole('dialog',{name:'Scan which files?'})).toBeNull();
+ expect(vi.mocked(invoke).mock.calls.some(([c])=>c==='native_model_scan_start')).toBe(false);
+ click('Scan Files');
+ click('Full scan (all files)');
  // One native job owns the sequential batch; React never drives per-file requests.
  click('Scan Files');
+ expect(screen.queryByRole('dialog',{name:'Scan which files?'})).toBeNull();
  await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_model_scan_start',{root:'/env/ComfyUI/models',scope:'all',authenticated:false}));
  expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_model_scan_start')).toHaveLength(1);
  expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_model_info')).toHaveLength(1);
  expect((screen.getByRole('button',{name:'Scan Files'}) as HTMLButtonElement).disabled).toBe(true);
+});
+it('Scan Files can scan only the files without metadata in the chosen scope',async()=>{
+ const local={category:'loras',name:'a.safetensors',path:'/env/ComfyUI/models/loras/a.safetensors',size:5,info:null};
+ vi.mocked(invoke).mockImplementation(async c=>{
+  if(c==='native_download_catalog')return catalog;
+  if(c==='native_models_scan')return [local];
+  if(c==='native_model_scan_status')return {id:'',root:'',state:'idle',file:null,completed:0,total:0,remaining:0,failed:0};
+  if(c==='native_model_scan_start')return {id:'scan',root:'/env/ComfyUI/models',state:'running',file:null,completed:0,total:1,remaining:1,failed:0};
+  if(c==='native_auth_status')return [{providerId:'civitai',configured:false,persisted:false}];
+  throw new Error(`unexpected ${c}`);
+ });
+ Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true;}});
+ render(<I18nProvider><DownloadPanel embedded installTarget="/env"/></I18nProvider>);
+ await screen.findByRole('tab',{name:'Models'});
+ tab('Installed');
+ await screen.findByRole('button',{name:'a.safetensors'});
+ await waitFor(()=>expect((screen.getByRole('button',{name:'Scan Files'}) as HTMLButtonElement).disabled).toBe(false));
+ fireEvent.change(screen.getByLabelText('Scope'),{target:{value:'loras'}});
+ click('Scan Files');
+ click('Only without metadata');
+ await waitFor(()=>expect(invoke).toHaveBeenCalledWith('native_model_scan_start',{root:'/env/ComfyUI/models',scope:'loras',authenticated:false,missingOnly:true}));
+ expect(vi.mocked(invoke).mock.calls.filter(([c])=>c==='native_model_scan_start')).toHaveLength(1);
 });
 it('shows when a lookup missed and links the file to a pasted CivitAI page',async()=>{
  const local={category:'loras',name:'MiniMaxH3/edited.safetensors',path:'/env/ComfyUI/models/loras/MiniMaxH3/edited.safetensors',size:5,info:{sha256:'ab12',size:5,fetchedAt:1767225600,civitai:null}};

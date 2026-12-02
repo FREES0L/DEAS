@@ -10,7 +10,7 @@ pub(crate) const RTX_QUALITIES: [&str; 4] = ["Low", "Medium", "High", "Ultra"];
 pub(crate) const RTX_UPSCALE_MODES: [&str; 4] =
     ["VSR", "High Bitrate", "Streaming Medium", "Streaming Ultra"];
 pub(crate) const FRAME_GEN_MODES: [&str; 3] = ["LOW", "MEDIUM", "HIGH"];
-pub(crate) const POST_NODES: [&str; 11] = [
+pub(crate) const POST_NODES: [&str; 12] = [
     "UpscaleModelLoader",
     "ImageUpscaleWithModel",
     "DaSiWa_RTX_UpscalerRefiner",
@@ -23,7 +23,10 @@ pub(crate) const POST_NODES: [&str; 11] = [
     "SplitSigmasDenoise",
     // Window audio of a continued new-segment capture for De-rope.
     "VAEDecodeAudio",
+    STREAM_SAVER,
 ];
+/// Bundled DEAS saver that reads, upscales/interpolates and encodes a TVE source window by window.
+pub(crate) const STREAM_SAVER: &str = "DEAS_VideoEnhanceStreamSave";
 /// De-rope oracle presets (DaSiWa De-rope Prepare) and Motion Lab's two inject fractions.
 pub(crate) const DEROPE_PRESETS: [&str; 3] = ["balanced", "max quality", "economy"];
 pub(crate) const DEROPE_INJECT: [f64; 2] = [0.48, 0.7];
@@ -305,9 +308,46 @@ pub(crate) fn validate_enhance(i: &Value) -> Result<(), String> {
     validate(&i["videoPost"])
 }
 
-/// LoadVideo → GetVideoComponents → chain → combine "7"; the imported source stays the baseline.
+/// Stages the streaming saver can run per window: model upscale and RIFE are frame-local (RIFE
+/// pairwise), while RTX refine/frame generation and the seamless loop need the whole clip.
+pub(crate) fn streamable(p: &Value) -> bool {
+    p.get("rtx").is_none()
+        && p.get("loop").is_none()
+        && p.get("frameGeneration")
+            .is_none_or(|f| f["engine"] == "rife")
+}
+
+/// LoadVideo → `DEAS_VideoEnhanceStreamSave` "7": the source is decoded, processed and encoded in
+/// memory-bounded windows, so a TVE upscale of any length never builds a whole-clip IMAGE batch.
+fn compile_stream(i: &Value) -> Value {
+    let p = &i["videoPost"];
+    let mut g = json!({"SV":{"class_type":"LoadVideo","inputs":{"file":i["sourceVideo"]}}});
+    combine(&mut g, Value::Null, None, json!(0), i);
+    let inputs = g["7"]["inputs"].as_object_mut().unwrap();
+    for key in ["images", "frame_rate", "pingpong", "pass_frames", "audio"] {
+        inputs.remove(key);
+    }
+    inputs.insert("video".into(), json!(["SV", 0]));
+    if let Some(model) = p.get("upscaleModel") {
+        inputs.insert("upscale_model".into(), json!(["PU", 0]));
+        g["PU"] = json!({"class_type":"UpscaleModelLoader","inputs":{"model_name":model}});
+    }
+    if let Some(f) = p.get("frameGeneration") {
+        g["7"]["inputs"]["interp_model"] = json!(["PFL", 0]);
+        g["7"]["inputs"]["multiplier"] = f["multiplier"].clone();
+        g["PFL"] = json!({"class_type":"FrameInterpolationModelLoader","inputs":{"model_name":f["model"]}});
+    }
+    g["7"]["class_type"] = json!(STREAM_SAVER);
+    g
+}
+
+/// Streamable chains use the windowed saver; RTX/loop chains keep LoadVideo → GetVideoComponents →
+/// chain → combine "7". The imported source stays the baseline either way.
 pub(crate) fn compile_enhance(i: &Value) -> Result<Value, String> {
     validate_enhance(i)?;
+    if streamable(&i["videoPost"]) {
+        return Ok(compile_stream(i));
+    }
     let mut g = json!({
         "SV":{"class_type":"LoadVideo","inputs":{"file":i["sourceVideo"]}},
         "SVC":{"class_type":"GetVideoComponents","inputs":{"video":["SV",0]}},
@@ -507,6 +547,66 @@ mod tests {
             let mut bad = i.clone();
             bad[key] = value;
             assert!(compile_enhance(&bad).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn upscale_and_rife_chains_stream_windows_instead_of_one_whole_clip_batch() {
+        let output = json!({"codec":"AV1","container":"MKV","bitDepth":"10-bit","quality":18,"audioCodec":"Opus","audioBitrate":"128k","saveFirstFrame":false,"saveLastFrame":false});
+        let i = json!({"recipeId":"video-enhance","version":1,"sourceVideo":"deas-input-1.mp4","frameRate":60,"seed":7,
+            "videoPost":{"upscaleModel":"4x.safetensors"},"output":output});
+        let g = compile_enhance(&i).unwrap();
+        // No whole-clip decode and no whole-batch ImageUpscaleWithModel (issue: 82 GiB requested for a 1-minute clip).
+        for node in ["SVC", "PM", "PF"] {
+            assert!(g.get(node).is_none(), "{node}");
+        }
+        let saver = &g["7"];
+        assert_eq!(saver["class_type"], STREAM_SAVER);
+        assert_eq!(saver["inputs"]["video"], json!(["SV", 0]));
+        assert_eq!(saver["inputs"]["upscale_model"], json!(["PU", 0]));
+        assert_eq!(g["PU"]["inputs"]["model_name"], "4x.safetensors");
+        for key in [
+            "images",
+            "frame_rate",
+            "audio",
+            "pingpong",
+            "pass_frames",
+            "interp_model",
+            "multiplier",
+        ] {
+            assert!(saver["inputs"].get(key).is_none(), "{key}");
+        }
+        assert_eq!(saver["inputs"]["codec"], "AV1");
+        assert_eq!(saver["inputs"]["filename_prefix"], "raw/tve/DEAS");
+        let mut rife = i.clone();
+        rife["videoPost"]["frameGeneration"] =
+            json!({"engine":"rife","multiplier":2,"model":"rife_v4.26.safetensors"});
+        let g = compile_enhance(&rife).unwrap();
+        assert_eq!(g["7"]["inputs"]["interp_model"], json!(["PFL", 0]));
+        assert_eq!(g["7"]["inputs"]["multiplier"], 2);
+        assert_eq!(g["PFL"]["inputs"]["model_name"], "rife_v4.26.safetensors");
+        let mut rife_only = rife.clone();
+        rife_only["videoPost"]
+            .as_object_mut()
+            .unwrap()
+            .remove("upscaleModel");
+        let g = compile_enhance(&rife_only).unwrap();
+        assert!(g.get("PU").is_none() && g["7"]["inputs"].get("upscale_model").is_none());
+        // Whole-clip stages keep the batch chain.
+        for extra in [
+            json!({"rtx":{"denoise":"High"}}),
+            json!({"frameGeneration":{"engine":"rtx","multiplier":2,"mode":"HIGH"}}),
+            json!({"loop":{"backend":"rife","model":"rife_v4.27.safetensors","audio":"crossfade"}}),
+        ] {
+            let mut whole = i.clone();
+            for (k, v) in extra.as_object().unwrap() {
+                whole["videoPost"][k] = v.clone();
+            }
+            let g = compile_enhance(&whole).unwrap();
+            assert_eq!(
+                g["7"]["class_type"], "DaSiWa_EnhancedVideoCombine",
+                "{extra}"
+            );
         }
     }
 }

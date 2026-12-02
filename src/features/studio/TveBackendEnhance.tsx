@@ -7,6 +7,7 @@ import type { RecipeAllowlist } from '../../lib/execution';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { pollWorkbench, readCurrentWorkbench, runWorkbenchJob, type JobStatus } from '../../lib/jobs';
 import { usePref } from '../../lib/preferences';
+import { announceWorkbenchAdmission } from '../../lib/workbenchEvents';
 import { audioBitrates, audioCodecs, bitDepths, defaultVideoOutput, isVideoOutput, videoCodecs, videoContainers, videoPostFrameRate, type VideoEnhanceIntentV1, type VideoOutput } from '../../lib/videoIntent';
 import { uploadVideoPostSource, type VideoPostInspection } from '../../lib/videoPost';
 import { AudioEnhance } from './AudioEnhance';
@@ -68,6 +69,7 @@ export function TveBackendEnhance({ endpoint, source, disabled = false }: { endp
       const sourceVideo = await uploadVideoPostSource(endpoint, source.sourceId);
       const intent: VideoEnhanceIntentV1 = { recipeId: 'video-enhance', version: 1, sourceVideo, frameRate: Number((source.fpsNumerator / source.fpsDenominator).toFixed(3)), seed: Math.floor(Math.random() * 2 ** 32), videoPost, output: out, ...(audio ? { audioEnhance: audio } : {}) };
       const value = await runWorkbenchJob(endpoint, intent, epoch);
+      announceWorkbenchAdmission();
       if (live.current) { setJob(value); setJobSource(source.sourceId); }
     } catch (failure) { if (live.current) setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { if (live.current) setBusy(false); }
@@ -94,6 +96,7 @@ export function TveBackendEnhance({ endpoint, source, disabled = false }: { endp
     {error && <p role="alert" data-tve-enhance-error>{t('studio.tve.failed')}: {error}</p>}
     {job && <div className="tve-draft" data-tve-enhance-job data-state={job.state} aria-live="polite">
       <strong>{t(`studio.jobs.${job.state}`)}</strong>
+      {(job.state === 'queued' || job.state === 'running') && job.progress && <p data-tve-progress><progress value={job.progress.value} max={job.progress.max}/> {job.progress.value}/{job.progress.max}</p>}
       <dl>
         {source && <div><dt>{t('studio.tve.fps')}</dt><dd>{fps} → {videoPostFrameRate(fps ?? 0, videoPost)}</dd></div>}
         {job.outputs.map(o => <div key={`${o.subfolder}/${o.filename}`}><dt>{t(o.role === 'original' ? 'studio.jobs.role.original' : 'studio.tve.outputFile')}</dt><dd>{o.filename}</dd></div>)}

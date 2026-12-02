@@ -49,7 +49,8 @@ import { ModelSortControl } from '../../components/ModelSortControl';
 import { isModelSort, sortModels, useModelUsage, recordModelUse, modelUsageKey } from '../../lib/modelBrowsing';
 import { ModelMetadataTarget, ModelDeclaredBadge, useModelMetadataUpdates } from '../../components/models/ModelMetadataEditor';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
-import { componentFiles, componentFilesNamed, defaultComponentOverrides, isComponentOverrides, type ComponentFamily, type ComponentSlot } from '../../lib/modelComponents';
+import { WORKBENCH_ADMITTED } from '../../lib/workbenchEvents';
+import { componentFiles, componentFilesNamed, componentMiss, defaultComponentOverrides, isComponentOverrides, type ComponentFamily, type ComponentSlot } from '../../lib/modelComponents';
 import { ComponentPicker } from './ComponentPicker';
 import {checkLoraForExecution,checkModel,modelCheckText} from '../../lib/modelCheck';
 import {ModelAdvice} from '../../components/ModelAdvice';
@@ -609,6 +610,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const checkpoint=model?.name??'';
  const savedModel=allModels.find(m=>m.name===checkpointPref&&(!modelIdentity||identity(m)===modelIdentity));
  const unavailableModelReason=checkpointPref&&!model?(savedModel?t(pipeBlocked(savedModel)):t('studio.quick.unavailable',{names:checkpointPref})):'';
+ // Issue #68: a listed file no pipeline can run is named with its reason in the picker instead of vanishing (the saved pick already shows its own reason).
+ const notOffered=allModels.filter(m=>!(unavailableModelReason&&m===savedModel)&&pipelines.every(p=>blocked(m,p)));
  const family=familyOf(model);
  const h3Image=pipeline==='i2i'&&family?.id==='minimax-h3';
  const imagePost=!isMusic&&!isVideo&&!h3Image&&post;
@@ -1331,15 +1334,18 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   finally{if(live.current&&generation===preparationGeneration.current)setResolving(false);}
  }
  const [observationRetry,setObservationRetry]=useState(0);
+ // A job admitted from the TVE tab joins the shared session while this queue may be idle: observe it once, then follow it like any active job.
+ const [externalAdmissions,setExternalAdmissions]=useState(0);const externalAdmission=useRef(false);
+ useEffect(()=>{const admitted=()=>{externalAdmission.current=true;setExternalAdmissions(n=>n+1);};window.addEventListener(WORKBENCH_ADMITTED,admitted);return()=>window.removeEventListener(WORKBENCH_ADMITTED,admitted);},[]);
  useEffect(()=>{
   // samBusy: Auto Refine's SAM/refine passes are native held jobs; keep polling so they appear in the queue while the chain runs.
-  if(!native||stopLock.current||(recovered&&!current&&!preparing&&!frontendAdmitting&&!stopping&&!nativeRefining&&!samBusy))return;
+  if(!native||stopLock.current||(recovered&&!current&&!preparing&&!frontendAdmitting&&!stopping&&!nativeRefining&&!samBusy&&!externalAdmission.current))return;
   let cancelled=false;const version=observation.current;
   const observe=async()=>{
    try{
     const next=await (recovered&&!stopping&&(!frontendAdmitting||!!current)?pollWorkbench():readCurrentWorkbench());
     if(cancelled||!live.current||version!==observation.current||stopLock.current||next.admissionEpoch<admissionEpoch.current)return;
-    admissionEpoch.current=next.admissionEpoch;setNativeRefining(!!next.autoRefining);setStopping(next.stopping);setStopAvailable(next.stopAvailable);setPreparing(next.preparing);setFrontendAdmitting(!!next.frontendAdmitting);setRecovered(true);
+    admissionEpoch.current=next.admissionEpoch;externalAdmission.current=false;setNativeRefining(!!next.autoRefining);setStopping(next.stopping);setStopAvailable(next.stopAvailable);setPreparing(next.preparing);setFrontendAdmitting(!!next.frontendAdmitting);setRecovered(true);
     // Native order is oldest first; the queue displays newest first without truncating active peers.
     setJobs([...next.jobs].reverse());
     // Re-reading admitted mask jobs must not replace an explicitly adopted editor draft.
@@ -1358,7 +1364,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const timer=recovered||observationRetry?window.setTimeout(()=>void observe(),1000):undefined;
   if(timer===undefined)void observe();
   return()=>{cancelled=true;window.clearTimeout(timer);};
- },[jobs,native,working,stopping,preparing,frontendAdmitting,recovered,observationRetry,nativeRefining,samBusy,media]); // eslint-disable-line react-hooks/exhaustive-deps
+ },[jobs,native,working,stopping,preparing,frontendAdmitting,recovered,observationRetry,nativeRefining,samBusy,media,externalAdmissions]); // eslint-disable-line react-hooks/exhaustive-deps
  // Run all: start the next planned step once the previous clip is pinned and nothing is in flight.
  const chainStartError=()=>lastError.current||(!native?t('studio.backendHelp'):backendPending?t('studio.run.backendPending'):historyProblems.length?t('studio.history.blocked',{items:historyProblems.join(' · ')}):unavailable.length?t('studio.quick.unavailable',{names:unavailable.join(', ')}):t('wizards.run.notStarted'));
  useEffect(()=>{
@@ -2387,7 +2393,7 @@ const promptTools=forgeContext&&<>
  };
  const tile=(m:LocalModel,pressed:boolean,onClick:()=>void,extra?:React.ReactNode,reason='',warning='' )=>{const choosing=bulkSelecting&&familyEditable(m);const backendHint=modelsDir&&m.category==='loras'&&!m.path?t('studio.run.backendOnlyLora'):undefined;return <li key={identity(m)} data-family-selected={choosing&&bulkPaths.has(m.path)||undefined}>{choosing&&<input className="studio-family-choice" type="checkbox" aria-label={t('library.selectModel',{name:m.name})} checked={bulkPaths.has(m.path)} onChange={()=>toggleBulkPath(m.path)}/>}<ModelMetadataTarget model={m} actions={m.path&&(m.category==='loras'||modelCategories.includes(m.category))?[{label:t(isFavorite(m.path)?'library.unfavoriteAction':'library.favoriteAction'),onClick:()=>toggleFavorite(m.path)}]:[]}><button type="button" aria-label={m.name} aria-description={backendHint} aria-haspopup="menu" aria-keyshortcuts="Shift+F10" aria-pressed={pressed} aria-disabled={!choosing&&!!reason} data-family-mismatch={!!warning||undefined} data-backend-only={!!backendHint||undefined} title={backendHint?[m.name,backendHint].join('\n'):reason?t(reason):warning?t(warning):m.name} onClick={()=>{if(choosing)toggleBulkPath(m.path);else if(!reason)onClick();}}><ModelPreview model={m} fallback={<span className="wb-thumb" aria-hidden="true">◆</span>}/><span className="wb-tile-name">{shortName(m.name)}</span>{familyOf(m)&&<small className="wb-family">{familyOf(m)!.name}</small>}<ModelDeclaredBadge model={m} compact/>{isFavorite(m.path)&&<span className="wb-lora-favorite" aria-label={t('library.favorites')}>★</span>}</button></ModelMetadataTarget>{!choosing&&extra}</li>;};
  const pick=(id:string,value:string,list:readonly string[],set:(v:string)=>void,onFocus?:()=>void)=><label key={id} className="wb-field"><span>{t(id)}</span><select data-pick={id} value={value} onFocus={onFocus} onPointerDown={onFocus} onChange={e=>set(e.target.value)}>{(list.includes(value)?list:[value,...list]).map(v=><option key={v} value={v}>{v}</option>)}</select></label>;
- const componentPick=(id:string,slot:ComponentSlot,value:string,list:readonly string[],set:(value:string)=>void)=><span key={slot} style={{display:'contents'}} data-run-component={slot}><ComponentPicker label={t(id)} value={value} automatic={recommended?.[slot][0]??''} files={list} all={componentOverrides[slot]} onAll={all=>setComponentOverrides({...componentOverrides,[slot]:all})} onChange={set}/>{companionChecks.find(c=>c.slot===slot&&c.name===(value||recommended?.[slot][0]||''))&&<ModelAdvice check={companionChecks.find(c=>c.slot===slot&&c.name===(value||recommended?.[slot][0]||''))!.check}/>}</span>;
+ const componentPick=(id:string,slot:ComponentSlot,value:string,list:readonly string[],set:(value:string)=>void)=><span key={slot} style={{display:'contents'}} data-run-component={slot}><ComponentPicker label={t(id)} value={value} automatic={recommended?.[slot][0]??''} files={list} all={componentOverrides[slot]} onAll={all=>setComponentOverrides({...componentOverrides,[slot]:all})} onChange={set} miss={family&&list.length===0&&!componentOverrides[slot]?componentMiss(models??[],family,slot):undefined}/>{companionChecks.find(c=>c.slot===slot&&c.name===(value||recommended?.[slot][0]||''))&&<ModelAdvice check={companionChecks.find(c=>c.slot===slot&&c.name===(value||recommended?.[slot][0]||''))!.check}/>}</span>;
  const naming=outputPrefix(outputNamingTemplate(optionsPref.outputNaming),{type:isMusic?'audio':isVideo?'video':'image',seed,model:checkpoint});
  // The plan shows the cover source by its dock name only; the upload handle exists after Run.
  const samControls=()=><Sam3Controls value={samValue} onChange={setSamValue} models={samModels} margin={maskGrow} onMargin={setMaskGrow} unavailable={samUnavailable} refineUnavailable={samTargets(samText).length?samUnavailable:undefined} status={samStatus} busy={serialBlocked||admissionBlocked} onMask={inpaint?()=>void maskWithSam():undefined} maskDisabled={samBusy||!samTargets(samText).length} onRefine={()=>void refineObjects()} canRefine={!!media&&(masked||!!samTargets(samText).length)}/>;
@@ -2621,6 +2627,7 @@ const promptTools=forgeContext&&<>
       {!checkpointPref&&!checkpoint&&<option value="" disabled>{t('studio.run.noModels')}</option>}
       {unavailableModelReason&&<option value={checkpointPref} disabled title={unavailableModelReason}>{checkpointPref} — {unavailableModelReason}</option>}
       {usable.map(m=><option key={identity(m)} value={modelValue(m)} title={m.name}>{m.name}</option>)}
+      {notOffered.length>0&&<optgroup label={t('studio.run.notOffered',{count:String(notOffered.length)})} data-not-offered>{notOffered.map(m=><option key={'x'+identity(m)} value={'not-offered:'+modelValue(m)} disabled>{m.name} — {t(blocked(m,'t2i')||'studio.run.family.unknown')}</option>)}</optgroup>}
      </select></label><button type="button" className="wb-dock-action wb-lora-button" data-open-lora-sets aria-haspopup="dialog" aria-expanded={loraSetsOpen} onClick={()=>{setLoraSetsOpen(true);if(animaImage&&!animaLoraAvailable&&native&&endpoint.trim())void refreshChoices(false);}}>{t('studio.run.loras')} · {loras.length}</button></div>
      {(model||savedModel)&&<ModelAdvice check={selectedModelCheck}/>}
      {model&&<ModelCompanionAdvice model={model} models={models??[]} onOpen={s=>setCompanionDownload(s.target)}/>}
@@ -2679,7 +2686,7 @@ const promptTools=forgeContext&&<>
        {copyStatus&&<span role="status">{copyStatus}</span>}
       </div>
      </div>
-     {split&&<details className="wb-model-files" data-run-components><summary>{t('studio.components.title')}</summary><div className="wb-component-menu">
+     {split&&<details className="wb-model-files" data-run-components open={(split.encoders.length===0&&!componentOverrides.textEncoders)||(split.vaes.length===0&&!componentOverrides.vaes)||(isVideo&&!!family?.audioVaes&&split.audioVaes.length===0&&!componentOverrides.audioVaes)||(isVideo&&!!family?.textProjections&&split.projections.length===0&&!componentOverrides.textProjections)||undefined}><summary>{t('studio.components.title')}</summary><div className="wb-component-menu">
       {componentPick('studio.run.textEncoder','textEncoders',textEncoderPref,split.encoders,setTextEncoder)}
       {dualClip&&<span style={{display:'contents'}} data-run-component="textEncoders2"><ComponentPicker key="textEncoders2" label={t('studio.run.textEncoder2')} value={textEncoder2Pref} automatic={recommendedSecond[0]??''} files={componentFilesNamed(models??[],family?.clip?.encoders?.[1]?[family.clip.encoders[1]]:[])} all={componentOverrides.textEncoders} onAll={all=>setComponentOverrides({...componentOverrides,textEncoders:all})} onChange={setTextEncoder2}/>{companionChecks.find(c=>c.slot==='textEncoders'&&c.name===textEncoder2)&&<ModelAdvice check={companionChecks.find(c=>c.slot==='textEncoders'&&c.name===textEncoder2)!.check}/>}</span>}
       {componentPick('studio.run.vae','vaes',vaePref,split.vaes,setVae)}

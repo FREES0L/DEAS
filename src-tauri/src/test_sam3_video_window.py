@@ -25,7 +25,8 @@ def plan(**kwargs):
 class WindowTests(unittest.TestCase):
     def test_managed_mapping_and_shot_schema_import_without_core(self):
         self.assertEqual(set(window.NODE_CLASS_MAPPINGS), {"DEAS_SAM3VideoWindow", "DEAS_SAM3ShotMask", "DEAS_H3FaceRefine",
-                                                          "DEAS_SourceVideoStreamSave", "DEAS_H3FaceRefineStreamSave"})
+                                                          "DEAS_SourceVideoStreamSave", "DEAS_H3FaceRefineStreamSave",
+                                                          "DEAS_VideoEnhanceStreamSave"})
         node = window.NODE_CLASS_MAPPINGS["DEAS_SAM3ShotMask"]
         self.assertEqual(node.RETURN_TYPES, ("MASK",))
         self.assertEqual(node.FUNCTION,"mask")
@@ -52,6 +53,18 @@ class WindowTests(unittest.TestCase):
                             self.assertLess(b, d)
         with self.assertRaises(ValueError):
             window.stream_windows(100, 12, 12)
+
+    def test_enhance_windows_size_for_the_upscaled_output_and_count_interpolated_frames(self):
+        self.assertEqual(window.enhance_output_size(1280, 720, 2.0), (2560, 1440))
+        self.assertEqual(window.enhance_output_size(65, 49, 1.5), (98, 74))
+        self.assertEqual([window.enhance_total_frames(n, m) for n, m in [(3600, 1), (3600, 2), (1, 4), (10, 4)]],
+                         [3600, 7199, 1, 37])
+        roomy = window.enhance_window_frames(1280, 720, 2.0, 1, 54_000_000_000)
+        self.assertEqual(roomy, window.ENHANCE_WINDOW_CAP)
+        tight = window.enhance_window_frames(1920, 1080, 4.0, 2, 64_000_000_000)
+        self.assertTrue(0 < tight < roomy, tight)
+        self.assertLess(window.enhance_window_frames(1920, 1080, 4.0, 4, 64_000_000_000), tight)
+        self.assertEqual(window.enhance_window_frames(1920, 1080, 4.0, 2, 10**9), 0)
 
     def test_stream_window_frames_fit_half_the_admission_budget_and_cap(self):
         one = window.window_estimate(1920, 1088, 1, 4)
@@ -953,6 +966,161 @@ class CoreRefineTests(unittest.TestCase):
         self.assertEqual(asked, ["0", "1"])
         with self.assertRaisesRegex(ValueError, "subjects"):
             run("everyone")
+
+
+class CoreEnhanceTests(unittest.TestCase):
+    """Streamed TVE upscale/RIFE against the whole-clip Core nodes, with real model files (CPU)."""
+    @classmethod
+    def setUpClass(cls):
+        if "--comfy-root" not in sys.argv:
+            raise unittest.SkipTest("explicit installed Core path required")
+        cls.upscale = os.environ.get("DEAS_TEST_UPSCALE_MODEL", "")
+        cls.rife = os.environ.get("DEAS_TEST_RIFE_MODEL", "")
+        if not (os.path.isfile(cls.upscale) and os.path.isfile(cls.rife)):
+            raise unittest.SkipTest("DEAS_TEST_UPSCALE_MODEL and DEAS_TEST_RIFE_MODEL must name model files")
+        import subprocess
+        cls.temp = tempfile.TemporaryDirectory(prefix="deas-enhance-stream-")
+        cls.root = cls.temp.name
+        cls.source = os.path.join(cls.root, "motion.mp4")
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                        "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=24:duration=1",
+                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+                        "-c:v", "libx264", "-pix_fmt", "yuv444p", "-qp", "0", "-threads", "1",
+                        "-c:a", "aac", "-shortest", cls.source], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        if hasattr(cls, "temp"):
+            cls.temp.cleanup()
+
+    def models(self):
+        from comfy_extras.nodes_upscale_model import UpscaleModelLoader
+        from comfy_extras.nodes_frame_interpolation import FrameInterpolationModelLoader
+        with patch("folder_paths.get_full_path_or_raise", side_effect=lambda folder, name: name):
+            upscale = window._node_result(UpscaleModelLoader.execute(self.upscale))
+            rife = window._node_result(FrameInterpolationModelLoader.execute(self.rife))
+        return upscale, rife
+
+    def streamed(self, upscale, rife, multiplier, window_frames, source=None):
+        import torch
+        from types import SimpleNamespace
+        from comfy_api.latest import InputImpl
+        stream = window._stream_module()
+        recorded, published = [], {}
+        house = SimpleNamespace(_audio_file=lambda audio: ((audio["waveform"][0], audio["sample_rate"]) if audio else None, None),
+                                _reclaim_encode_ram=lambda target: None)
+        def publish(decode, shape, audio, depth, **kwargs):
+            published.update(shape=shape, audio=audio, **kwargs)
+            decode(stream.FrameSink(shape, recorded.append, lambda: None))
+            return {"result": (torch.empty(0), "out.mp4")}
+        saver = dict(codec="H.264", container="MP4", bit_depth="8-bit", quality=20, save_metadata=False,
+                     filename_prefix="enhanced", save_output=True)
+        with patch("folder_paths.get_input_directory", return_value=self.root), \
+                patch.object(window, "_stream_module", return_value=SimpleNamespace(
+                    _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink)), \
+                patch.object(window, "enhance_window_frames", return_value=window_frames):
+            window.VideoEnhanceStreamSave().save(InputImpl.VideoFromFile(source or self.source), upscale_model=upscale,
+                                                 interp_model=rife, multiplier=multiplier, **saver)
+        return recorded, published
+
+    def test_streamed_windows_equal_the_whole_clip_core_upscale_and_interpolation(self):
+        import torch
+        from comfy_api.latest import InputImpl
+        from comfy_extras.nodes_upscale_model import ImageUpscaleWithModel
+        from comfy_extras.nodes_frame_interpolation import FrameInterpolate
+        upscale, rife = self.models()
+        images = InputImpl.VideoFromFile(self.source).get_components().images
+        self.assertEqual(tuple(images.shape), (24, 48, 64, 3))
+        whole = window._node_result(ImageUpscaleWithModel.execute(upscale, images))
+        whole_rife = window._node_result(FrameInterpolate.execute(rife, whole, 2))
+        for multiplier, expected, window_frames in [(1, whole, 7), (2, whole_rife, 7), (2, whole_rife, 24)]:
+            with self.subTest(multiplier=multiplier, window_frames=window_frames):
+                recorded, published = self.streamed(upscale, rife if multiplier > 1 else None, multiplier, window_frames)
+                self.assertEqual(published["shape"], (1, 3, expected.shape[0], 96, 128))
+                self.assertEqual(published["frame_rate"], 24.0 * multiplier)
+                self.assertEqual(published["audio"][1], 48000)
+                self.assertEqual(len(recorded), expected.shape[0])
+                difference = max((frame - expected[k].float()).abs().max().item() for k, frame in enumerate(recorded))
+                self.assertLess(difference, 2e-3, difference)
+
+    def test_ntsc_rate_and_a_container_without_a_frame_count_stream_too(self):
+        import subprocess
+        import av
+        from comfy_api.latest import InputImpl
+        from comfy_extras.nodes_upscale_model import ImageUpscaleWithModel
+        source = os.path.join(self.root, "ntsc.mkv")
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                        "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=30000/1001:duration=1",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "1", source], check=True)
+        with av.open(source) as media:
+            self.assertEqual(media.streams.video[0].frames, 0, "fixture must lack a stream frame count")
+        upscale, _ = self.models()
+        images = InputImpl.VideoFromFile(source).get_components().images
+        whole = window._node_result(ImageUpscaleWithModel.execute(upscale, images))
+        recorded, published = self.streamed(upscale, None, 1, 7, source)
+        self.assertAlmostEqual(published["frame_rate"], 30000 / 1001)
+        self.assertIsNone(published["audio"])
+        self.assertEqual(len(recorded), whole.shape[0])
+        self.assertLess(max((frame - whole[k].float()).abs().max().item() for k, frame in enumerate(recorded)), 2e-3)
+
+    def test_upscale_runs_a_few_frames_per_model_call(self):
+        upscale, _ = self.models()
+        seen = []
+        from comfy_extras.nodes_upscale_model import ImageUpscaleWithModel
+        original = ImageUpscaleWithModel.execute
+        def spy(model, image):
+            seen.append(image.shape[0])
+            return original(model, image)
+        with patch.object(ImageUpscaleWithModel, "execute", side_effect=spy):
+            self.streamed(upscale, None, 1, 24)
+        self.assertEqual(sum(seen), 24)
+        self.assertTrue(all(n <= window.ENHANCE_GPU_BATCH for n in seen), seen)
+
+    def test_streamed_enhance_publishes_through_the_installed_house_saver(self):
+        import av
+        from types import SimpleNamespace
+        from comfy_api.latest import InputImpl
+        from server import PromptServer
+        core = Path(sys.argv[sys.argv.index("--comfy-root") + 1])
+        saver_path = core / "custom_nodes/ComfyUI-DaSiWa-Nodes/nodes"
+        if not (saver_path / "nodes_enhanced_video_combine.py").is_file():
+            self.skipTest("DaSiWa saver is not installed in the selected Core")
+        sys.path.insert(0, str(saver_path))
+        try:
+            with patch.object(PromptServer, "instance", SimpleNamespace(
+                    routes=SimpleNamespace(get=lambda path: lambda f: f)), create=True):
+                import nodes_enhanced_video_combine as combine
+        finally:
+            sys.path.remove(str(saver_path))
+        node = window.VideoEnhanceStreamSave.INPUT_TYPES()
+        self.assertEqual(node["required"]["video"], ("VIDEO",))
+        self.assertNotIn("images", node["required"])
+        self.assertNotIn("frame_rate", node["required"])
+        self.assertEqual({k: node["optional"][k][0] for k in ("upscale_model", "interp_model", "multiplier")},
+                         {"upscale_model": "UPSCALE_MODEL", "interp_model": "INTERP_MODEL", "multiplier": "INT"})
+        upscale, rife = self.models()
+        saver = dict(codec="H.264", container="MP4", bit_depth="8-bit", quality=10, save_metadata=True,
+                     filename_prefix="tve_stream", save_output=True, crop_to_audio=False,
+                     audio_codec="AAC", audio_bitrate="192k", log_level="Standard",
+                     save_first_frame=False, save_last_frame=False, seed=3, prompt={"tve": True})
+        with patch("folder_paths.get_input_directory", return_value=self.root), \
+                patch("folder_paths.get_output_directory", return_value=self.root), \
+                patch.dict(combine._ENCODER_NAMES, {"H.264": ("libx264",)}), \
+                patch.object(window, "enhance_window_frames", return_value=10):
+            result = window.VideoEnhanceStreamSave().save(InputImpl.VideoFromFile(self.source), upscale_model=upscale,
+                                                          interp_model=rife, multiplier=2, **saver)
+        asset = result["ui"]["gifs"][0]
+        self.assertEqual((asset["width"], asset["height"], asset["fps"]), (128, 96, 48.0))
+        with av.open(result["result"][1]) as media:
+            frames = sum(1 for _ in media.decode(video=0))
+            self.assertEqual(len(media.streams.audio), 1)
+            self.assertIn("tve", media.metadata.get("prompt", ""))
+        self.assertEqual(frames, 47)
+
+    def test_a_budget_below_one_frame_is_refused_before_decoding(self):
+        upscale, _ = self.models()
+        with self.assertRaisesRegex(MemoryError, "one 128x96 frame window"):
+            self.streamed(upscale, None, 1, 0)
 
 
 if __name__ == "__main__":

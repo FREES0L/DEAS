@@ -1,8 +1,10 @@
 """Bounded, silent Core video acquisition for the manual DEAS SAM3 mask preview."""
+import contextlib
 import logging
 import math
 import os
 import threading
+import time
 from fractions import Fraction
 from pathlib import Path
 import sys
@@ -981,6 +983,267 @@ class H3FaceRefineStreamSave:
                                   tag="DEAS_FACE_REFINE_STREAM")
 
 
+ENHANCE_TAG = "DEAS_VIDEO_ENHANCE_STREAM"
+ENHANCE_WINDOW_CAP = 64
+# Frames per model call: bounds VRAM (core ImageUpscaleWithModel moves its whole input to the GPU).
+ENHANCE_GPU_BATCH = 4
+
+
+def enhance_output_size(width, height, scale):
+    """Core tiled_scale's output size: round(scale * edge)."""
+    return round(width * scale), round(height * scale)
+
+
+def enhance_window_frames(width, height, scale, multiplier, available, cap=ENHANCE_WINDOW_CAP):
+    """Source frames per window whose decode, upscale and interpolation fit the stream budget."""
+    out_w, out_h = enhance_output_size(width, height, scale)
+    source, out = width * height * 3 * 4, out_w * out_h * 3 * 4
+    # Core decode staging + its float copy, the upscaled window and the interpolated window.
+    per_frame = source * 3 + out * (1 + multiplier)
+    # The frame carried across windows, the interpolation tail and the encoder's staging frames.
+    fixed = out * (2 + multiplier) + out * 40
+    budget = available * BUDGET_SHARE * STREAM_BUDGET_SHARE
+    return max(0, min(cap, int((budget - fixed) // per_frame)))
+
+
+def enhance_total_frames(frames, multiplier):
+    """FrameInterpolate's output count: every source frame plus (multiplier-1) between each pair."""
+    return frames if multiplier <= 1 or frames < 2 else (frames - 1) * multiplier + 1
+
+
+@contextlib.contextmanager
+def quiet_progress():
+    """Core nodes called per window must not each reset the queue's progress bar."""
+    import comfy.utils
+    hook = comfy.utils.PROGRESS_BAR_HOOK
+    comfy.utils.PROGRESS_BAR_HOOK = None
+    try:
+        yield
+    finally:
+        comfy.utils.PROGRESS_BAR_HOOK = hook
+
+
+def _node_result(output):
+    result = getattr(output, "result", None)
+    return result[0] if result is not None else output[0]
+
+
+def upscale_frames(model, images, interrupt, batch=ENHANCE_GPU_BATCH):
+    """Core ImageUpscaleWithModel on a few frames at a time; results stay on the intermediate device."""
+    import torch
+    from comfy_extras.nodes_upscale_model import ImageUpscaleWithModel
+    parts = []
+    with quiet_progress():
+        for k in range(0, images.shape[0], batch):
+            interrupt()
+            parts.append(_node_result(ImageUpscaleWithModel.execute(model, images[k:k + batch])))
+    return torch.cat(parts) if len(parts) > 1 else parts[0]
+
+
+def interpolate_frames(model, images, multiplier):
+    from comfy_extras.nodes_frame_interpolation import FrameInterpolate
+    with quiet_progress():
+        return _node_result(FrameInterpolate.execute(model, images, multiplier))
+
+
+def _discard_store():
+    """An alpha sink of the same store type Core decodes into (that type decides its 8-bit scaling)."""
+    from comfy_api.latest._input_impl import video_types
+
+    class Discard(type(video_types.frame_store())):
+        def __init__(self):
+            pass
+
+        def append(self, frame):
+            pass
+    return Discard()
+
+
+def enhance_source(path, interrupt):
+    """(width, height, fps, frames) of Core's decode of a whole file, without decoding it all.
+
+    Width/height come from Core's first decoded frame (rotation/crop applied); the frame count is
+    the stream's own count, else its non-empty video packets (one decoded frame each)."""
+    import av
+    from comfy_api.latest import InputImpl
+    source = InputImpl.VideoFromFile(path)
+    with av.open(path, mode="r") as container:
+        stream = source._get_first_video_stream(container)
+        fps = Fraction(stream.average_rate) if stream.average_rate else None
+        frames = int(stream.frames or 0)
+        first = next(iter(source._decode_frames(container, stream, None, [], _discard_store())), None)
+    if first is None or not fps or fps <= 0:
+        raise ValueError(f"{ENHANCE_TAG}: the source has no decodable video frames or frame rate")
+    if frames <= 0:
+        with av.open(path, mode="r") as container:
+            stream = container.streams.video[0]
+            for packet in container.demux(stream):
+                interrupt()
+                frames += bool(packet.size)
+    return int(first.shape[1]), int(first.shape[0]), fps, frames
+
+
+def enhance_windows(path, length, interrupt):
+    """Core's own decode of the whole file in one pass, yielded as float IMAGE windows of `length` frames."""
+    import av
+    from comfy_api.latest import InputImpl
+    from comfy_api.latest._input_impl import video_types
+    source = InputImpl.VideoFromFile(path)
+    with av.open(path, mode="r") as container:
+        stream = source._get_first_video_stream(container)
+        stream.thread_type = "AUTO"
+        store, count = video_types.frame_store(), 0
+        for frame in source._decode_frames(container, stream, None, [], _discard_store()):
+            interrupt()
+            store.append(frame)
+            count += 1
+            if count == length:
+                yield store.tensor()
+                store, count = video_types.frame_store(), 0
+        if count:
+            yield store.tensor()
+
+
+def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, multiplier=1):
+    """Model upscale and/or RIFE interpolation of a whole managed input video, window by window.
+
+    Each window is decoded, upscaled in small GPU batches and interpolated, then encoded; only one
+    window plus the frame carried across the seam is resident, so any length fits. Interpolation
+    is pairwise, so prepending the previous window's last frame and dropping its duplicate gives
+    exactly FrameInterpolate's whole-clip result."""
+    import comfy.model_management as mm
+    import comfy.utils
+    import torch
+    if upscale_model is None and (interp_model is None or multiplier < 2):
+        raise ValueError(f"{ENHANCE_TAG}: choose an upscale model or frame interpolation")
+    if not 1 <= multiplier <= 16 or int(multiplier) != multiplier:
+        raise ValueError(f"{ENHANCE_TAG}: multiplier must be 1..16")
+    multiplier = int(multiplier) if interp_model is not None else 1
+    stream = _stream_module()
+    house = stream._pack()
+    interrupt = mm.throw_exception_if_processing_interrupted
+    path = source_file(video)
+    # One sequential Core decode: any frame rate (NTSC, variable) and no per-window seeking.
+    width, height, fps, total = enhance_source(path, interrupt)
+    scale = float(upscale_model.scale) if upscale_model is not None else 1.0
+    out_w, out_h = enhance_output_size(width, height, scale)
+    length = enhance_window_frames(width, height, scale, multiplier, available_memory())
+    if length < 1:
+        raise MemoryError(f"{ENHANCE_TAG}: not enough free RAM for one {out_w}x{out_h} frame window; "
+                          "close other programs or choose a smaller upscale")
+    frames_out = enhance_total_frames(total, multiplier)
+    _log.info("%s frames=%d->%d window_frames=%d %dx%d->%dx%d x%d", ENHANCE_TAG, total, frames_out,
+              length, width, height, out_w, out_h, multiplier)
+    audio_value = window_audio(path, 0, 0, interrupt)
+    audio, _ = house._audio_file(audio_value)
+    shape = (1, 3, frames_out, out_h, out_w)
+    last_reclaim = 0.
+
+    def check_export():
+        nonlocal last_reclaim
+        interrupt()
+        now = time.monotonic()
+        if saver.get("free_memory_if_needed") and now - last_reclaim >= 5:
+            house._reclaim_encode_ram(out_h * out_w * 3 * 4 * 40 + (0 if audio is None else audio[0].nbytes * 2))
+            last_reclaim = now
+
+    def decode(sink):
+        # Every encoder candidate decodes again, so progress restarts with it.
+        progress = comfy.utils.ProgressBar(frames_out)
+        position = 0
+        carried = last = None
+
+        def emit(frame):
+            nonlocal position
+            sink[:, :, position:position + 1, :, :].copy_(
+                frame.float().clamp(0, 1).permute(2, 0, 1).reshape(1, 3, 1, out_h, out_w).contiguous())
+            position += 1
+
+        read = 0
+        with contextlib.closing(enhance_windows(path, length, check_export)) as windows:
+            for index, images in enumerate(windows):
+                if tuple(images.shape[1:]) != (height, width, 3):
+                    raise ValueError(f"{ENHANCE_TAG}: frame size changed to {tuple(images.shape[1:3])}")
+                if read + images.shape[0] > total:
+                    # More frames than the stream announced: the encoder was sized for `total`.
+                    _log.warning("%s source decoded more than its %d announced frames; the rest is dropped", ENHANCE_TAG, total)
+                    images = images[:total - read]
+                    if images.shape[0] == 0:
+                        break
+                a, b = read, read + images.shape[0]
+                read = b
+                if upscale_model is not None:
+                    images = upscale_frames(upscale_model, images, check_export)
+                if tuple(images.shape[1:3]) != (out_h, out_w):
+                    raise ValueError(f"{ENHANCE_TAG}: upscale returned {tuple(images.shape[1:3])}, expected {(out_h, out_w)}")
+                if multiplier > 1:
+                    joined = images if carried is None else torch.cat((carried, images))
+                    carried = images[-1:].clone()
+                    images = interpolate_frames(interp_model, joined, multiplier) if joined.shape[0] > 1 else joined
+                    if index > 0:
+                        images = images[1:]
+                    del joined
+                for frame in images:
+                    emit(frame)
+                last = images[-1].clone()
+                progress.update_absolute(position, frames_out)
+                _log.info("%s window %d frames [%d,%d) written=%d/%d", ENHANCE_TAG, index + 1, a, b, position, frames_out)
+                del images
+                if read == total:
+                    break
+        if 0 < position < frames_out and last is not None:
+            # Fewer frames than announced (packets without a picture): hold the last one, say so.
+            _log.warning("%s source decoded %d of %d announced frames; the last frame is held", ENHANCE_TAG, read, total)
+            while position < frames_out:
+                emit(last)
+        if position != frames_out:
+            raise ValueError(f"{ENHANCE_TAG}: wrote {position} of {frames_out} frames")
+        sink.finish()
+
+    depth = {"8-bit": 8, "10-bit": 10}.get(saver["bit_depth"])
+    if depth is None:
+        depth = 8 if saver["codec"] == "Auto" or video.get_bit_depth() <= 8 else 10
+    return stream.publish(decode, shape, audio, depth, house=house, codec=saver["codec"],
+                          container=saver["container"], frame_rate=float(fps * multiplier), quality=saver["quality"],
+                          save_metadata=saver["save_metadata"], filename_prefix=saver["filename_prefix"],
+                          save_output=saver["save_output"], crop_to_audio=saver.get("crop_to_audio", False),
+                          audio_codec=saver.get("audio_codec", "Auto"), audio_bitrate=saver.get("audio_bitrate", "192k"),
+                          save_first_frame=saver.get("save_first_frame", False),
+                          save_last_frame=saver.get("save_last_frame", False), seed=saver.get("seed"),
+                          prompt=saver.get("prompt"), extra_pnginfo=saver.get("extra_pnginfo"),
+                          interrupt=check_export, log_tag=ENHANCE_TAG)
+
+
+class VideoEnhanceStreamSave:
+    """TVE model upscale / RIFE interpolation of any length: the source is read, processed and
+    encoded in memory-bounded windows instead of as one IMAGE batch."""
+    @classmethod
+    def INPUT_TYPES(cls):
+        schema = _saver_schema()
+        schema["required"] = {"video": ("VIDEO",), **schema["required"]}
+        schema["optional"] = {**schema["optional"],
+                              "upscale_model": ("UPSCALE_MODEL",),
+                              "interp_model": ("INTERP_MODEL",),
+                              "multiplier": ("INT", {"default": 1, "min": 1, "max": 16})}
+        return schema
+    RETURN_TYPES = ("IMAGE", "STRING")
+    RETURN_NAMES = ("frames", "filename")
+    FUNCTION = "save"
+    OUTPUT_NODE = True
+    CATEGORY = "DEAS/internal"
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float("nan")
+
+    def save(self, video, upscale_model=None, interp_model=None, multiplier=1, **saver):
+        unknown = set(saver) - set(SAVER_KEYS)
+        if unknown:
+            raise ValueError(f"{ENHANCE_TAG}: unknown inputs {sorted(unknown)}")
+        return stream_enhance_save(video, saver, upscale_model, interp_model, multiplier)
+
+
 NODE_CLASS_MAPPINGS = {"DEAS_SAM3VideoWindow": SAM3VideoWindow, "DEAS_SAM3ShotMask": SAM3ShotMask,
                        "DEAS_H3FaceRefine": H3FaceRefine, "DEAS_SourceVideoStreamSave": SourceVideoStreamSave,
-                       "DEAS_H3FaceRefineStreamSave": H3FaceRefineStreamSave}
+                       "DEAS_H3FaceRefineStreamSave": H3FaceRefineStreamSave,
+                       "DEAS_VideoEnhanceStreamSave": VideoEnhanceStreamSave}

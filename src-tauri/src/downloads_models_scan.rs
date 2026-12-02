@@ -66,29 +66,70 @@ fn selected_paths(
             continue;
         }
         if missing_only {
-            // Only a found record counts as complete: a cached provider miss is always
-            // looked up again, since CivitAI indexes new uploads and fallbacks can now match.
-            if let Some(civitai) = read_info_from_source(&source).and_then(|info| info.civitai) {
-                if save_preview {
-                    let cached_url = civitai.preview.filter(|url| preview::cdn_url(url).is_ok());
-                    // A legacy response without a cover may have dropped video URLs.
-                    let check_legacy = cached_url.is_none() && civitai.preview_kind.is_none();
-                    if (cached_url.is_some() || check_legacy)
-                        && !index::has_indexed_local_preview(Path::new(&path), &mut preview_folders)
-                    {
-                        let work = cached_url.map_or(Work::Metadata, |url| Work::Cover {
-                            url,
-                            source: source.stamp.clone(),
-                        });
-                        selected.push((path, work));
-                    }
-                }
-                continue;
+            if let Some(work) = pending_work(&path, &source, save_preview, &mut preview_folders) {
+                selected.push((path, work));
             }
+            continue;
         }
         selected.push((path, Work::Metadata));
     }
     Ok(selected)
+}
+
+/// What a missing-only pass still owes one file. Only a found record counts as complete:
+/// a cached provider miss is always looked up again, since CivitAI indexes new uploads and
+/// fallbacks can now match. With `save_preview`, a found record without a saved cover still
+/// owes the cover.
+fn pending_work(
+    path: &str,
+    source: &Source,
+    save_preview: bool,
+    preview_folders: &mut index::PreviewFolders,
+) -> Option<Work> {
+    let Some(civitai) = read_info_from_source(source).and_then(|info| info.civitai) else {
+        return Some(Work::Metadata);
+    };
+    if !save_preview {
+        return None;
+    }
+    let cached_url = civitai.preview.filter(|url| preview::cdn_url(url).is_ok());
+    // A legacy response without a cover may have dropped video URLs.
+    let check_legacy = cached_url.is_none() && civitai.preview_kind.is_none();
+    if (cached_url.is_some() || check_legacy)
+        && !index::has_indexed_local_preview(Path::new(path), preview_folders)
+    {
+        return Some(cached_url.map_or(Work::Metadata, |url| Work::Cover {
+            url,
+            source: source.stamp.clone(),
+        }));
+    }
+    None
+}
+
+/// The whole-library listing as scan work; `missing_only` skips files that already carry a
+/// found CivitAI record (same rule as a Fetch selection). A file that cannot be opened stays
+/// queued so its fetch reports the failure, as a full scan would.
+fn listed_work(
+    models: Vec<LocalModel>,
+    scope: ScanScope,
+    missing_only: bool,
+    save_preview: bool,
+) -> Vec<(String, Work)> {
+    let mut preview_folders = index::PreviewFolders::new();
+    models
+        .into_iter()
+        .filter(|m| scope.includes(m))
+        .filter_map(|m| {
+            if !missing_only {
+                return Some((m.path, Work::Metadata));
+            }
+            match Source::open(Path::new(&m.path)) {
+                Ok(source) => pending_work(&m.path, &source, save_preview, &mut preview_folders)
+                    .map(|work| (m.path, work)),
+                Err(_) => Some((m.path, Work::Metadata)),
+            }
+        })
+        .collect()
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -218,13 +259,8 @@ impl ModelScanEngine {
                     save_preview,
                 )
             } else {
-                scan(Path::new(&root)).map(|models| {
-                    models
-                        .into_iter()
-                        .filter(|m| scope.includes(m))
-                        .map(|m| (m.path, Work::Metadata))
-                        .collect()
-                })
+                scan(Path::new(&root))
+                    .map(|models| listed_work(models, scope, selection.missing_only, save_preview))
             }
         })
         .await
@@ -475,6 +511,71 @@ mod tests {
         .is_err());
         assert!(selected_paths(&root, vec!["relative.pt".into()], false, false).is_err());
         assert!(selected_paths(&root, vec![file; MAX_LISTING + 1], false, false).is_err());
+    }
+
+    #[test]
+    fn missing_only_library_scan_skips_found_records_and_keeps_misses_and_new_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for folder in ["loras", "checkpoints"] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+        }
+        let found = root.join("loras").join("found.pt");
+        let missed = root.join("loras").join("missed.pt");
+        let fresh = root.join("checkpoints").join("fresh.pt");
+        for (path, body) in [(&found, "found"), (&missed, "missed"), (&fresh, "fresh")] {
+            std::fs::write(path, body).unwrap();
+        }
+        let record = |path: &Path, civitai: Option<serde_json::Value>| {
+            let source = Source::open(path).unwrap();
+            let info = ModelInfo {
+                sha256: "a".repeat(64),
+                size: std::fs::metadata(path).unwrap().len(),
+                fetched_at: 1,
+                source: Some(source.stamp.clone()),
+                civitai: civitai.map(|v| serde_json::from_value(v).unwrap()),
+            };
+            publish_info(&source, &None, &info, || {}).unwrap();
+        };
+        record(
+            &found,
+            Some(
+                serde_json::json!({"modelId":1,"versionId":2,"name":"Fixture","version":"v1","modelType":"LORA","category":"loras","nsfw":false,"trainedWords":[]}),
+            ),
+        );
+        record(&missed, None);
+        let names = |work: Vec<(String, Work)>| {
+            let mut names: Vec<String> = work
+                .into_iter()
+                .map(|(path, work)| {
+                    assert_eq!(work, Work::Metadata);
+                    Path::new(&path)
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect();
+            names.sort();
+            names
+        };
+        let models = scan(root).unwrap();
+        assert_eq!(
+            names(listed_work(models.clone(), ScanScope::All, false, false)),
+            ["found.pt", "fresh.pt", "missed.pt"]
+        );
+        assert_eq!(
+            names(listed_work(models.clone(), ScanScope::All, true, false)),
+            ["fresh.pt", "missed.pt"]
+        );
+        assert_eq!(
+            names(listed_work(models.clone(), ScanScope::Loras, true, false)),
+            ["missed.pt"]
+        );
+        assert_eq!(
+            names(listed_work(models, ScanScope::Models, true, false)),
+            ["fresh.pt"]
+        );
     }
 
     #[test]
