@@ -1,5 +1,17 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.3.73 (published)
+
+- Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.73>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built source commit `4b35b4f8052563050ca4e667b153a2ba50ef7ea9`; tag `v0.3.73` resolves to that commit on both remotes. Hosted *Release DEAS* / *Verify DEAS* are `disabled_manually`, so the assets were built locally (`bash build-linux.sh --release`) and uploaded by hand.
+- Assets (hashes from `sha256sum` over the re-downloaded release, `sha256sum -c SHA256SUMS` OK):
+  - `deas-linux-amd64` `7272271a276ccb1bd43e8c49251d177b923d81d2b84d34c451af9a869d18cb93` (identical to the loose `artifacts/deas-linux-amd64`)
+  - `deas.exe` `ece590a1d24b7a858aa1e534169e0ea570c84743fee8e83feb13bdca23efe5a0` (cross-built with cargo-xwin; benign `LNK4099` missing-debug-info warning; not launched on Windows)
+  - `BUILD-MANIFEST.json` `a0caae7b16be8255caf35e9f350cbd66f51b548671e6c8370f8cc826b80cdd44`
+  - `SHA256SUMS` `2d0e0bd22c0187c27777de0ec751874f1c74a4eccb3988b7957f3155bfee0495`
+- glibc floor read from the binary: `GLIBC_2.39`; `ldd` reports zero `not found`; both binaries embed the current frontend bundle `dist/assets/index-BYomIyq0.js`. rustc 1.97.0, Node v22.23.5.
+- Gates on the release tree: `npm run typecheck` OK, `npm run test:core` OK, vitest **151 files / 2622 tests passed**, `cargo fmt --check` OK, `cargo clippy --locked --all-targets -- -D warnings` OK, `cargo xwin clippy --locked --all-targets --target x86_64-pc-windows-msvc -- -D warnings` OK, `cargo test --locked --lib -- --test-threads=1` 2120 passed with the two known load-sensitive `backend::tests` python-fixture tests failing in the full serial run and passing module-scoped (`backend::tests` 37/37; `src/backend.rs` untouched) and the bundled-adapter contract re-run green after its fix. In an earlier full vitest run of the same batch, `Workbench.h3Continuity.ref2v` timed out at 10 s under load and passed alone (6/6), the #75 shape.
+- Streamed TVE evidence (CPU, owned Core, real `2x-AnimeSharpV4_RCAN.safetensors` and `rife_v4.26.safetensors`): `test_sam3_video_window.py --comfy-root …` **50/50**. `CoreEnhanceTests`: streamed output across 7-frame windows equals whole-clip `ImageUpscaleWithModel` and `ImageUpscaleWithModel` → `FrameInterpolate` x2 (max abs difference < 2e-3, 24 → 47 frames at 128×96); a 29.97 fps MKV without a stream frame count streams equal to the whole-clip upscale; the real house publish writes H.264/AAC with 47 frames at 48 fps and the prompt metadata; the upscale model never sees more than 4 frames per call. Negative control: removing the seam-frame drop fails the equality test (`Noncontiguous H3 frame write`). Not measured: a real GPU run on a long clip (needs the owner's backend restart to install the saver).
+
 ## Release 0.3.66 (published)
 
 - Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.66> (Latest, not a draft, not a prerelease), pinned with `--target` to source commit `1de7f2efa9ecaf1a0c9fc2325d39f5f6eda92175`. It rolls up 0.3.65. Built locally, unsigned, four-asset fallback set; the Windows exe is cross-compiled and not runtime-accepted on Windows; no GPU run of the new features.
