@@ -748,20 +748,36 @@ def window_audio(path, start, duration, interrupt):
     return {"waveform": torch.from_numpy(data).unsqueeze(0), "sample_rate": rate}
 
 
+_STREAM_CACHE = None
+
+
 def _stream_module():
     """The installed DEAS streaming export next to this file (Comfy loads both as custom nodes)."""
     import importlib.util
+    global _STREAM_CACHE
+    cached = _STREAM_CACHE
+    if cached is not None and hasattr(cached, "publish"):
+        return cached
     here = Path(__file__).resolve()
     for name in ("deas_h3_stream_video.py", "h3_stream_video.py"):
         path = here.with_name(name)
+        wanted = os.path.normcase(str(path))
+        # normcase+abspath rather than Path.resolve(): resolve() touches the filesystem for every
+        # sys.modules entry, and /object_info runs this scan for each stream-save class.
         for module in tuple(sys.modules.values()):
             loaded = getattr(module, "__file__", None)
-            if loaded and Path(loaded).resolve() == path and hasattr(module, "publish"):
+            # basename first: abspath is a filesystem query on Windows and a torch environment
+            # keeps ~5000 entries in sys.modules, so resolving every entry cost ~0.4 s per class.
+            if not loaded or os.path.basename(loaded) != name:
+                continue
+            if os.path.normcase(os.path.abspath(loaded)) == wanted and hasattr(module, "publish"):
+                _STREAM_CACHE = module
                 return module
         if path.is_file():
             spec = importlib.util.spec_from_file_location("deas_face_refine_stream_export", path)
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
+            _STREAM_CACHE = module
             return module
     raise RuntimeError("DEAS streaming video export is not installed; Backend restart reinstalls it")
 

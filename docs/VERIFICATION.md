@@ -6289,3 +6289,128 @@ Real published artifacts, not dev builds: `deas.exe` assets of **v0.3.64** (SHA-
 **Scratch copies left on the host** for the #64 fix: `C:\Users\testacct\deas-acc-0372\b09\{0.3.64,0.3.62,0362b}` (each now holds the v0.3.66 exe plus its `deas.exe.old`). Launch recipe that survives the SSH session: a held SSH session running `hold_b09.ps1` (kills leftovers, fresh `WEBVIEW2_USER_DATA_FOLDER` per port, `--remote-debugging-port`, then `WaitForExit` + a long sleep). Two traps hit on the way: DEAS refuses a second instance (a scratch copy exits instantly while another DEAS runs), and orphaned `msedgewebview2` processes plus a reused WebView2 user-data folder silently kill the CDP port.
 
 **Host state afterwards:** the installed 0.3.71 app and its environment were untouched by this part (only scratch folders updated), all DEAS processes on the host were stopped and the SSH sessions/tunnels closed.
+
+## Cold start and `/object_info`: DEAS against bare ComfyUI on the same environment (Linux + Windows test PC, 2026-12-02)
+
+The owner asked why a cold DEAS generation feels slower than bare ComfyUI or SwarmUI. This is the
+measurement of that path, not an opinion. Scripts and raw JSON live in
+`artifacts/verification/coldstart/` (`win_cold.py`, `win_live_perclass.py`, `baseline*.py`
+counterparts on the host, `object_info_cost.py`); `artifacts/` is gitignored, so the numbers below
+are the committed record.
+
+### Windows test PC (0.3.71 app, `deas-environment-2`, RTX 4070 Ti SUPER, driver 621.40)
+
+DEAS-owned backend, started with the real UI button (Backend → **Starten**), times taken from DEAS's
+own log lines, five consecutive cold starts:
+
+| Step | Measured |
+| --- | --- |
+| click **Starten** → UI state `running` | **10.9 / 11.0 / 11.0 / 11.1 / 11.1 s** |
+| spawn → ComfyUI listener answers (`listener_ready_ms`) | **6.84 – 7.05 s** |
+| first `GET /object_info` (`elapsed_ms`, 1 492 504 bytes) | **3.99 – 4.07 s** |
+| second `GET /object_info` in the same start | **3.96 – 4.07 s** |
+| readiness total (`operation=readiness elapsed_ms`) | **10 834 – 10 963 ms** |
+
+The same environment launched **without DEAS** — `venv\Scripts\python.exe main.py --port … --listen
+127.0.0.1 --disable-auto-launch` from `deas-environment-2\ComfyUI`, three runs, fresh process each
+time:
+
+| Step | Bare ComfyUI |
+| --- | --- |
+| spawn → listener | **7.31 – 7.32 s** (with `--fast fp16_accumulation`) |
+| listener → first answering API call | **0.02 s** |
+| `GET /object_info` with `--disable-partner-nodes` (like DEAS), 1 387 225 bytes | **0.11 s** (repeat 0.06 s) |
+| `GET /object_info` without that flag, 2 888 028 bytes | **0.29 – 0.30 s** (repeat 0.13 s) |
+| `GET /object_info/<class>` | **0.00 – 0.02 s** |
+
+So the process start is **not** a DEAS cost: 6.9 s inside DEAS versus 7.3 s for the same interpreter
+started by hand. What DEAS adds on Windows is the `/object_info` answer it needs for readiness and
+for every prerequisite check — and that one answer costs 4.0 s in the DEAS-owned process and 0.1 s in
+a hand-started one, on identical code.
+
+Ruled out by A/B, all on the test PC:
+
+- **Launch flags / partner nodes.** `--disable-partner-nodes` makes bare ComfyUI *faster* (0.11 s for
+  a 1.39 MB body) — DEAS's body is 1.49 MB, i.e. DEAS carries ~105 KB of classes the hand start does
+  not register.
+- **DEAS's per-environment `HOME`/`USERPROFILE`/`LOCALAPPDATA`/`APPDATA`/`XDG_*`/`TMP*`
+  redirection**, replicated exactly (`home`/`cache`/`config`/`tmp` inside the environment): bare
+  ComfyUI answered in **0.09 – 0.11 s**. Redirection is not the cause.
+- **DEAS's HTTP client, proxying and the network.** An independent Python client on the Linux host,
+  through an SSH tunnel to the live DEAS-owned backend, measured **4.00 / 3.98 / 4.07 s** for the same
+  1 492 504-byte body while `/system_stats` on that same process answered in **0.002 s**. No proxy is
+  configured on the host (no env proxy, WinHTTP *DirectAccess*, no registry proxy). The cost is inside
+  the DEAS-owned ComfyUI process.
+- **Antivirus / disk cache:** the second, third and later answers in one process are all ~4 s, and the
+  hand start answers the *same* node set in 0.06 s on repeat.
+
+**Open defect [#65](https://github.com/darksidewalker/DEAS/issues/65):** why does the DEAS-owned
+backend spend ~4 s building `/object_info` where the identical environment answers in 0.1 s? The
+strongest lead is the extra ~105 KB of classes that exist only in the DEAS-owned process (something
+DEAS injects through its environment makes an additional node register), and the follow-up experiment
+is the per-class endpoint against a live DEAS-owned backend (blocked by the crash below).
+
+### Correcting the 2026-12-02 B-08 attribution, and the fix that came out of it
+
+The earlier B-08 entry concluded that three DEAS stream-save adapters account for *essentially the
+whole* `/object_info` answer. That was read off the sum of per-class endpoint calls. In-process
+measurement on the same host separates the two questions. Replicating ComfyUI's own `node_info` body
+(`INPUT_TYPES()` twice plus the metadata reads, as `server.py` does) over all **1373** classes of the
+test environment (**11** of them DEAS):
+
+| Build | Full `node_info` sweep | `DEAS_SourceVideoStreamSave` | `DEAS_H3FaceRefineStreamSave` | `DEAS_H3StreamVideoSave` |
+| --- | --- | --- | --- | --- |
+| adapters as shipped | **2.083 s** | 0.795 s | 0.784 s | 0.397 s |
+| after the lookup fix | **0.126 s** | 0.0064 s | 0.0064 s | 0.0064 s |
+
+Those three adapters were 95 % of that in-process build, because their schema lookup rescans
+`sys.modules` (**5413** entries, 5172 with a `__file__`) and asks the filesystem for every one of them
+(`Path.resolve()`, then `os.path.abspath`). The fix (`h3_stream_video.py::_pack`,
+`sam3_video_window.py::_stream_module`) filters by file name first and remembers the module it found,
+with a cache that revalidates the path and the marker attribute. Regression:
+`test_h3_stream_video.py::PackLookupTests` fails if the lookup resolves more than a handful of paths
+or rescans after a hit; `test_h3_stream_video` + `test_sam3_video_window` **21 tests OK**.
+
+Honest scope of that fix: the live DEAS backend still answered `/object_info` in **4.014 s** with the
+patched adapters installed. So the lookup cost is real but sits on the miss path; it is **not** the
+source of the 4.0 s anomaly in #65, and the per-class sum is not the full endpoint's cost.
+
+### Windows blocker found on the way: the owned backend dies after readiness
+
+On five consecutive starts the DEAS-owned backend exited **20 – 36 s after** reporting `running`,
+with `Windows fatal exception: code 0xc000070a` (`STATUS_THREADPOOL_HANDLE_EXCEPTION`) and
+`Owned child exited: exit code: 0xc000070a`, then DEAS state `failed` with *Owned backend exited*
+(ports 58229, 58248, 58259, 58271, 58510; no Python traceback in the stream, nothing else running on
+the host, GPU 653 MiB/16 376 MiB used at the time). The same environment started by hand survived five
+runs. Filed as [#66](https://github.com/darksidewalker/DEAS/issues/66). This blocked the
+per-generation cold/warm run protocol on Windows this session (image cold/warm/model-swap through the
+agent plane plus identical-graph replay into the backend), which stays open.
+
+### Linux host (RTX 5090, 32 GB, driver 620.73.04) — half measured, run protocol blocked
+
+- Full `/object_info` through the DEAS plane path: **1.49 s** warm; DEAS readiness logs the same shape
+  (`operation=readiness … listener_ready_ms`, then the `GET object_info` line).
+- The agent-plane run protocol (image cold / warm / model-swap, `wait: cycle`, then the identical
+  graph replayed straight into the backend) ran four rows and **every row failed with
+  `VRAM grow failed: 1018112000 bytes`**: a non-DEAS GPU service on this box held ≈29.8 GB of 32 GB.
+  The DEAS plane wall for such a rejected row is ~10.6 s, which is not a generation time and is not
+  used as evidence. The service was not stopped, so the Linux cold/warm generation numbers
+  (model load + first step versus warm step) remain unmeasured; the honest numbers available are the
+  user-visible history: MOSS/SDXL 1024²·50 steps and 896×1152·50 steps took **16 – 53 s** wall in
+  DEAS, ComfyUI execution 16 – 32 s of it.
+- DEAS's own overhead around a job on this host was not measurable because of the VRAM contention;
+  the object_info/readiness part is: full `object_info` 1.49 s versus per-class fetches 0 – 0.6 s.
+
+### What this answers for the owner
+
+1. Starting the backend is **not** where DEAS loses time to bare ComfyUI (6.9 s vs 7.3 s for the same
+   environment on the same machine).
+2. The visible DEAS-only cold-start cost on Windows is **~4 s per `/object_info`**, paid at least twice
+   per backend start and again on prerequisite checks — and identical code answers that request in
+   0.1 s when DEAS did not start the process (#65).
+3. Real DEAS node code was found and fixed on this path (module lookup per schema build: 2.08 s →
+   0.13 s for the 1373-class build in-process), but it is not the 4 s.
+4. The remaining feeling — *the first generation takes much longer than the second* — is ComfyUI
+   loading the checkpoint on the first run; that part is identical in SwarmUI and bare ComfyUI and was
+   not measured cleanly this session because the Windows backend died at idle (#66) and the Linux GPU
+   was occupied by a non-DEAS service.

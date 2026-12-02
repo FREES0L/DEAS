@@ -701,5 +701,42 @@ class NodeTests(unittest.TestCase):
             sink.finish()
 
 
+class PackLookupTests(unittest.TestCase):
+    def test_pack_lookup_resolves_only_matching_file_names(self):
+        """/object_info builds each class schema; the house-saver lookup must not resolve every
+        sys.modules entry (a filesystem query per entry cost ~0.4 s per build on Windows)."""
+        import sys
+        from unittest.mock import patch
+
+        module = owned()
+        folder = types.SimpleNamespace(base_path=str(Path(tempfile.gettempdir()) / 'deas-pack-lookup'))
+        custom = Path(folder.base_path) / 'custom_nodes' / 'ComfyUI-DaSiWa-Nodes' / 'nodes'
+        hit = types.SimpleNamespace(__file__=str(custom / module._PACK_BASENAME),
+                                    DaSiWa_EnhancedVideoCombine=object())
+        fake = {f'deas_pack_noise_{i}': types.SimpleNamespace(__file__=str(custom / f'other_{i}.py'))
+                for i in range(3000)}
+        fake['deas_pack_hit'] = hit
+        resolves = []
+        real = os.path.abspath
+
+        def counting(path):
+            resolves.append(path)
+            return real(path)
+
+        module._PACK_CACHE = None
+        with patch.dict(sys.modules, fake, clear=False), patch.dict(sys.modules, {'folder_paths': folder}), \
+                patch('os.path.abspath', counting):
+            found = module._pack()
+        self.assertIs(found, hit)
+        self.assertLessEqual(len(resolves), 8,
+                             'the pack lookup must filter by file name before resolving paths')
+        self.assertIs(module._PACK_CACHE, hit)
+        with patch.dict(sys.modules, {'folder_paths': folder}), patch('os.path.abspath', counting):
+            again = module._pack()
+        self.assertIs(again, hit)
+        self.assertLessEqual(len(resolves), 10, 'the found module is reused, not rescanned')
+        module._PACK_CACHE = None
+
+
 if __name__ == '__main__':
     unittest.main()

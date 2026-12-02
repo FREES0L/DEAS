@@ -312,12 +312,37 @@ class _InterruptMux:
 
 
 
-def _pack():
+_PACK_CACHE = None
+_PACK_BASENAME = 'nodes_enhanced_video_combine.py'
+
+
+def _pack_path():
     import folder_paths
-    expected = (Path(folder_paths.base_path) / 'custom_nodes/ComfyUI-DaSiWa-Nodes/nodes/nodes_enhanced_video_combine.py').resolve()
+    return os.path.normcase(os.path.abspath(str(
+        Path(folder_paths.base_path) / 'custom_nodes/ComfyUI-DaSiWa-Nodes/nodes/nodes_enhanced_video_combine.py')))
+
+
+def _pack():
+    # /object_info calls INPUT_TYPES for every class, and these adapters look the house video
+    # saver up here. Path.resolve() asks the filesystem for each sys.modules entry (thousands),
+    # which measured 0.4-0.8 s per adapter class per request on Windows - 97% of the whole
+    # object_info INPUT_TYPES budget. Compare normalized paths and remember the module.
+    global _PACK_CACHE
+    expected = _pack_path()
+    cached = _PACK_CACHE
+    if cached is not None:
+        loaded = getattr(cached, '__file__', None)
+        if (loaded and hasattr(cached, 'DaSiWa_EnhancedVideoCombine')
+                and os.path.normcase(os.path.abspath(loaded)) == expected):
+            return cached
     for module in tuple(sys.modules.values()):
         path = getattr(module, '__file__', None)
-        if path and Path(path).resolve() == expected and hasattr(module, 'DaSiWa_EnhancedVideoCombine'):
+        # basename first: abspath is a filesystem query on Windows and sys.modules holds
+        # ~5000 entries in a torch environment, so resolving every entry cost ~0.4 s per class.
+        if not path or os.path.basename(path) != _PACK_BASENAME:
+            continue
+        if os.path.normcase(os.path.abspath(path)) == expected and hasattr(module, 'DaSiWa_EnhancedVideoCombine'):
+            _PACK_CACHE = module
             return module
     raise RuntimeError('Installed DaSiWa Enhanced Video Combine must be loaded before H3 streaming export')
 
