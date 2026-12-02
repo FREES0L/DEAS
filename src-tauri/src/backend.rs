@@ -490,6 +490,21 @@ fn locked(inner: &Arc<Mutex<Inner>>) -> std::sync::MutexGuard<'_, Inner> {
     inner.lock().unwrap_or_else(|e| e.into_inner())
 }
 pub(crate) const MAX_LOG_LINE: u64 = 64 * 1024;
+
+/// The Python-facing environment of every owned child.
+///
+/// `PYTHONFAULTHANDLER` is there because of issue #66: an owned Windows backend exited with
+/// `0xc000070a` (`STATUS_THREADPOOL_HANDLE_EXCEPTION`) 20-36 s after readiness and the log held only
+/// that status. With a fault handler, a fatal native exception dumps the Python threads to stderr,
+/// which DEAS already pipes into central Logs - the difference between "it died" and "where it died".
+pub(crate) fn python_child_env() -> [(&'static str, &'static str); 4] {
+    [
+        ("PYTHONUTF8", "1"),
+        ("PYTHONNOUSERSITE", "1"),
+        ("PYTHONDONTWRITEBYTECODE", "1"),
+        ("PYTHONFAULTHANDLER", "1"),
+    ]
+}
 /// Child output as display text: ANSI escapes and control characters removed,
 /// a carriage return overwrites the line like a terminal (progress bars).
 pub(crate) fn clean_log_line(bytes: &[u8]) -> String {
@@ -969,11 +984,7 @@ impl Lifecycle {
             .unwrap_or_else(|| root.join("ComfyUI/input"));
         command.args(folder_args);
         command.args(crate::startup::args(root, Some(&approved.plan))?);
-        command
-            .env_clear()
-            .env("PYTHONUTF8", "1")
-            .env("PYTHONNOUSERSITE", "1")
-            .env("PYTHONDONTWRITEBYTECODE", "1");
+        command.env_clear().envs(crate::backend::python_child_env());
         #[cfg(windows)]
         {
             // Python refuses to start without SYSTEMROOT; System32 supplies only OS DLLs.

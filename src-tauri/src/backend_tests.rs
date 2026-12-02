@@ -1126,3 +1126,24 @@ fn kjnodes_missing_triton_traceback_is_condensed_and_other_output_is_untouched()
     }
     assert_eq!(condenser.finish().len(), 4);
 }
+
+#[test]
+fn the_owned_backend_child_asks_python_for_a_fault_handler() {
+    // Issue #66: a backend that dies from a native NTSTATUS left nothing readable in the log.
+    let env = python_child_env();
+    let keys: Vec<&str> = env.iter().map(|(key, _)| *key).collect();
+    assert!(
+        keys.contains(&"PYTHONFAULTHANDLER"),
+        "a fatal native exception has to leave a Python traceback: {keys:?}"
+    );
+    for kept in ["PYTHONUTF8", "PYTHONNOUSERSITE", "PYTHONDONTWRITEBYTECODE"] {
+        assert!(
+            keys.contains(&kept),
+            "{kept} is still part of the child environment"
+        );
+    }
+    assert!(
+        env.iter().all(|(_, value)| *value == "1"),
+        "every switch is an on/off flag, not a path an environment could smuggle"
+    );
+}
