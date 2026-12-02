@@ -635,9 +635,7 @@ pub async fn recipe_prerequisites(base_url: String, triton: Option<bool>) -> Res
         .no_proxy()
         .build()
         .map_err(|error| format!("Could not create prerequisite client: {error}"))?;
-    let nodes = crate::get_json(&client, &base, "object_info", false)
-        .await?
-        .ok_or("Missing object_info response")?;
+    let nodes = crate::get_object_info(&client, &base).await?;
     // A reachable backend whose object_info is rejected would otherwise keep Run disabled silently.
     let mut evidence = parse(&base, &nodes).inspect_err(|error| {
         crate::warn_backend_limited("object_info:PREREQUISITES", || {

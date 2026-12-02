@@ -815,6 +815,9 @@ impl Lifecycle {
         locked(&self.inner).child.is_some()
     }
     pub(crate) fn start(&self, approved: Approved) -> Result<Status, String> {
+        // A fresh process means a fresh node set: never answer the new backend's object_info from
+        // the previous one's.
+        crate::forget_object_info(None);
         approved.validate()?;
         if let Some(expected) = &approved.plan.hardware {
             // Multi-GPU hosts: find the planned card by UUID among all visible GPUs.
@@ -1194,6 +1197,7 @@ impl Lifecycle {
         terminate(&mut inner, STOP_GRACE);
         inner.status.state = "stopped".into();
         inner.status.error = None;
+        crate::forget_object_info(None);
         inner.status.clone()
     }
 }
@@ -1379,9 +1383,7 @@ fn supervise(inner: Arc<Mutex<Inner>>, serial: u64, port: u16, timeout: Duration
         let result = runtime
             .block_on(async {
                 tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), async {
-                    let nodes = crate::get_json(&client, &base, "object_info", false)
-                        .await?
-                        .ok_or("Missing object_info")?;
+                    let nodes = crate::get_object_info_for_backend_start(&client, &base).await?;
                     stage = "system_stats";
                     stage_started = Instant::now();
                     let stats = crate::get_json(&client, &base, stage, false)

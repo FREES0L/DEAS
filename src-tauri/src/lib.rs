@@ -392,9 +392,104 @@ async fn get_json(
     Ok(Some(json))
 }
 
+/// How long the handoff answer below stays acceptable. Only the caller that follows a backend start
+/// within this window can use it, and preparation is never served from it afterwards.
+pub(crate) const OBJECT_INFO_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+
+type ObjectInfoEntry = (serde_json::Value, std::time::Instant);
+
+fn object_info_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, ObjectInfoEntry>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, ObjectInfoEntry>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// A backend start hands its `/object_info` answer to the next DEAS caller of that same backend,
+/// once. DEAS asks for the identical body twice in the same cold start (readiness, then Studio's
+/// first inspection/prerequisite check), and on slow hosts that answer is the largest cold-start
+/// cost measured: ~4 s per answer on the Windows test PC (issue #65) against 0.1 s for the same
+/// environment started by hand, on top of a process start that costs the same as bare ComfyUI.
+/// Reuse is deliberately single use and never reaches preparation loops: a job must keep being
+/// admitted against what the backend lists **now**.
+pub(crate) fn take_object_info_handoff(
+    base: &Url,
+    max_age: std::time::Duration,
+) -> Option<serde_json::Value> {
+    let cache = object_info_cache();
+    let mut guard = cache.lock().ok()?;
+    let (_, stored) = guard.get(base.as_str())?;
+    if stored.elapsed() > max_age {
+        guard.remove(base.as_str());
+        return None;
+    }
+    let (value, _) = guard.remove(base.as_str())?;
+    Some(value)
+}
+
+pub(crate) fn remember_object_info(base: &Url, value: &serde_json::Value) {
+    if let Ok(mut guard) = object_info_cache().lock() {
+        guard.retain(|_, (_, stored)| stored.elapsed() <= OBJECT_INFO_TTL);
+        guard.insert(
+            base.as_str().to_string(),
+            (value.clone(), std::time::Instant::now()),
+        );
+    }
+}
+
+/// Drop one backend's handoff, or every handoff (`None`): the node set behind that base URL can now
+/// be different (owned backend started/stopped, environment installed or updated), or a caller has
+/// already taken the answer.
+pub(crate) fn forget_object_info(base: Option<&Url>) {
+    let Ok(mut guard) = object_info_cache().lock() else {
+        return;
+    };
+    match base {
+        Some(base) => {
+            guard.remove(base.as_str());
+        }
+        None => guard.clear(),
+    }
+}
+
+/// `GET /object_info` for a backend that is coming up: keep the answer for the caller that follows.
+pub(crate) async fn get_object_info_for_backend_start(
+    client: &reqwest::Client,
+    base: &Url,
+) -> Result<serde_json::Value, String> {
+    forget_object_info(Some(base));
+    let nodes = get_json(client, base, "object_info", false)
+        .await?
+        .ok_or("Missing object_info response")?;
+    remember_object_info(base, &nodes);
+    Ok(nodes)
+}
+
+/// `GET /object_info`, except that the first caller after a backend start may hand its answer over.
+pub(crate) async fn get_object_info(
+    client: &reqwest::Client,
+    base: &Url,
+) -> Result<serde_json::Value, String> {
+    if let Some(handoff) = take_object_info_handoff(base, OBJECT_INFO_TTL) {
+        warn_backend_limited("object_info:HANDOFF", || {
+            format!(
+                "INFO: backend operation=GET endpoint=object_info handed_over_from_backend_start response_nodes={}",
+                handoff.as_object().map(|nodes| nodes.len()).unwrap_or(0)
+            )
+        });
+        return Ok(handoff);
+    }
+    forget_object_info(Some(base));
+    get_json(client, base, "object_info", false)
+        .await?
+        .ok_or_else(|| "Missing object_info response".to_string())
+}
+
 pub mod commands {
     use super::{
-        classic_discovery_timeout, get_json, parse_snapshot, validate_base_url, BackendSnapshot,
+        classic_discovery_timeout, get_json, get_object_info, parse_snapshot, validate_base_url,
+        BackendSnapshot,
     };
     use std::time::Duration;
 
@@ -409,9 +504,7 @@ pub mod commands {
             .no_proxy()
             .build()
             .map_err(|error| format!("Could not create inspection client: {error}"))?;
-        let nodes = get_json(&client, &base, "object_info", false)
-            .await?
-            .ok_or("Missing object_info response")?;
+        let nodes = get_object_info(&client, &base).await?;
         let stats = get_json(&client, &base, "system_stats", false)
             .await?
             .ok_or("Missing system_stats response")?;
@@ -510,6 +603,75 @@ mod tests {
             .unwrap_err()
             .contains("JSON"));
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_backend_start_hands_its_object_info_answer_to_the_next_caller_once() {
+        // Cold start asks twice (readiness, then Studio's first check); only the second ask is free.
+        let (url, server) = serve(vec![
+            ("200 OK", r#"{"KSampler":{"a":1}}"#.into()),
+            ("200 OK", r#"{"KSampler":{"a":2}}"#.into()),
+        ])
+        .await;
+        let base = super::validate_base_url(&url).unwrap();
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .no_proxy()
+            .build()
+            .unwrap();
+        assert!(super::OBJECT_INFO_TTL > std::time::Duration::ZERO);
+        let started = super::get_object_info_for_backend_start(&client, &base)
+            .await
+            .unwrap();
+        let handed_over = super::get_object_info(&client, &base).await.unwrap();
+        assert_eq!(started, handed_over);
+        // A third ask goes back to the backend: preparation must see what it lists now.
+        let fresh = super::get_object_info(&client, &base).await.unwrap();
+        assert_eq!(
+            fresh,
+            serde_json::from_str::<serde_json::Value>(r#"{"KSampler":{"a":2}}"#).unwrap()
+        );
+        assert_eq!(
+            server.await.unwrap(),
+            ["GET /object_info HTTP/1.1", "GET /object_info HTTP/1.1"]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_caller_does_not_seed_the_handoff_and_age_or_forget_clears_it() {
+        let (url, server) = serve(vec![
+            ("200 OK", r#"{"KSampler":{}}"#.into()),
+            ("200 OK", r#"{"KSampler":{}}"#.into()),
+        ])
+        .await;
+        let base = super::validate_base_url(&url).unwrap();
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .no_proxy()
+            .build()
+            .unwrap();
+        super::get_object_info(&client, &base).await.unwrap();
+        super::get_object_info(&client, &base).await.unwrap();
+        assert_eq!(server.await.unwrap().len(), 2);
+        // Seeded by a start, then expired or forgotten: never served.
+        let (url, server) = serve(vec![
+            ("200 OK", r#"{"KSampler":{}}"#.into()),
+            ("200 OK", r#"{"KSampler":{}}"#.into()),
+            ("200 OK", r#"{"KSampler":{}}"#.into()),
+        ])
+        .await;
+        let base = super::validate_base_url(&url).unwrap();
+        super::get_object_info_for_backend_start(&client, &base)
+            .await
+            .unwrap();
+        assert!(super::take_object_info_handoff(&base, std::time::Duration::ZERO).is_none());
+        super::get_object_info_for_backend_start(&client, &base)
+            .await
+            .unwrap();
+        super::forget_object_info(Some(&base));
+        assert!(super::take_object_info_handoff(&base, super::OBJECT_INFO_TTL).is_none());
+        super::get_object_info(&client, &base).await.unwrap();
+        assert_eq!(server.await.unwrap().len(), 3);
     }
 
     #[tokio::test]

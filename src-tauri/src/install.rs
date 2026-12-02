@@ -692,6 +692,8 @@ impl Engine {
         )?;
         g.approved = Some(approved);
         g.status = Status { state: "succeeded".into(), step_id: None, logs: vec!["Existing DEAS environment opened. No installation, downloads or backend start performed.".into()], error: None };
+        // The opened environment can expose a different node set than the one before it.
+        crate::forget_object_info(None);
         Ok(g.status.clone())
     }
     /// Turn a confirmed outdated-pin preview into the repair plan an ordinary update consumes.

@@ -6427,3 +6427,46 @@ files anyway). Measurement scratch left on the host: `objcost.py`, `objcost2.py`
 `mods.py`, `baseline.py`, `baseline2.py`, `baseline3.py`, `object_info_cost*.json`,
 `node_info_cost.json`, `baseline*.json` and `comfy_*.log` under `C:\Users\testacct\DEAS-033\`. The
 `deas_control` scheduled task used for a launch-mode control test was deleted; SSH tunnels closed.
+
+### The cold-start fix that came out of it: one `/object_info` answer handed over per backend start
+
+Because DEAS asks for the identical body twice per cold start (readiness, then Studio's first
+inspection/prerequisite check) and the answer is the largest DEAS-only cold-start cost, the readiness
+fetch now **hands its answer over once** to the next DEAS caller of that same base URL
+(`lib.rs::get_object_info_for_backend_start` / `take_object_info_handoff`):
+
+- Single use, ten-second window, keyed by the validated base URL; a start, stop or opening a
+  different environment clears it (`backend.rs::start`, `backend.rs::stop`,
+  `install.rs` existing-environment open).
+- It never serves a second caller, so job admission stays honest: preparation keeps reading what the
+  backend lists **now**. That is pinned by the existing
+  `jobs::tests::prepare_requires_fresh_native_prerequisites_and_replaces_only_unsubmitted_plan`,
+  which counts two backend requests for two preparations and failed against the first,
+  TTL-based version of this change.
+- Central Logs records the reuse once a minute:
+  *backend operation=GET endpoint=object_info handed_over_from_backend_start response_nodes=…*.
+
+New regressions: `tests::a_backend_start_hands_its_object_info_answer_to_the_next_caller_once`
+(two backend requests for three callers: start, reuse, then fresh) and
+`tests::an_ordinary_caller_does_not_seed_the_handoff_and_age_or_forget_clears_it` (an ordinary caller
+never seeds the handoff; expiry and `forget_object_info` drop it).
+
+Expected on the Windows test PC: one of the two ~4 s answers per start disappears, so **click
+Starten → running** should fall from the measured 10.9–11.1 s to roughly 7 s. **That Windows number is
+not measured yet**: the cross-built 0.3.72 build (`deas.exe`, SHA-256 `622f99e2c11035b0…`, 49 223 168
+bytes, left at `C:\Users\testacct\DEAS-033\handoff\`) opens the shared `deas-environment-2` only after
+an environment update, and that update flow offered **Jetzt aktualisieren** but never entered
+`running` — `native_install_status` stayed `state: idle` through 30 minutes of polling, so no backend
+start was reachable for the measurement. That stalled update deserves its own look next time the host
+is used; #66 is still open in the background. Gates for the change itself: `cargo fmt` clean, `cargo
+clippy --lib -- -D warnings` clean, focused group (`object_info`, prerequisite, `prepare_requires`,
+`backend::tests`) **88 passed / 0 failed**, full `cargo test --lib` **2 106 passed / 7 failed** with
+all seven green on a `--exact` rerun (six are the documented full-suite load cases, the seventh was
+the first version of the new test), and the Windows-target `cargo xwin clippy --all-targets
+-D warnings` gate is recorded below.
+
+**Host state after this part:** no DEAS process is running on the test PC (the installed 0.3.71 app
+was stopped by the launch script and the 0.3.72 scratch copy afterwards); `deas-environment-2` is
+untouched by the update attempt because no install job ever ran; the scratch exe and
+`hold_handoff.ps1`/`stopdeas.ps1` stay under `C:\Users\testacct\DEAS-033\` for the next session, and
+SSH tunnels were closed.
