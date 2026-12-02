@@ -416,6 +416,97 @@ fn prompt_route<'a>(data: &'a Data, name: &str) -> PromptRoute<'a> {
     }
 }
 
+/// Name parts a model name is compared on: every non-alphanumeric character splits, so
+/// a folder, an extension, `_`, `-` and version dots all separate.
+fn name_parts(name: &str) -> Vec<String> {
+    name.split(|c: char| !c.is_alphanumeric())
+        .filter(|p| !p.is_empty())
+        .map(|p| p.to_lowercase())
+        .collect()
+}
+
+/// Words in almost every checkpoint file name; on their own they name no model.
+const GENERIC_NAME_PARTS: &[&str] = &[
+    "safetensors",
+    "safetensor",
+    "ckpt",
+    "pth",
+    "pt",
+    "bin",
+    "gguf",
+    "onnx",
+    "diffusion",
+    "model",
+    "models",
+    "unet",
+    "checkpoint",
+    "fp8",
+    "fp16",
+    "fp32",
+    "bf16",
+    "int8",
+    "int4",
+    "nvfp4",
+    "mxfp8",
+    "mixed",
+    "runtime",
+    "row",
+    "wise",
+    "convrot",
+    "turbo",
+    "lightning",
+    "sft",
+    "base",
+    "inpaint",
+    "v1",
+    "v2",
+    "v3",
+    "v4",
+];
+
+/// Whether an asked model name names the checkpoint Studio's Generate has selected. A
+/// small chat model repeats that file name into `model` (seen 1 Dec 2026: "MOSS/dasiwa_
+/// moss_twilightkiss_sft_int8_row-wise_convrot_runtime_mixed.safetensors"), and Studio
+/// has already detected which family that checkpoint is. Whole name parts only, never a
+/// substring, and at least one part that is not a format or quantization word, so no
+/// short or generic word reroutes a prompt.
+fn names_the_selected_checkpoint(asked: &str, checkpoint: &str) -> bool {
+    let asked = name_parts(asked);
+    if asked
+        .iter()
+        .all(|part| part.chars().count() < 4 || GENERIC_NAME_PARTS.contains(&part.as_str()))
+    {
+        return false;
+    }
+    let checkpoint = name_parts(checkpoint);
+    asked.iter().all(|part| checkpoint.contains(part))
+}
+
+/// `prompt_route` plus the one thing it cannot know: a name that is the selected
+/// checkpoint's file name is that checkpoint's family, which Studio already detected.
+fn requested_route<'a>(
+    data: &'a Data,
+    name: &str,
+    studio: Option<&StudioState>,
+) -> PromptRoute<'a> {
+    let route = prompt_route(data, name);
+    if route != PromptRoute::Missing || name.trim().is_empty() {
+        return route;
+    }
+    let studio = match studio {
+        Some(studio) => studio,
+        None => return route,
+    };
+    if studio.checkpoint.trim().is_empty()
+        || !names_the_selected_checkpoint(name, &studio.checkpoint)
+    {
+        return route;
+    }
+    crate::model_families::prompt_forge_target(studio.dialect.as_deref().unwrap_or_default())
+        .map(PromptRoute::Forge)
+        .unwrap_or(route)
+}
+
 /// Dialects with a native writer in this engine, and its pack key (`lib/forge.ts::nativeTarget`).
 const NATIVE_WRITERS: &[(&str, &str)] = &[
     ("Illustrious", "illustrious"),
@@ -750,7 +841,10 @@ fn tool_definitions(data: &Data, req: &SendRequest) -> Vec<Value> {
             "name": "write_prompt",
             "description": "Write or revise a prompt for a generation model with that model's own Prompt Forge writer; the prompt is shown to the person as written. Keep the requested model exactly and never choose a different one. If no model was specified, ask which model first. Use render_picture instead when they want the picture made.",
             "parameters": { "type": "object", "properties": {
-                "model": { "type": "string", "description": "The requested generation model or family, unchanged; not the LLM. Unknown models are allowed here so the tool can refuse them accurately." },
+                "model": { "type": "string", "description": match renderer(req) {
+                    Some((_, dialect)) => format!("The requested generation model or family, unchanged, e.g. \"{dialect}\"; not the LLM and not a checkpoint file name. A checkpoint file name is accepted too and writes with its own family's writer. Unknown models are allowed here so the tool can refuse them accurately."),
+                    None => "The requested generation model or family, unchanged; not the LLM. Unknown models are allowed here so the tool can refuse them accurately.".into(),
+                }},
                 "brief": { "type": "string", "description": "What the picture should show, in the person's own words, with everything they asked for (subject, style, mood, characters, setting). Do not write the prompt here." }
             }, "required": ["model", "brief"] }
         }}));
@@ -798,7 +892,7 @@ fn system_prompt(data: &Data, req: &SendRequest, searched: bool, search_on: bool
         "For EVERY request to write or revise a generation prompt, call write_prompt with the requested model, including models not in the guide list. Never substitute another model, offer other models as replacements, or write a prompt yourself from memory. If the model is unspecified, ask which model. These DEAS routing rules override the base prompt's generic prompt-writing fallback.".into(),
     ];
     lines.push(match (renderer(req), req.studio.as_ref()) {
-        (Some((checkpoint, dialect)), _) => format!("You can make pictures with render_picture. Studio's Generate has {checkpoint} selected (a {dialect} model), and that is what draws them, with Generate's sampler, steps and seed settings. When the person asks for a picture, call render_picture; do not just describe one. Chat cannot make videos."),
+        (Some((checkpoint, dialect)), _) => format!("You can make pictures with render_picture. Studio's Generate has {checkpoint} selected (a {dialect} model), and that is what draws them, with Generate's sampler, steps and seed settings. When the person asks for a picture, call render_picture; do not just describe one. When they name that checkpoint (\"{checkpoint}\") instead of a model, it means {dialect}: pass \"{dialect}\" as write_prompt's model. Chat cannot make videos."),
         (None, Some(s)) if s.blocked.is_some() => format!("You cannot make pictures right now: {} If the person asks for one, tell them that and what to do; you can still write the prompt with write_prompt.", s.blocked.as_deref().unwrap_or_default()),
         (None, Some(s)) if s.dialect.as_deref().is_some_and(is_video) => format!("You cannot make pictures right now: Studio's Generate has a video model selected ({}), and chat only draws pictures. If asked, tell the person to select an image checkpoint in Studio → Generate.", s.checkpoint),
         (None, Some(s)) if !s.checkpoint.is_empty() => format!("You cannot make pictures right now: the checkpoint selected in Studio's Generate ({}) has no Prompt Forge writer. If asked, tell the person to select a checkpoint of a supported image model in Studio → Generate.", s.checkpoint),
@@ -1138,7 +1232,7 @@ async fn answer(
                         let wanted = (!asked.is_empty()).then(|| {
                             crate::model_families::prompt_forge_target(&asked)
                                 .map(String::from)
-                                .or_else(|| match prompt_route(data, &asked) {
+                                .or_else(|| match requested_route(data, &asked, req.studio.as_ref()) {
                                     PromptRoute::Forge(d) => Some(d.to_string()),
                                     _ => None,
                                 })
@@ -1184,7 +1278,7 @@ async fn answer(
                 }
             } else {
                 let target = args["model"].as_str().unwrap_or("").trim().to_string();
-                let route = prompt_route(data, &target);
+                let route = requested_route(data, &target, req.studio.as_ref());
                 let route_name = match route {
                     PromptRoute::Forge(_) => "prompt-forge",
                     PromptRoute::Simple(_) => "simple-writer",
@@ -1211,8 +1305,18 @@ async fn answer(
                     if target.is_empty() {
                         "Which generation model should this prompt be for?".into()
                     } else {
+                        // Say what Chat can write for, so the next try names a real model.
+                        let hint = req
+                            .studio
+                            .as_ref()
+                            .and_then(|s| {
+                                let dialect =
+                                    s.dialect.as_deref().map(str::trim).filter(|d| !d.is_empty())?;
+                                Some(format!(" Studio's Generate has {} selected, which I write for as {dialect}: name the model family (\"{dialect}\") if that is what you meant.", s.checkpoint))
+                            })
+                            .unwrap_or_default();
                         format!(
-                            "No compatible prompt writer exists for '{target}': no Prompt Forge mode or compatible simple writer with a system prompt is available. I cannot write this prompt or substitute another model."
+                            "No compatible prompt writer exists for '{target}': no Prompt Forge mode or compatible simple writer with a system prompt is available.{hint} I cannot write this prompt or substitute another model."
                         )
                     }
                 } else if brief.is_empty() {
@@ -1772,6 +1876,67 @@ mod tests {
         assert!(system.contains("Never substitute another model"));
     }
 
+    /// The owner's MOSS checkpoint named by its file name (1 Dec 2026): Chat refused the
+    /// very checkpoint Studio had selected, so its own MOSS writer was never used.
+    #[test]
+    fn a_selected_checkpoints_file_name_names_its_family_writer() {
+        let data = routing_data();
+        let studio = StudioState {
+            checkpoint:
+                "MOSS/dasiwa_moss_twilightkiss_sft_int8_row-wise_convrot_runtime_mixed.safetensors"
+                    .into(),
+            dialect: Some("MOSS".into()),
+            ..Default::default()
+        };
+        for asked in [
+            "MOSS/dasiwa_moss_twilightkiss_sft_int8_row-wise_convrot_runtime_mixed.safetensors",
+            "twilightkiss",
+            "dasiwa moss twilightkiss",
+            "dasiwa-moss-twilightkiss-sft",
+        ] {
+            assert_eq!(
+                requested_route(&data, asked, Some(&studio)),
+                PromptRoute::Forge("MOSS"),
+                "{asked}"
+            );
+        }
+        // A real model name still wins over the selected checkpoint.
+        assert_eq!(
+            requested_route(&data, "Anima", Some(&studio)),
+            PromptRoute::Forge("Anima")
+        );
+        // Unknown, format-only and partial words cannot reroute a prompt.
+        for asked in [
+            "unknown",
+            "safetensors",
+            "sft int8",
+            "twilight",
+            "mixed",
+            "",
+        ] {
+            assert_eq!(
+                requested_route(&data, asked, Some(&studio)),
+                PromptRoute::Missing,
+                "{asked}"
+            );
+        }
+        assert_eq!(
+            requested_route(&data, "twilightkiss", None),
+            PromptRoute::Missing
+        );
+        // The chat model is also told the family name to pass for that checkpoint.
+        let mut request = no_studio();
+        request.studio = Some(studio);
+        assert!(system_prompt(&data, &request, false, false)
+            .contains("it means MOSS: pass \"MOSS\" as write_prompt's model"));
+        assert!(tool_definitions(&data, &request).iter().any(|def| {
+            def["function"]["name"] == "write_prompt"
+                && def["function"]["parameters"]["properties"]["model"]["description"]
+                    .as_str()
+                    .is_some_and(|help| help.contains("\"MOSS\""))
+        }));
+    }
+
     #[test]
     fn simple_writer_compatibility_uses_the_engines_effective_default_mode() {
         let mut data = routing_data();
@@ -1804,17 +1969,45 @@ mod tests {
                 json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call","function":{"name":name,"arguments":args.to_string()}}]},"finish_reason":"tool_calls"}]})
             ))
         };
-        for (target, expected, simple) in [
-            ("h3", "Write for → MiniMax H3", false),
-            ("Wan 2.2", "Write for → Wan 2.2", false),
-            ("anima", "a tree in rain", true),
+        for (target, expected, simple, studio) in [
+            ("h3", "Write for → MiniMax H3", false, None),
+            ("Wan 2.2", "Write for → Wan 2.2", false, None),
+            ("anima", "a tree in rain", true, None),
+            // The person named their own checkpoint file: its family's writer answers.
+            (
+                "my_anima_mix",
+                "a tree in rain",
+                true,
+                Some(StudioState {
+                    checkpoint: "anima/my_anima_mix_v3.safetensors".into(),
+                    dialect: Some("Anima".into()),
+                    ..Default::default()
+                }),
+            ),
             (
                 "NotSupported",
                 "No compatible prompt writer exists for 'NotSupported'",
                 false,
+                None,
             ),
-            ("guide-only", "No compatible prompt writer exists", false),
-            ("Basic Model", "a tree in rain", true),
+            // An unknown name is refused, and the refusal says what Chat can write for.
+            (
+                "NotSupported",
+                "which I write for as Anima",
+                false,
+                Some(StudioState {
+                    checkpoint: "anima/my_anima_mix_v3.safetensors".into(),
+                    dialect: Some("Anima".into()),
+                    ..Default::default()
+                }),
+            ),
+            (
+                "guide-only",
+                "No compatible prompt writer exists",
+                false,
+                None,
+            ),
+            ("Basic Model", "a tree in rain", true, None),
         ] {
             let mut responses = vec![];
             if target == "h3" {
@@ -1848,7 +2041,7 @@ mod tests {
                         pictures: vec![],
                         context: None,
                         search: false,
-                        studio: None,
+                        studio: studio.clone(),
                         retry: false,
                     },
                     &mut |e| events.push(e),
@@ -1869,7 +2062,11 @@ mod tests {
             if simple {
                 assert_eq!(
                     result.prompts[0].target,
-                    if target == "anima" { "anima" } else { "basic" }
+                    if target == "anima" || target == "my_anima_mix" {
+                        "anima"
+                    } else {
+                        "basic"
+                    }
                 );
             }
             assert_eq!(
@@ -1888,12 +2085,13 @@ mod tests {
                 })
                 .unwrap();
             assert_eq!(load(&root, id).unwrap().messages.last(), Some(&result));
-            let expected_route = if target == "anima" {
+            let expected_route = if expected.starts_with("Write for")
+                || target == "anima"
+                || target == "my_anima_mix"
+            {
                 "prompt-forge"
             } else if simple {
                 "simple-writer"
-            } else if expected.starts_with("Write for") {
-                "prompt-forge"
             } else {
                 "no-compatible-writer"
             };

@@ -335,11 +335,14 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [choices,setChoices]=useState<RecipeAllowlist|null>(null);
  const [optionsPref,setOptions]=usePref('studio.run.options',defaultOptions,isOptionsPref);
  const [seed,setSeed]=usePref('studio.run.seed',randomSeed(),isSeed);
- const nextSeed=useRef(seed);nextSeed.current=seed;
  const [seedMode,setSeedMode]=usePref('studio.run.seedMode','random',oneOf('random','fixed'));
  const [recentSeeds,setRecentSeeds]=usePref<number[]>('studio.run.recentSeeds',[],isSeeds);
  const [copyStatus,setCopyStatus]=useState('');
  const fixedSeed=(value:number)=>{setSeed(value);setSeedMode('fixed');};
+ /** The seed a run submits in Random mode: a roll made at the moment of the run and put in the field,
+  *  so a seed is never submitted twice — a reused seed means the same composition, and with a naming
+  *  template without a time token even the identical job graph (issue #62). */
+ const rollSeed=()=>{const value=randomSeed();setSeed(value);return value;};
  const copySeed=async(value:number)=>{try{await navigator.clipboard.writeText(String(value));setCopyStatus(t('studio.run.seedCopied'));}catch{setCopyStatus(t('studio.run.seedCopyFailed'));}};
  const [denoise,setDenoise]=usePref('studio.run.denoise',0.6,isNumber);
  // MOSS Skip Layer Guidance (core Simple SLG on the uncond branch); empty disables and keeps the unchanged graph.
@@ -1083,11 +1086,10 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const target=up(only?only.size:outputSize);
   const refinePass=post&&!h3Image&&!isVideo;
   if((refinePass||only)&&!validCanvas(target)){setError(t('studio.run.resolution.invalid'));return;}
-  const capturedSeed=seedMode==='random'?nextSeed.current:seed;
+  const capturedSeed=seedMode==='random'?rollSeed():seed;
   const naming=outputPrefix(outputNamingTemplate(optionsPref.outputNaming),{type:isMusic&&!only?'audio':isVideo&&!only?'video':'image',seed:capturedSeed,model:checkpoint});
   if(naming===null){setError(t('studio.run.opt.outputNaming.invalid'));return;}
   const out=optionsPref.output??defaultVideoOutput;
-  if(seedMode==='random'){nextSeed.current=randomSeed();setSeed(nextSeed.current);}
   if(!isMusic&&!only&&!chat&&wildcardSeedMode==='random'&&wildcardPacks.preview)setWildcardPackSeed(randomSeed());
   if(isMusic&&!only)return await runMusic(naming,capturedSeed);
   // The started video job is returned like a picture job, so a wizard run can follow it.
@@ -1638,8 +1640,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   :choices&&faceRefineStreamNodes.some(node=>!choices.nodes.includes(node))?t('studio.samVideo.core',{names:faceRefineStreamNodes.filter(node=>!choices.nodes.includes(node)).join(', ')}):'');
  async function refineFaces(){
   if(lock.current||faceRefineUnavailable||serialBlocked||admissionBlocked||scanning||!samVideoSource?.path||!isVideo||!isH3Video(videoFamily))return;
-  const capturedSeed=seedMode==='random'?nextSeed.current:seed;
-  if(seedMode==='random'){nextSeed.current=randomSeed();setSeed(nextSeed.current);}
+  const capturedSeed=seedMode==='random'?rollSeed():seed;
   const sourcePath=samVideoSource.path,capturedEndpoint=endpoint;
   const draft:Omit<H3FaceRefineIntentV1,'sourceVideo'>=Object.freeze({recipeId:'h3-face-refine',version:1,family:videoFamily,model:checkpoint,textEncoder,vae,audioVae,startSeconds:0,durationSeconds:0,
    seed:capturedSeed,steps,sampler,scheduler,shiftVideo:video.shiftVideo,shiftAudio:video.shiftAudio,outputPrefix:'raw/video/DEAS_face_refine',faceRefine:faceRefineBlock});

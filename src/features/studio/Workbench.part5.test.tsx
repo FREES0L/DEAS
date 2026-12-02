@@ -57,10 +57,41 @@ test.each(['fixed','random'] as const)('rapid %s presses pin settings, naming an
  act(()=>{fireEvent.click(run);fireEvent.click(run);fireEvent.click(run);});
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(3));
  const intents=vi.mocked(runWorkbenchJob).mock.calls.map(call=>call[1]);
- expect(intents[0].seed).toBe(42);
+ // Random rolls at the moment of each press, so it never submits the seed the field started on.
+ expect(mode==='fixed'?intents.every(intent=>intent.seed===42):intents.every(intent=>intent.seed!==42)).toBe(true);
  expect(new Set(intents.map(intent=>intent.seed)).size).toBe(mode==='fixed'?1:3);
  expect(intents.map(intent=>intent.outputPrefix)).toEqual(intents.map(intent=>`raw/press/${intent.seed}`));
+ // The field shows the seed that was actually submitted, never one that was skipped.
+ expect((screen.getByRole('spinbutton',{name:'Seed'}) as HTMLInputElement).value).toBe(mode==='fixed'?'42':String(intents[2].seed));
  view.unmount();await act(async()=>pending.forEach((finish,i)=>finish(heldJob('fixed-'+i,'queued'))));
+});
+
+test('Random takes a new seed at Run, so a seed is never submitted twice (issue #62)',async()=>{
+ vi.mocked(scanModels).mockResolvedValue(imageModels);
+ localStorage.setItem('deas.pref.studio.run.seed','42');localStorage.setItem('deas.pref.studio.run.seedMode','"fixed"');
+ vi.mocked(runWorkbenchJob).mockImplementation(async()=>({id:String(Math.random()),baseUrl:evidence.baseUrl,promptId:'p',state:'succeeded',outputs:[],error:null,generationReady:false}));
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ const run=()=>screen.getByRole('button',{name:'Run'});
+ const seedField=()=>screen.getByRole('spinbutton',{name:'Seed'}) as HTMLInputElement;
+ const submitted=()=>vi.mocked(runWorkbenchJob).mock.calls.map(call=>call[1].seed);
+ await waitFor(()=>expect(run().hasAttribute('disabled')).toBe(false));
+ fireEvent.click(run());
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ expect(submitted()).toEqual([42]);
+ // Switched to Random with the seed still on it: Run rolls a fresh one instead of resubmitting it.
+ fireEvent.click(screen.getByRole('button',{name:'Random',pressed:false}));
+ await waitFor(()=>expect(run().hasAttribute('disabled')).toBe(false));
+ fireEvent.click(run());
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(2));
+ expect(submitted()[1]).not.toBe(42);
+ // The field now holds that submitted seed, and the next Run rolls again.
+ expect(Number(seedField().value)).toBe(submitted()[1]);
+ await waitFor(()=>expect(run().hasAttribute('disabled')).toBe(false));
+ fireEvent.click(run());
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(3));
+ expect(new Set(submitted()).size).toBe(3);
+ expect(Number(seedField().value)).toBe(submitted()[2]);
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.recentSeeds')!)[0]).toBe(submitted()[2]);
 });
 
 test('Stop disables serial Continuity before a pending clip read can continue Run all',async()=>{
