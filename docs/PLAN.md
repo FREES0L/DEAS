@@ -374,7 +374,7 @@ Unless an item says otherwise, these stay open product-wide: Windows/WebView2 ru
 
 **Type:** ACCEPT · **Needs:** NATIVE, WIN
 
-**Playback acceptance.** On Linux, embedded libmpv has replaced the old WebKit/GStreamer path (and its Matroska crash) for all Workbench video. Still open: libmpv runtime acceptance (audible audio, A/V sync, seek/EOF/reopen, resources), WebView2 video on Windows, and WebKit `<audio>` (music/FLAC, audio references) with the bundled GStreamer plugins. Keep `src-tauri/gstreamer/`: the plugins are compiled in via `include_bytes!` and serve `<audio>`.
+**Playback acceptance.** On Linux, embedded libmpv has replaced the old WebKit/GStreamer path (and its Matroska crash) for all Workbench video. Still open: libmpv runtime acceptance (audible audio, A/V sync, seek/EOF/reopen, resources), WebView2 audio/EOF judgement on Windows (the **video decode half landed**: a backend-written LTX-2.3 H.264+AAC MP4 decoded at 896x1600, played and seeked in WebView2 on 0.3.71, 2026-12-02; Windows uses the HTML `<video>` path because `NativeVideo` is Linux-only) and WebKit `<audio>` (music/FLAC, audio references) with the bundled GStreamer plugins. Keep `src-tauri/gstreamer/`: the plugins are compiled in via `include_bytes!` and serve `<audio>`. [verification](VERIFICATION.md#windows-native-acceptance-session--0371-on-the-windows-test-pc-2026-12-02)
 
 ### 4.2 Video post-processing (TVE) and paired products
 
@@ -849,7 +849,7 @@ Acceptance:
 
 **Stop selected/all — remaining runtime acceptance (phase 1, 0.2.19).** The dialog and scoped-versus-whole-queue frontend wiring are implemented and fixture-verified; evidence is in [VERIFICATION.md](VERIFICATION.md#stop-selectedall--phase-1-0219-shipped-in-0219), usage in [STUDIO.md](STUDIO.md#queue-lifecycle-limits).
 - [ ] On an isolated authorized backend, stop a pending item and a running item with another queued item; prove only the selected owned prompt is cancelled and the next item progresses without another Run press. Physically stop a serial SAM/Auto Refine chain separately; never use or restart foreign GPU services for acceptance.
-- [ ] Real Linux WebKitGTK and Windows WebView2: Stop dropdown (0.2.22 replaced the dialog) keyboard focus, selection capture, terminal/unknown/no selection reasons, Escape/outside-click close and whole-queue choice. Fixture tests do not close these runtime gates.
+- [ ] Real Linux WebKitGTK and Windows WebView2: Stop dropdown (0.2.22 replaced the dialog) keyboard focus, selection capture, terminal/unknown/no selection reasons, Escape/outside-click close and whole-queue choice. Fixture tests do not close these runtime gates. Partial on Windows 2026-12-02: mouse click-through of **Stopp** -> *Aktuellen Lauf stoppen* cancelled a `running` job in 2.0 s through the scoped running interrupt (`DEAS scoped running interruption signalled`, `event=interrupted`, `outcome=cancelled`, no global interrupt), the backend stayed running and the next run succeeded; keyboard focus, Escape/outside-click close and the whole-queue choice are still open.
 
 #### UX-18 · Startup splash artwork and acceptance
 
@@ -1234,11 +1234,12 @@ Shipped in 0.3.4 from PR #42 (contributor evidence: Windows build, 67 native Lib
 
 Fixes shipped in 0.3.4 for findings 1–4 of the 0.3.3 Windows session, plus Triton provisioning for Windows NVIDIA, (evidence: [VERIFICATION.md](VERIFICATION.md#034--fixes-for-the-033-windows-session-findings-2026-11-19)); all four are CPU/fixture-verified only.
 
-- [ ] Windows host: launch 0.3.4 against the untouched 0.2.34 environment `C:\Users\testacct\DEAS`; confirm **Update required** / **Update environment** instead of the technical-error toast, run the confirmed update, and check that the environment opens, the backend starts and models/inputs/outputs are unchanged.
-- [ ] Windows host, before upgrading the 0.3.3 environment `C:\Users\testacct\DEAS-033\deas-environment-2`: backend start shows the single condensed KJNodes `INFO` line instead of the triton traceback; the `/object_info` node count is unchanged.
-- [ ] Windows host: **Upgrade** of that environment installs `triton-windows==3.8.0.post29`, records `tritonVersion` in `deas-install.json`, the KJNodes line disappears and `PatchTritonVAE` appears in `/object_info`; then one SDXL Studio run with **torch.compile = inductor** (needs owner GPU approval; record whether MSVC build tools were needed). Before the upgrade, `inductor` must be disabled with the no-Triton reason.
+- [x] Windows host: an older environment opened by the current app shows **Update required** / **Update environment** instead of the technical-error toast, the confirmed update runs, the environment opens, the backend starts and models/inputs/outputs are unchanged. Exercised 2026-12-02 with 0.3.71 against the untouched 0.3.3 environment `deas-environment-2` (scope **ComfyUI und Node-Packs**: ComfyUI `d5d59c4` -> `89f6f3d`, node packs and requirements refreshed, listings byte-identical at 43/42/40 files). The untouched 0.2.34-era install was not clicked through: it refuses `backend.start()` with its own hardware/driver-changed record (621.24 vs the host's 621.40), the same fail-closed family. Evidence: [verification](VERIFICATION.md#windows-native-acceptance-session--0371-on-the-windows-test-pc-2026-12-02)
+- [x] Windows host, before upgrading that environment: backend start shows the single condensed KJNodes `INFO` line instead of the triton traceback (one DEAS Logs line, zero raw traceback lines, while the backend's own stdout kept the full traceback); the node set is unchanged apart from Triton itself: 1031 nodes without Triton (before the update and again in a deliberate uninstall A/B) and 1032 with it, the single difference being `PatchTritonVAE`. Measured 2026-12-02, same evidence.
+- [x] Windows host: **Upgrade** of that environment installs `triton-windows==3.8.0.post29`, records `tritonVersion: "3.8.0"` in `deas-install.json`, the KJNodes line disappears and `PatchTritonVAE` appears in `/object_info`; `inductor` is disabled with the no-Triton reason before the upgrade and enabled after it. The SDXL **torch.compile = inductor** run was started on the approved GPU 2026-12-02: it **failed** with the shipped preset (next bullet) and **succeeded** with **Attention-Backend = PyTorch** (115.8 s cold / 5.9 s warm at 1152x1152 against 7.7 s eager at 1024x1024). No MSVC build tools are installed on that host and none were needed (triton-windows wheel, inductor cache under `<environment>\tmp\torchinductor_unknown_user`). Same evidence.
+- [ ] **New (0.3.71 Windows session): `torch.compile = inductor` is not safe with the shipped Speed+ attention preset.** The job dies at the sampler because `comfy/ldm/modules/attention.py:681 _attention_comfy_kitchen_int8_containers` -> `comfy_kitchen.prequantize_int8_attention` -> `_wrap_for_dlpack` -> `tensor.__dlpack__(stream=-1)` has no fake implementation, so dynamo raises `__dlpack__`/FakeTensor. The gate checks only for Triton (`Engine::owned_triton`), never for the selected attention backend. Decide: refuse `inductor` (or switch the attention backend for the run) while a compile-unsafe backend is selected, with a named reason in the Options card and in `validate_compile_triton`, and whether inductor stays offered at all given the compile cost.
 - [ ] Linux NVIDIA: a fresh or upgraded environment records `tritonVersion` 3.8.0 and the verify step passes (CPU-only here so far).
-- [ ] Native Linux WebKitGTK and Windows WebView2: copy a checkpoint into the models folder while DEAS runs; the Models dock shows the index-gap note next to **Reload**, and Reload clears it.
+- [ ] Native Linux WebKitGTK and Windows WebView2: copy a checkpoint into the models folder while DEAS runs; the Models dock shows the index-gap note next to **Reload**, and Reload clears it. **Windows WebView2 half done 2026-12-02**: the copy made the Models dock show `data-index-gap="1"` beside **Neu laden** with the index-gap sentence, and Reload cleared it and listed the file; the note appears only after the backend list is refreshed (e.g. dock to *Nachbearbeitung* and back), because plain Reload refreshes both sides at once. Linux WebKitGTK half open.
 - [ ] Opportunistic: a real transient GitHub failure during first-run uv download is retried (look for `WARN: download attempt` in Logs).
 
 #### B-08 · Issue #39 — backend "not ready" on slow `object_info` (Windows)
@@ -1248,14 +1249,14 @@ Fixes shipped in 0.3.4 for findings 1–4 of the 0.3.3 Windows session, plus Tri
 Root cause found in the reporters' 0.3.3 logs and fixed in 0.3.4: readiness succeeded, then Studio's 3 s capability poll superseded every slower `object_info` answer, so ComfyUI queued requests faster than it served them until every request timed out (evidence and RED/GREEN fixture: [VERIFICATION.md](VERIFICATION.md#issue-39--studio-capability-poll-livelock-on-slow-object_info-034)). The earlier 0.3.1 (45 s probe) and 0.3.3 (partner nodes off) changes stay; they reduced the payload but could not stop the livelock.
 
 - [x] Reporter confirmed on 0.3.4 ("The fix did work for me"); issue #39 closed with the 0.3.9 release. Open only if a second reporter's fresh log contradicts it.
-- [ ] Research: `object_info` takes 3.8–7 s for a 1.5 MB answer on the reporters' Windows machines (RTX 5070 Ti; fresh install, no linked folders) versus well under 2 s on this Linux host. Measure on the Windows test host which part dominates (model-folder listing per loader input, custom-node `INPUT_TYPES`, JSON serialization, antivirus scanning of the model folders) before changing anything; every Studio capability read, Backend → Test and recipe check pays it.
+- [x] Research: measured on the Windows test host 2026-12-02 (RTX 4070 Ti SUPER): `/object_info` for 1032 nodes / 1.49 MB took **4.3 s cold and 4.0 s warm**, and the per-class endpoint shows the median class at 0.8-15 ms while **three DEAS stream-save adapters alone sum to the whole answer**: 4.0 s with Triton and 3.9 s without (`DEAS_SourceVideoStreamSave` 1.63/1.55 s, `DEAS_H3FaceRefineStreamSave` 1.58/1.53 s, `DEAS_H3StreamVideoSave` 0.82/0.78 s). Model-folder listing, JSON serialization and antivirus are not the driver. Mechanism: those adapters build their schema through `_pack()`, which rescans `sys.modules` with `Path(path).resolve()` per module (87-91 ms per scan over 1135 modules standalone, 1-2 ms with `os.path.normcase(os.path.abspath(...))`) plus a `deepcopy` of the schema per build. Fix candidates recorded, nothing changed yet: cache the pack directory, avoid `resolve()` for a prefix test, cache the derived schema. [verification](VERIFICATION.md#windows-native-acceptance-session--0371-on-the-windows-test-pc-2026-12-02)
 
 #### B-09 · Issue #43 — Windows self-update: native acceptance
 
 **Type:** ACCEPT · **Needs:** WIN
 
 0.3.7 replaces a running `deas.exe` by rename swap, with scan-lock retry, quarantine and tamper detection with rollback, a Controlled Folder Access diagnosis and a Restart now / Later question ([Application updates](APP-UPDATES.md)). The swap is proven on the Windows host by the library's own tests, including the live scan-lock swap ([VERIFICATION](VERIFICATION.md#issue-43--windows-self-update-037-not-native-accepted)); the GUI path is not.
-- [ ] Windows host: real click-through from a 0.3.7 scratch copy to the next release (Everything with an installed environment, then App only); check the restart question, both **Restart now** and **Later**, that `deas.exe.old` disappears after the next start, and that the backend resume state survives.
+- [ ] Windows host: real click-through from a 0.3.7 scratch copy to the next release (Everything with an installed environment, then App only); check the restart question, both **Restart now** and **Later**, that `deas.exe.old` disappears after the next start, and that the backend resume state survives. The 2026-12-02 Windows session did not attempt this: the gate needs a scratch copy of an *older* release beside the installed environment, which would also rewrite that environment's adapters.
 
 #### B-10 · AMD on Windows
 
@@ -1466,15 +1467,18 @@ Implementation and audit evidence for the completed portions is in [verification
 
 **Type:** ACCEPT · **Needs:** WIN
 
-**Saver compatibility exception — platform/lifecycle limits.** The owned-backend adapter still installs process-wide method wrappers after a marked submission; unmarked saves retain standalone behavior, and no safe public per-job teardown hook has been established. Failure rollback, saver capability checks, idempotence and actual Linux CPU savers are tested. Remaining: Windows native publication/failure acceptance (configured test host is currently unreachable: SSH `No route to host`) and broader coexistence with third-party wrappers; retain the narrow DEAS opt-in and do not extend this exception to unrelated backends.
+**Saver compatibility exception — platform/lifecycle limits.** The owned-backend adapter still installs process-wide method wrappers after a marked submission; unmarked saves retain standalone behavior, and no safe public per-job teardown hook has been established. Failure rollback, saver capability checks, idempotence and actual Linux CPU savers are tested. Remaining: Windows native **failure** acceptance (an injected saver failure with rollback) and broader coexistence with third-party wrappers; retain the narrow DEAS opt-in and do not extend this exception to unrelated backends. The Windows **publication** half was exercised 2026-12-02: six real generations through the installed adapters across three owned-backend restarts, unique names per run, and two cancelled jobs left no partial files (`outcome=partial discarded=0`). [verification](VERIFICATION.md#windows-native-acceptance-session--0371-on-the-windows-test-pc-2026-12-02)
 
 #### D-14 · Windows output publication fix
 
 **Type:** ACCEPT · **Needs:** WIN, OWNER
 
 The DEAS naming adapter has tested Windows no-overwrite rename publication and
-multi-file rollback. Real exFAT generation after an owned-backend restart remains
-user acceptance; no live generation is started during implementation.
+multi-file rollback. Real NTFS generation after an owned-backend restart was accepted
+on the Windows test host 2026-12-02: six published pictures, intent `outputPrefix` already
+normalized to `/` separators, unique names per run, and no partial files after two cancels
+and two failed runs. Real **exFAT** generation remains user acceptance: the test host has
+no exFAT volume (D: is FAT32, 4 GiB per-file limit). [verification](VERIFICATION.md#windows-native-acceptance-session--0371-on-the-windows-test-pc-2026-12-02)
 
 #### D-15 · Canvas law: the family grid as the wall
 
