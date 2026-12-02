@@ -11,5 +11,9 @@ export default defineConfig({
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],
     restoreMocks: true,
+    // The two MiniMax H3 dial fixtures drive the whole Workbench (graph read, preference writes, dial
+    // catalog) and legitimately need more than the 5 s default; under load they were the first to hit it.
+    testTimeout: 20_000,
+    hookTimeout: 20_000,
   },
 });

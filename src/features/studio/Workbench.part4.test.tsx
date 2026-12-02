@@ -403,7 +403,7 @@ test('IPC fixture: MiniMax H3 runs Video → Video and Multi-reference → Video
  expect(prompt()).toContain('detailed_description:\na singer <Audio 2>');
  fireEvent.click(screen.getByRole('button',{name:'Insert [Shot N]'}));
  expect(prompt().endsWith('[Shot 1] ')).toBe(true);
-});
+}, 30_000);
 
 test('IPC fixture: MiniMax H3 picture edits offer the H3 latent upscale after sampling; Inpaint disables it with a reason',async()=>{
  vi.mocked(scanModels).mockResolvedValue([

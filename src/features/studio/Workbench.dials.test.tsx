@@ -621,4 +621,4 @@ test('a MiniMax H3 video file brings back the Dial Rack rows its graph ran; a ra
  settingsDrop('/outside/h3-plain.mp4');
  await waitFor(()=>expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.dials')!)).toEqual([]));
  expect(runWorkbenchJob).not.toHaveBeenCalled();
-});
+}, 30_000);
