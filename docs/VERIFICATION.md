@@ -6470,3 +6470,47 @@ was stopped by the launch script and the 0.3.72 scratch copy afterwards); `deas-
 untouched by the update attempt because no install job ever ran; the scratch exe and
 `hold_handoff.ps1`/`stopdeas.ps1` stay under `C:\Users\testacct\DEAS-033\` for the next session, and
 SSH tunnels were closed.
+
+### Proven on the Windows test PC: the same click now reaches `running` in 7.2 s, and the 4 s answer did not recur
+
+To measure the handoff against the environment that really owns it, the cross-built 0.3.72
+`deas.exe` (SHA-256 `622f99e2c11035b0…`, 49 223 168 bytes) was put into the **exe path that owns
+`deas-environment-2`** with the updater's own file discipline (`…exe.orig` kept, then restored), not
+into a scratch folder. That also explains the earlier stalled update: a scratch copy does not own the
+environment (`install_status: idle`, an onboarding flow with
+**Vorhandene Umgebung verwenden** instead), and the update dialog's confirm then runs the *app* step
+(`native_app_update`), which has nothing to do for a cross-built exe — and the click appears to do
+nothing. Worth its own usability follow-up.
+
+| Owned backend | Click **Starten** → UI `running` | DEAS's own numbers |
+| --- | --- | --- |
+| 0.3.71 (five starts, 2026-12-02 morning/noon) | **10.9 / 11.0 / 11.0 / 11.1 / 11.1 s** | `listener_ready_ms 6842–7046`, `object_info elapsed_ms 3987–4071 (slow response)`, `readiness elapsed_ms 10 832–10 963` |
+| 0.3.71 (control re-run, 14:24, command-driven start) | **11.03 / 10.99 s** | `listener_ready_ms=6843`, `object_info elapsed_ms=3989 / 3984 (slow response)`, `readiness elapsed_ms=10 838 / 10 832` |
+| **0.3.72 with the handoff** (three starts, 14:20) | **7.35 / 7.23 / 7.23 s** | `listener_ready_ms 6743–6843`, **no slow-response line**, `readiness elapsed_ms 6873–6978`, and `INFO: backend operation=GET endpoint=object_info handed_over_from_backend_start response_nodes=1032` |
+
+An independent client on the Linux host, through an SSH tunnel, timed the endpoint itself on both
+builds, same environment, same 1 492 504-byte body, same **1032** classes:
+
+- 0.3.71-owned backend: **3.956 s** (matching the server's own 3.98–3.99 s).
+- 0.3.72-owned backend: **0.089, 0.114, 0.079, 0.075 s** across four starts.
+
+So the cold-start path on this host is now **7.2–7.35 s**, of which 6.7–6.8 s is ComfyUI's own
+process→listener time (identical to starting ComfyUI by hand: 7.31 s). The DEAS-only part is down to
+~0.15 s, and the 4 s anomaly of [#65](https://github.com/darksidewalker/DEAS/issues/65) did not
+appear once with this build. Additional evidence gathered while chasing it, all on this host:
+
+- Hard-killing the backend's python child (`Stop-Process -Force`, no clean shutdown) and starting
+  again → the next backend still answered in **0.079 s**: a dirty ComfyUI asset/model cache is *not*
+  what produced the 4 s.
+- The stream-save lookup fix (`b4e27a8b`, 1373-class `node_info` build 2.083 s → 0.126 s) is real but
+  did not change the 4 s while the **0.3.71** parent was running the child.
+- A planned concurrency experiment (do DEAS's own prerequisite calls run while an external
+  `/object_info` is in flight, to see whether the 4 s is serialization rather than build) was not
+  completed: the held SSH session that kept the app alive was killed with the tunnels, which ended the
+  app mid-test. That mechanism stays unproven and is recorded on #65 as the remaining lead.
+
+**Host state after this measurement:** `C:\Users\testacct\DEAS-033\deas-0371.exe` restored to its
+original bytes (SHA-256 `36e35eaa639668f4…`, `…exe.old` removed), no DEAS or python process running,
+SSH tunnels closed. Left on the host for reuse: `handoff\deas.exe` (the 0.3.72 cross-build),
+`deas-0371.exe.orig`, and the scripts `swap_run.ps1`, `restore_run.ps1`, `restore_final.ps1`,
+`killpython.ps1`, `hold_handoff.ps1`, `stopdeas.ps1` under `C:\Users\testacct\DEAS-033\`.
