@@ -481,9 +481,26 @@ pub(crate) async fn get_object_info(
         return Ok(handoff);
     }
     forget_object_info(Some(base));
-    get_json(client, base, "object_info", false)
-        .await?
-        .ok_or_else(|| "Missing object_info response".to_string())
+    match get_json(client, base, "object_info", false).await {
+        Ok(Some(nodes)) => Ok(nodes),
+        Ok(None) => Err("Missing object_info response".to_string()),
+        // Only the connect-shaped failure retries: a backend that answers garbage has to stay named
+        // as broken rather than be relaunched-as-unreachable by a retry.
+        Err(error) if error.starts_with("BACKEND_UNAVAILABLE:") => {
+            // Measured on the Windows test PC: the freshly started listener refused the next
+            // connection for a moment right after readiness (`error sending request`), so the first
+            // prerequisite check called a healthy backend unreachable - the same endpoint answered
+            // in 0.08 s a minute later. One short retry, then the honest error.
+            warn_backend_limited("object_info:TRANSPORT_RETRY", || {
+                format!("INFO: backend operation=GET endpoint=object_info retried_after_transport_error: {error}")
+            });
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            get_json(client, base, "object_info", false)
+                .await?
+                .ok_or_else(|| "Missing object_info response".to_string())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub mod commands {
@@ -672,6 +689,70 @@ mod tests {
         assert!(super::take_object_info_handoff(&base, super::OBJECT_INFO_TTL).is_none());
         super::get_object_info(&client, &base).await.unwrap();
         assert_eq!(server.await.unwrap().len(), 3);
+    }
+
+    /// A listener that hangs up after reading the request - a backend that answers nothing useful.
+    async fn serve_hang_up() -> (String, tokio::task::JoinHandle<usize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            let mut accepts = 0;
+            while let Ok((mut stream, _)) = listener.accept().await {
+                accepts += 1;
+                let mut bytes = vec![0; 4096];
+                let _ = stream.read(&mut bytes).await;
+                drop(stream);
+                // One request is the whole point of this fixture: a retry would be a second accept.
+                break;
+            }
+            accepts
+        });
+        (url, task)
+    }
+
+    #[tokio::test]
+    async fn an_object_info_connection_refused_right_after_a_start_is_retried_once() {
+        // The Windows shape of issue #65/#66 territory: the connection DEAS makes next is refused,
+        // and a listener answers a moment later. Learn a free port, leave it closed, open it while
+        // the retry is due.
+        let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = probe.local_addr().unwrap();
+        drop(probe);
+        let base = super::validate_base_url(&format!("http://{addr}/")).unwrap();
+        let server = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut bytes = vec![0; 4096];
+            let _ = stream.read(&mut bytes).await.unwrap();
+            let body = r#"{"KSampler":{}}"#;
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(header.as_bytes()).await.unwrap();
+            let _ = stream.write_all(body.as_bytes()).await;
+        });
+        let client = reqwest::Client::new();
+        let nodes = super::get_object_info(&client, &base).await.unwrap();
+        assert_eq!(
+            nodes.as_object().map(|map| map.len()),
+            Some(1),
+            "the retried answer is what the caller gets"
+        );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_backend_that_hangs_up_mid_request_is_not_retried_as_unreachable() {
+        // The retry is only for a refused connection: a backend that takes the request and answers
+        // nothing stays named as a failed request, so the user is not told to start a running backend.
+        let (url, server) = serve_hang_up().await;
+        let client = reqwest::Client::new();
+        let base = super::validate_base_url(&url).unwrap();
+        let error = super::get_object_info(&client, &base).await.unwrap_err();
+        assert!(error.starts_with("BACKEND_REQUEST_FAILED:"), "{error}");
+        assert_eq!(server.await.unwrap(), 1, "no second request");
     }
 
     #[tokio::test]
