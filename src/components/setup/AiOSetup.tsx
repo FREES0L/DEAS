@@ -158,6 +158,7 @@ export function AiOSetup({ experience='advanced',onExperience,beginnerPage='gene
  // Windows swaps the binary while DEAS runs: restart only after the user's OK; Later = next launch.
  const restartPrompt=!!available?.appRestartPrompt;const [restartChoice,setRestartChoice]=useState<''|'now'|'later'>('');
  const [updateBlocked,setUpdateBlocked]=useState(false);
+const [updateNotice,setUpdateNotice]=useState('');
  // A finished update re-checks; a replaced binary still reports its old version until the restart.
  useEffect(()=>{if(!native)return;let alive=true;invoke<NonNullable<typeof available>>('native_update_check').then(value=>{if(alive)setAvailable(appReplaced?{...value,app:null}:value);},()=>{});return()=>{alive=false;};},[native,updates]);
  const pending=available?[available.app&&`DEAS ${available.app}`,available.comfy&&'ComfyUI',available.nodepack&&t('app.updateNodes')].filter(Boolean):[];
@@ -351,9 +352,16 @@ export function AiOSetup({ experience='advanced',onExperience,beginnerPage='gene
   invoke<TorchUpdate>('native_torch_update_check').then(v=>{if(alive)setTorchUpdate(v);},e=>{if(alive)setTorchUpdate({from:[],to:null,blocked:String(e)});});
   return()=>{alive=false;};
  },[confirmUpgrade,native,installed]);
+ useEffect(()=>{if(!confirmUpgrade)setUpdateNotice('');},[confirmUpgrade]);
  const manualNotice=(tag:string)=><div className="aio-help" role="status" data-app-manual><p>{t('setup.appManualUpdate',{tag})}</p><button type="button" data-open-releases onClick={()=>void invoke('native_open_releases').catch(e=>setTechnicalError(String(e)))}>{t('setup.openReleases')}</button></div>;
  const update=async(reinstall:boolean,scope:UpdateScope='all')=>{
-  setConfirmReinstall(false);setConfirmUpgrade(false);
+  // Issue #67: when nothing applies here the confirm used to close the dialog and change nothing at
+  // all - a copy that does not own the environment has no environment step, and this build has no
+  // newer release. Decide before closing, and name the reason where the user is looking.
+  const environmentStep=reinstall||(installed&&scope!=='app');
+  const applicationStep=!reinstall&&(scope==='all'||scope==='app');
+  if(applicationStep&&!environmentStep&&available&&!available.app){setUpdateNotice(t('setup.update.nothingApplies'));return;}
+  setConfirmReinstall(false);setConfirmUpgrade(false);setUpdateNotice('');
   if(!native||operationLock.current||busy||running)return;
   operationLock.current=true;setBusy(true);setTechnicalError('');setUpdateBlocked(reinstall||(installed&&scope!=='app'));
   try{
@@ -485,6 +493,7 @@ export function AiOSetup({ experience='advanced',onExperience,beginnerPage='gene
   {confirmRepair&&repairTarget?.repair&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="repair-confirm-title" onKeyDown={e=>{if(e.key==='Escape')setConfirmRepair(false);}}><div className="download-dialog-card"><h3 id="repair-confirm-title">{t('setup.repair.confirmTitle')}</h3><p>{t('setup.repair.confirmText')}</p><p><code>{repairTarget.request.storagePath}</code></p><div className="aio-actions"><button type="button" autoFocus onClick={()=>setConfirmRepair(false)}>{t('setup.reinstallCancel')}</button><button type="button" data-env-repair-confirm onClick={()=>void repair()}>{t('setup.repair.confirm')}</button></div></div></div>}
   {confirmUpgrade&&<div className="download-dialog" role="alertdialog" aria-modal="true" aria-labelledby="upgrade-title" onKeyDown={e=>{if(e.key==='Escape')setConfirmUpgrade(false);}}><div className="download-dialog-card"><h3 id="upgrade-title">{t('setup.updateTitle')}</h3>
    {manualApp&&available?.app&&manualNotice(available.app)}
+   {updateNotice&&<p className="aio-help" role="status" data-update-notice>{updateNotice}</p>}
    {!installed?<p>{t(manualApp?'setup.update.appManualHint':'setup.updateAppWarning')}</p>:<fieldset className="aio-update-scopes"><legend>{t('setup.update.choose')}</legend>
     {updateScopes.map(scope=>{const torch=scope==='torch'?torchUpdate:null;const blocked=(scope==='app'&&manualApp)||(scope==='torch'&&(torch==='checking'||!torch?.to||!!torch.blocked));
      const hint=scope!=='torch'?t(`setup.update.${scope}${manualApp&&scope!=='comfy'?'Manual':''}Hint`):torch==='checking'||!torch?t('setup.update.torchChecking'):torch.blocked?torch.blocked:torch.to?`${torch.from.join(', ')} → ${torch.to.join(', ')}. ${t('setup.update.torchHint')}`:t('setup.update.torchCurrent',{from:torch.from.join(', ')});

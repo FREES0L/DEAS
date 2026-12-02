@@ -637,3 +637,30 @@ it('a first-run beginner without an installed environment lands on the backend w
  await waitFor(()=>expect(document.querySelector('.backend-overview')).not.toBeNull());
  expect(document.querySelector('.aio-studio-host')).toBeNull();
 });
+ it('names the reason when the update confirm has no step that applies instead of doing nothing (#67)',async()=>{
+  nativeFixture();
+  vi.mocked(invoke).mockImplementation(async(command,args)=>{
+   if(command==='native_install_defaults')return defaults;
+   if(command==='native_install_plan')return plan((args as {request:NativeInstallRequest}).request);
+   // A copy that did not install this environment: the install record is not its own.
+   if(command==='native_install_status')return {state:'idle',stepId:null,logs:[],error:null};
+   if(command==='native_update_check')return {app:null,comfy:false,nodepack:false};
+   if(command==='native_torch_update_check')return {from:[],to:null,blocked:''};
+   if(command==='native_backend_status')return {state:'stopped',endpoint:null,error:null,generationReady:false};
+   if(command==='native_backend_gpus')return [];
+   if(command==='native_theme_packs')return {directory:'/fixture/env/themes',packs:[],warnings:[]};
+   if(command==='native_llm_read')return defaultLlmConfig;
+   if(command==='native_llm_models')return {models:[],warnings:[]};
+   throw Error('Unexpected fixture IPC '+command);
+  });
+  mount();open();
+  fireEvent.click(document.querySelector('.footer-version') as Element);
+  const confirm=await screen.findByRole('button',{name:'Update now'});
+  fireEvent.click(confirm);
+  // The reason appears where the user clicked, the dialog stays open, and no update step runs.
+  expect(await screen.findByText(/nothing to update here/i)).not.toBeNull();
+  expect(document.querySelector('[data-update-notice]')).not.toBeNull();
+  expect(document.querySelector('[aria-labelledby="upgrade-title"]')).not.toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith('native_app_update',expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith('native_install_update',expect.anything());
+ });

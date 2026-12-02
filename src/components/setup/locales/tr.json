@@ -291,6 +291,7 @@
   "setup.updateRestart": "DEAS ikilisi güncellendi. Güncellemeler ve proje kayıtları tamamlandığında otomatik olarak yeniden başlatılacak…",
   "setup.update.allManualHint": "ComfyUI, düğüm paketleri ve Python paketleri. PyTorch sabit kalır. DEAS uygulaması bu platformda kendini değiştiremez; daha yeni bir sürüm bunun yerine indirme bağlantısıyla gösterilir.",
   "setup.update.appManualHint": "Bu platformda (örneğin AppImage) kendi kendini güncelleme desteklenmiyor. En son sürümü indirin ve DEAS'tan çıktıktan sonra değiştirin.",
+  "setup.update.nothingApplies": "Burada güncellenecek bir şey yok: bu DEAS derlemesi için daha yeni bir sürüm yok ve açılan ortam başka bir DEAS kurulumuna ait.",
   "setup.appManualUpdate": "DEAS {tag} kullanılabilir. Bu platformda kendi kendini güncelleme desteklenmiyor: sürümler sayfasından indirin ve DEAS'tan çıktıktan sonra değiştirin.",
   "setup.openReleases": "Sürümler sayfasını aç",
   "setup.restartTitle": "DEAS şimdi yeniden başlatılsın mı?",

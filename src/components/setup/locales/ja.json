@@ -291,6 +291,7 @@
   "setup.updateRestart": "DEAS バイナリを更新しました。更新とプロジェクト保存の完了後、自動的に再起動します…",
   "setup.update.allManualHint": "ComfyUI、ノードパック、Python パッケージ。PyTorch は固定のままです。このプラットフォームでは DEAS アプリは自身を置き換えられないため、新しいリリースはダウンロードリンク付きで表示されます。",
   "setup.update.appManualHint": "このプラットフォーム(AppImage など)では自動更新に対応していません。最新リリースをダウンロードし、DEAS を終了してから置き換えてください。",
+  "setup.update.nothingApplies": "ここには更新できるものがありません: この DEAS ビルド向けの新しいリリースはなく、開いている環境は別の DEAS インストールに属しています。",
   "setup.appManualUpdate": "DEAS {tag} が利用可能です。このプラットフォームでは自動更新に対応していません。リリースページからダウンロードし、DEAS を終了してから置き換えてください。",
   "setup.openReleases": "リリースページを開く",
   "setup.restartTitle": "今すぐ DEAS を再起動しますか？",

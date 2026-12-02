@@ -291,6 +291,7 @@
   "setup.updateRestart": "DEAS-Binary aktualisiert. Automatischer Neustart, sobald Updates und Projektspeicherungen abgeschlossen sind…",
   "setup.update.allManualHint": "ComfyUI, Node-Packs und Python-Pakete. PyTorch bleibt fixiert. Die DEAS-App kann sich auf dieser Plattform nicht selbst ersetzen; eine neuere Version wird stattdessen mit Download-Link angezeigt.",
   "setup.update.appManualHint": "Selbstaktualisierung wird auf dieser Plattform (zum Beispiel AppImage) nicht unterstützt. Die neueste Version herunterladen und DEAS nach dem Beenden ersetzen.",
+  "setup.update.nothingApplies": "Es gibt hier nichts zu aktualisieren: Für diese DEAS-Version gibt es kein neueres Release, und die geöffnete Umgebung gehört einer anderen DEAS-Installation.",
   "setup.appManualUpdate": "DEAS {tag} ist verfügbar. Selbstaktualisierung wird auf dieser Plattform nicht unterstützt: von der Release-Seite herunterladen und DEAS nach dem Beenden ersetzen.",
   "setup.openReleases": "Release-Seite öffnen",
   "setup.restartTitle": "DEAS jetzt neu starten?",

@@ -182,7 +182,12 @@ pub(super) fn swap(p: &Paths, digest: &str, budget: Duration) -> Result<(), Stri
         ));
     }
     match retry(budget, || hash_file(&p.installed)) {
-        Ok(h) if h.eq_ignore_ascii_case(digest) => Ok(()),
+        Ok(h) if h.eq_ignore_ascii_case(digest) => {
+            // Issue #64: after this rename the live process reports itself as `<exe>.old`, so the
+            // restart must be told which path actually holds the new build.
+            super::remember_restart_target(&p.installed);
+            Ok(())
+        }
         Ok(_) => Err(rollback(
             p,
             budget,

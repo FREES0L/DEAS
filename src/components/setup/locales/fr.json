@@ -291,6 +291,7 @@
   "setup.updateRestart": "Binaire DEAS mis à jour. Redémarrage automatique après les mises à jour et les enregistrements de projet…",
   "setup.update.allManualHint": "ComfyUI, les packs de nœuds et les paquets Python. PyTorch reste figé. L’application DEAS ne peut pas se remplacer elle-même sur cette plateforme ; une version plus récente est signalée avec un lien de téléchargement.",
   "setup.update.appManualHint": "La mise à jour automatique n’est pas prise en charge sur cette plateforme (par exemple AppImage). Téléchargez la dernière version et remplacez DEAS après l’avoir quitté.",
+  "setup.update.nothingApplies": "Rien à mettre à jour ici : cette version de DEAS n'a pas de publication plus récente, et l'environnement ouvert appartient à une autre installation de DEAS.",
   "setup.appManualUpdate": "DEAS {tag} est disponible. La mise à jour automatique n’est pas prise en charge sur cette plateforme : téléchargez-la depuis la page des versions et remplacez DEAS après l’avoir quitté.",
   "setup.openReleases": "Ouvrir la page des versions",
   "setup.restartTitle": "Redémarrer DEAS maintenant ?",

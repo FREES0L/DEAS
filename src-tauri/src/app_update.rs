@@ -682,6 +682,44 @@ pub(crate) fn restart_prompt() -> bool {
     cfg!(windows)
 }
 
+/// The executable a successful Windows swap wrote the new build to.
+///
+/// Issue #64: after the rename swap, the *running* image reports its own path as `<exe>.old`, so
+/// anything that resolves "the current executable" from the live process relaunches the old build -
+/// or, as measured on the test PC, appears to restart at all. The swap records the path instead.
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+static RESTART_TARGET: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+fn remember_restart_target(path: &std::path::Path) {
+    if let Ok(mut slot) = RESTART_TARGET.lock() {
+        *slot = Some(path.to_path_buf());
+    }
+}
+
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+fn recorded_restart_target() -> Option<std::path::PathBuf> {
+    RESTART_TARGET.lock().ok().and_then(|slot| slot.clone())
+}
+
+/// Which program a restart has to launch: the path the swap recorded, otherwise the running image -
+/// and never the renamed-aside `<exe>.old` file, which is the build the update just replaced.
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+fn restart_executable(
+    running: &std::path::Path,
+    recorded: Option<&std::path::Path>,
+) -> std::path::PathBuf {
+    if let Some(target) = recorded {
+        return target.to_path_buf();
+    }
+    if running.extension().is_some_and(|ext| ext == "old") {
+        if let Some(stem) = running.file_stem() {
+            return running.with_file_name(stem);
+        }
+    }
+    running.to_path_buf()
+}
+
 /// No replacement here, but an up-to-date build must not block ComfyUI/node-pack updates.
 #[cfg(any(
     test,
@@ -762,8 +800,40 @@ pub fn native_app_restart(
     }
     if RESTART_READY.swap(false, Ordering::AcqRel) {
         log("INFO", "Restarting DEAS to load the updated executable");
-        // Tauri can restart directly if posting its exit event fails.
         engine.shutdown_backend();
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        {
+            // Issue #64: Tauri's restart resolves the live image, which after the swap answers as
+            // `<exe>.old`. Launch the recorded path ourselves and exit; a failed launch is an error
+            // the dialog can show instead of a silently unchanged version.
+            let running = tauri::process::current_binary(&app.env())
+                .map_err(|_| "Cannot locate restart executable")?;
+            let target = restart_executable(&running, recorded_restart_target().as_deref());
+            let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+            match std::process::Command::new(&target).args(&args).spawn() {
+                Ok(_) => {
+                    log(
+                        "INFO",
+                        &format!(
+                            "Updated executable launched; this process is exiting ({})",
+                            target.display()
+                        ),
+                    );
+                    std::process::exit(0);
+                }
+                Err(error) => {
+                    log(
+                        "ERROR",
+                        &format!("Restart could not launch {}: {error}", target.display()),
+                    );
+                    return Err(format!(
+                        "The update is installed, but DEAS could not start the new version ({error}). Quit DEAS and start it again."
+                    ));
+                }
+            }
+        }
+        #[cfg(not(all(windows, target_arch = "x86_64")))]
+        // Tauri can restart directly if posting its exit event fails.
         app.request_restart();
     }
     Ok(true)

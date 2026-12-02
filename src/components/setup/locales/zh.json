@@ -291,6 +291,7 @@
   "setup.updateRestart": "DEAS 二进制文件已更新。更新和项目保存完成后将自动重启…",
   "setup.update.allManualHint": "ComfyUI、节点包和 Python 包。PyTorch 保持固定。DEAS 应用在此平台上无法自我替换；如有新版本，将显示下载链接。",
   "setup.update.appManualHint": "此平台（例如 AppImage）不支持自动更新。请下载最新版本，并在退出 DEAS 后替换。",
+  "setup.update.nothingApplies": "此处没有可更新的内容：此 DEAS 版本没有更新的发布版，而且打开的环境属于另一个 DEAS 安装。",
   "setup.appManualUpdate": "DEAS {tag} 已可用。此平台不支持自动更新：请从发布页面下载，并在退出 DEAS 后替换。",
   "setup.openReleases": "打开发布页面",
   "setup.restartTitle": "立即重启 DEAS？",

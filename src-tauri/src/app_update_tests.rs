@@ -472,3 +472,27 @@ fn a_cycle_fence_refuses_a_restart_at_entry() {
     assert!(error.starts_with("CYCLE_FENCE:"), "{error}");
     assert!(error.contains("application restart"), "{error}");
 }
+
+#[test]
+fn a_windows_restart_relaunches_the_swapped_executable_not_the_renamed_aside_one() {
+    // Issue #64: after the rename swap the live image reports `<exe>.old`, so resolving "the current
+    // executable" from the running process either relaunches the replaced build or, as measured on
+    // the test PC, restarts at all.
+    let installed = std::path::Path::new("deas-0371.exe");
+    let renamed = std::path::Path::new("deas-0371.exe.old");
+    assert_eq!(
+        restart_executable(renamed, Some(installed)),
+        installed,
+        "the path the swap recorded wins over what the live image reports"
+    );
+    assert_eq!(
+        restart_executable(renamed, None),
+        installed,
+        "with no record, a renamed-aside image still means the name beside it"
+    );
+    assert_eq!(
+        restart_executable(installed, None),
+        installed,
+        "an ordinary restart keeps the running path"
+    );
+}
