@@ -6414,3 +6414,16 @@ agent plane plus identical-graph replay into the backend), which stays open.
    loading the checkpoint on the first run; that part is identical in SwarmUI and bare ComfyUI and was
    not measured cleanly this session because the Windows backend died at idle (#66) and the Linux GPU
    was occupied by a non-DEAS service.
+
+### Host state afterwards
+
+The installed 0.3.71 app and `deas-environment-2` were left running-but-idle (backend stopped). Note
+for the next session: this session copied the **patched** `h3_stream_video.py` and
+`sam3_video_window.py` over the environment's installed `deas_h3_stream_video.py` and
+`deas_sam3_video_window.py` to run the A/B, so the test environment currently carries the fixed
+adapters ahead of the shipped build (the originals are kept at
+`C:\Users\testacct\DEAS-033\bak_h3.py` and `bak_sam3.py`; an environment update re-copies the shipped
+files anyway). Measurement scratch left on the host: `objcost.py`, `objcost2.py`, `nodeinfo.py`,
+`mods.py`, `baseline.py`, `baseline2.py`, `baseline3.py`, `object_info_cost*.json`,
+`node_info_cost.json`, `baseline*.json` and `comfy_*.log` under `C:\Users\testacct\DEAS-033\`. The
+`deas_control` scheduled task used for a launch-mode control test was deleted; SSH tunnels closed.
