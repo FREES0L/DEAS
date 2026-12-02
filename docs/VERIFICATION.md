@@ -6514,3 +6514,52 @@ original bytes (SHA-256 `36e35eaa639668f4…`, `…exe.old` removed), no DEAS or
 SSH tunnels closed. Left on the host for reuse: `handoff\deas.exe` (the 0.3.72 cross-build),
 `deas-0371.exe.orig`, and the scripts `swap_run.ps1`, `restore_run.ps1`, `restore_final.ps1`,
 `killpython.ps1`, `hold_handoff.ps1`, `stopdeas.ps1` under `C:\Users\testacct\DEAS-033\`.
+
+### Fault-handler build on the Windows test PC: the death did not recur, and the next connection was refused
+
+To give issue [#66](https://github.com/darksidewalker/DEAS/issues/66) something readable to attribute,
+a 0.3.72 cross-build carrying `PYTHONFAULTHANDLER=1` for the owned child (SHA-256 `3567dd674e315133…`,
+48 903 680 bytes) was swapped into the exe path that owns `deas-environment-2` (the updater's own
+rename discipline, `…exe.orig` kept) and driven over CDP on loopback through an SSH tunnel: welcome
+dialog dismissed, settings panel, **Start**, status polled until `running`, then kept under observation
+for 150 s, with central Logs read verbatim afterwards (`fault66_log.txt`, 146 lines).
+
+| Measurement | Value |
+| --- | --- |
+| Start → `running` | **7.40 s** (`listener_ready_ms=6944`, readiness `elapsed_ms=7083`, attempts=1) |
+| Backend lifetime after readiness | **150 s, no exit** - the 20-36 s `0xc000070a` death did not happen in this run (it had reproduced 5/5 earlier) |
+| Independent `/object_info` timing (loopback tunnel) | **0.083 / 0.077 / 0.185 s** for the same 1 492 504-byte, 1032-class body |
+
+What this run showed instead, immediately after readiness:
+
+```
+WARN: backend operation=GET endpoint=object_info code=BACKEND_UNAVAILABLE elapsed_ms=2022: error sending request
+WARN: backend operation=GET endpoint=object_info code=BACKEND_UNAVAILABLE elapsed_ms=2023: error sending request
+```
+
+The endpoint was healthy - it answered in well under a second a minute later - so the prerequisite
+check was wrong about a running backend. `get_object_info` now waits 500 ms and repeats **once** for a
+refused connection (`963a7d8e`). The retry is deliberately narrow: `BACKEND_UNAVAILABLE` (connect
+shape) only, so a backend that accepts the request and answers nothing stays `BACKEND_REQUEST_FAILED`
+and is not reported as offline. Regressions:
+`an_object_info_connection_refused_right_after_a_start_is_retried_once` (a port is left closed, opened
+again while the retry is due) and `a_backend_that_hangs_up_mid_request_is_not_retried_as_unreachable`
+(exactly one request, error keeps its name).
+
+Crash-side diagnostics on that host are capped and were checked, not assumed: no Application Error/Hang
+events mentioning `python` or `deas`, no `%LOCALAPPDATA%\CrashDumps`, and the test account runs at
+Medium IL with no Administrators membership - so WER `LocalDumps` (HKLM) cannot be enabled there, and a
+status-code exit would not generate a WER report anyway. The fault handler is therefore the practical
+instrument, and the next occurrence is what will tell whether it can produce frames at all.
+
+**Gates for this change:** native `cargo clippy --lib -D warnings` and the Windows cross
+`cargo xwin clippy --all-targets -D warnings` clean (0 warning/error lines); focused backend/inspection
+group 17 passed; full native `cargo test --lib` (with `TMPDIR` pointing at a private directory) **2110
+passed / 7 failed**, and those seven - five `agent_api::transport::tests::*` plus the two remaining in
+the same group - fail identically with this change stashed away, so they are host-fixture gaps of this
+machine rather than regressions here.
+
+**Host state after this session:** owning exe restored to its original bytes (SHA-256 `36e35eaa…`,
+49 196 544 bytes), `…exe.old` removed, no DEAS or python process left, SSH tunnels closed. Left for the
+next session: `handoff\deas.exe` and `handoff\deas66.exe` (0.3.72 cross-builds), `fault66_run.ps1`,
+`restore_final.ps1`, `killpython.ps1`.
