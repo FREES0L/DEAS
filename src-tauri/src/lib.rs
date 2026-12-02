@@ -69,13 +69,13 @@ pub use jobs::{
     native_workbench_cancel_pending, native_workbench_current, native_workbench_interrupt_running,
     native_workbench_poll, native_workbench_run, native_workbench_stop,
 };
+pub mod grid_export;
+pub mod grid_store;
+pub mod grid_video;
 pub mod model_check;
 pub mod model_families;
 pub mod movie_mix;
 pub mod movie_stitch;
-pub mod grid_export;
-pub mod grid_store;
-pub mod grid_video;
 pub mod movie_store;
 pub mod music_source;
 pub mod recipe_prerequisites;
