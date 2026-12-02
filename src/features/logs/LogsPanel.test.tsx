@@ -23,6 +23,12 @@ describe('logs view — mock IPC fixtures',()=>{
   expect(levelOf('ModuleNotFoundError: No module named x')).toBe('error');
   expect(levelOf('[DEBUG] detail')).toBe('debug');
  });
+ it('names the log file the session is mirrored into (#69)',async()=>{
+  vi.mocked(invoke).mockImplementation(async(command)=>command==='native_logs_file'?'/data/user/.local/share/com.dasiwa.deas/deas-log.jsonl':[]);
+  render(<I18nProvider><LogsPanel/></I18nProvider>);
+  const line=await waitFor(()=>screen.getByText('/data/user/.local/share/com.dasiwa.deas/deas-log.jsonl'));
+  expect(line.closest('[data-logs-file]')?.textContent).toContain('Log file');
+ });
  it('reads incrementally and filters by source, level and search; copies the matches',async()=>{
   let call=0;
   vi.mocked(invoke).mockImplementation(async(command,args)=>{

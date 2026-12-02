@@ -21,6 +21,13 @@ fn main() {
             deas::cleanup_previous_update();
             match app.path().app_data_dir() {
                 Ok(path) => {
+                    // Central Logs survive a restart: read the previous session's tail back, then
+                    // mirror every entry into <app data>/deas-log.jsonl (issue #69).
+                    deas::logs::attach_data_dir(&path);
+                    deas::logs::push(
+                        deas::logs::Source::Deas,
+                        "INFO: Logs session start; the log file in the DEAS data folder is read back and appended, so a restart keeps earlier diagnostics",
+                    );
                     app.state::<deas::jobs::Jobs>().initialize_history(&path);
                     app.state::<deas::downloads::DownloadEngine>().attach(&path);
                     deas::agent_api::start_if_enabled(app.handle(), &path);
@@ -288,6 +295,8 @@ fn main() {
             deas::native_logs_movie_notice,
             deas::native_logs_prompt_notes_error,
             deas::native_logs,
+            deas::native_logs_file,
+            deas::native_logs_file_entries,
             deas::native_logs_export,
             deas::native_logs_continuity_join_notice,
             deas::native_logs_people_image_error,

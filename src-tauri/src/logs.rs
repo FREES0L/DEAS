@@ -1,13 +1,23 @@
-//! One app-wide in-memory log of DEAS messages and child process output (ComfyUI, uv/git/pip),
-//! read incrementally by the Logs view. Bounded by bytes; nothing is written to disk unless exported.
-use serde::Serialize;
+//! One app-wide log of DEAS messages and child process output (ComfyUI, uv/git/pip), read
+//! incrementally by the Logs view. The ring in memory is bounded by bytes and is mirrored line by line
+//! into `<app data>/deas-log.jsonl`, so a restart (which the app's own update flow asks the user for)
+//! keeps the diagnostics a report depends on; the previous session's tail is read back at startup.
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_BYTES: usize = 10 * 1024 * 1024;
+/// The on-disk mirror is bounded too: past this the file is rewritten from the retained ring.
+const MAX_FILE_BYTES: u64 = 12 * 1024 * 1024;
+/// Only this tail of a previous session's file is read back; the rest stays available on disk.
+const RESTORE_BYTES: u64 = 4 * 1024 * 1024;
+pub const LOG_FILE: &str = "deas-log.jsonl";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Deas,
@@ -15,7 +25,7 @@ pub enum Source {
     Cli,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entry {
     pub seq: u64,
     pub time: u64,
@@ -28,12 +38,18 @@ struct Store {
     entries: VecDeque<Entry>,
     bytes: usize,
     next: u64,
+    file: Option<File>,
+    file_bytes: u64,
+    file_path: Option<PathBuf>,
 }
 
 static STORE: Mutex<Store> = Mutex::new(Store {
     entries: VecDeque::new(),
     bytes: 0,
     next: 0,
+    file: None,
+    file_bytes: 0,
+    file_path: None,
 });
 
 fn store() -> std::sync::MutexGuard<'static, Store> {
@@ -57,14 +73,162 @@ impl Store {
             text: text.to_owned(),
         };
         self.bytes += entry.text.len();
-        self.entries.push_back(entry);
+        self.entries.push_back(entry.clone());
         while self.bytes > MAX_BYTES {
             let Some(old) = self.entries.pop_front() else {
                 break;
             };
             self.bytes -= old.text.len();
         }
+        self.append_to_file(&entry);
     }
+
+    /// One JSON line per entry. A write failure never changes what the in-memory ring reports.
+    fn append_to_file(&mut self, entry: &Entry) {
+        let Some(file) = self.file.as_mut() else {
+            return;
+        };
+        let Ok(line) = serde_json::to_string(entry) else {
+            return;
+        };
+        if writeln!(file, "{line}").is_err() || file.flush().is_err() {
+            return;
+        }
+        self.file_bytes += line.len() as u64 + 1;
+        let _ = self.rotate_if_over(MAX_FILE_BYTES);
+    }
+
+    /// Rewrite the file from what the ring still retains, then keep appending.
+    fn rotate_if_over(&mut self, limit: u64) -> (usize, u64) {
+        if self.file_bytes <= limit {
+            return (0, self.file_bytes);
+        }
+        let Some(path) = self.file_path.clone() else {
+            return (0, self.file_bytes);
+        };
+        let lines: Vec<String> = self
+            .entries
+            .iter()
+            .filter_map(|entry| serde_json::to_string(entry).ok())
+            .collect();
+        match write_lines(&path, &lines) {
+            Ok(size) => {
+                self.file = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&path)
+                    .ok();
+                self.file_bytes = size;
+            }
+            Err(_) => self.file = None,
+        }
+        (lines.len(), self.file_bytes)
+    }
+}
+
+fn write_lines(path: &Path, lines: &[String]) -> std::io::Result<u64> {
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(path)?;
+    let mut written = 0_u64;
+    for line in lines {
+        writeln!(file, "{line}")?;
+        written += line.len() as u64 + 1;
+    }
+    file.flush()?;
+    Ok(written)
+}
+
+/// Entries from a previous session's file, newest tail only; unparsable lines are skipped.
+pub fn restore_entries(text: &str) -> Vec<Entry> {
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<Entry>(line.trim()).ok())
+        .collect()
+}
+
+/// Point the log at `<dir>/deas-log.jsonl`: read back the tail of the previous session, then mirror
+/// every later entry into the file. Returns the path the view can show the user.
+pub fn attach_data_dir(dir: &Path) -> PathBuf {
+    let path = dir.join(LOG_FILE);
+    let mut s = store();
+    if let Ok(text) = read_tail(&path) {
+        for entry in restore_entries(&text) {
+            s.next = s.next.max(entry.seq);
+            s.bytes += entry.text.len();
+            s.entries.push_back(entry);
+            while s.bytes > MAX_BYTES {
+                let Some(old) = s.entries.pop_front() else {
+                    break;
+                };
+                s.bytes -= old.text.len();
+            }
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(existing) = std::fs::metadata(&path) {
+        if !existing.is_file() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    match OpenOptions::new().create(true).append(true).open(&path) {
+        Ok(file) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+            }
+            s.file_bytes = file.metadata().map_or(0, |m| m.len());
+            s.file = Some(file);
+        }
+        Err(_) => s.file = None,
+    }
+    s.file_path = Some(path.clone());
+    path
+}
+
+fn read_tail(path: &Path) -> std::io::Result<String> {
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    if len > RESTORE_BYTES {
+        file.seek(SeekFrom::End(-(RESTORE_BYTES as i64)))?;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    // A seek can start mid-line; drop the leading fragment.
+    if len > RESTORE_BYTES {
+        if let Some(cut) = text.find('\n') {
+            text = text[cut + 1..].to_string();
+        }
+    }
+    Ok(text)
+}
+
+/// Entries currently mirrored on disk (a restart-independent view of the same log).
+#[tauri::command]
+pub fn native_logs_file_entries(limit: u32) -> Vec<Entry> {
+    let path = match store().file_path.clone() {
+        Some(path) => path,
+        None => return Vec::new(),
+    };
+    read_tail(&path)
+        .map(|text| {
+            let mut entries = restore_entries(&text);
+            let limit = limit.clamp(1, 5000) as usize;
+            if entries.len() > limit {
+                entries.drain(0..entries.len() - limit);
+            }
+            entries
+        })
+        .unwrap_or_default()
+}
+
+/// Where the log lives, so a bug report can name it. None when no data folder could be opened.
+#[tauri::command]
+pub fn native_logs_file() -> Option<String> {
+    store().file_path.as_ref().map(|p| p.display().to_string())
 }
 
 pub(crate) fn after(seq: u64) -> Vec<Entry> {
@@ -333,6 +497,102 @@ pub async fn native_logs_export(title: String, text: String) -> Result<bool, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The store and its log file are process-wide, so the file tests take turns.
+    static FILE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn probe_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "deas-log-{}-{}-{}",
+            std::process::id(),
+            tag,
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos())
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_log_file_mirrors_every_entry_and_reads_it_back() {
+        let _turn = FILE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = probe_dir("mirror");
+        let path = attach_data_dir(&dir);
+        let marker = "INFO: persistence probe entry for the mirror test";
+        push(Source::Deas, marker);
+        let on_disk = read_tail(&path).unwrap();
+        assert!(
+            restore_entries(&on_disk)
+                .iter()
+                .any(|entry| entry.text == marker),
+            "the appended entry must be readable from the log file"
+        );
+        assert_eq!(native_logs_file().map(|p| PathBuf::from(p)), Some(path));
+    }
+
+    #[test]
+    fn a_previous_sessions_tail_restores_with_its_sequence_numbers() {
+        let _turn = FILE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = probe_dir("restore");
+        let path = dir.join(LOG_FILE);
+        std::fs::write(
+            &path,
+            "{\"seq\":3,\"time\":1,\"source\":\"deas\",\"text\":\"INFO: earlier session one\"}\nbroken line\n{\"seq\":7,\"time\":2,\"source\":\"comfyui\",\"text\":\"INFO: earlier session two\"}\n",
+        )
+        .unwrap();
+        let restored = restore_entries(&read_tail(&path).unwrap());
+        assert_eq!(restored.len(), 2, "unparsable lines are skipped");
+        assert_eq!(restored[1].source, Source::Comfyui);
+        let before = native_logs(0).last().map_or(0, |entry| entry.seq);
+        attach_data_dir(&dir);
+        push(Source::Deas, "INFO: after the restore");
+        let entries = native_logs(0);
+        assert!(entries
+            .iter()
+            .any(|entry| entry.text == "INFO: earlier session one"));
+        assert!(
+            entries.iter().any(|entry| entry.seq > before.max(7)),
+            "new entries continue above the restored sequence"
+        );
+    }
+
+    #[test]
+    fn an_oversized_log_file_is_rewritten_from_the_retained_ring() {
+        let _turn = FILE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = probe_dir("rotate");
+        let path = attach_data_dir(&dir);
+        let marker = "INFO: persistence probe entry that must survive rotation";
+        for _ in 0..40 {
+            push(
+                Source::Deas,
+                "INFO: filler line to grow the mirrored file beyond its budget",
+            );
+        }
+        push(Source::Deas, marker);
+        let (mut written, mut size_after) = (0usize, 0u64);
+        {
+            let mut s = store();
+            (written, size_after) = s.rotate_if_over(1);
+        }
+        let entries = restore_entries(&read_tail(&path).unwrap());
+        assert!(written > 0, "an oversized file must rotate");
+        assert!(
+            entries.iter().any(|entry| entry.text == marker),
+            "rotation keeps the entries the ring still retains"
+        );
+        // The read is a bounded tail and other tests share the process-wide store, so only an upper
+        // bound is stable: rotation wrote `written` lines, and reading the tail can see no more.
+        assert!(
+            entries.len() <= written,
+            "the tail of the rewritten file cannot hold more than what rotation wrote: {} entries vs {written}",
+            entries.len()
+        );
+        assert!(
+            size_after <= MAX_BYTES as u64 + 256 * 1024,
+            "the rewritten file stays inside the retained budget: {size_after} bytes"
+        );
+    }
 
     #[test]
     fn movie_notices_are_fixed_rate_limited_and_registered() {

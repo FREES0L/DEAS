@@ -360,7 +360,7 @@ const [updateNotice,setUpdateNotice]=useState('');
   // newer release. Decide before closing, and name the reason where the user is looking.
   const environmentStep=reinstall||(installed&&scope!=='app');
   const applicationStep=!reinstall&&(scope==='all'||scope==='app');
-  if(applicationStep&&!environmentStep&&available&&!available.app){setUpdateNotice(t('setup.update.nothingApplies'));return;}
+  if(applicationStep&&!environmentStep&&typeof available?.appSelfUpdate==='boolean'&&available.appSelfUpdate&&!available.app){setUpdateNotice(t('setup.update.nothingApplies'));return;}
   setConfirmReinstall(false);setConfirmUpgrade(false);setUpdateNotice('');
   if(!native||operationLock.current||busy||running)return;
   operationLock.current=true;setBusy(true);setTechnicalError('');setUpdateBlocked(reinstall||(installed&&scope!=='app'));

@@ -2042,6 +2042,40 @@ pub async fn native_models_scan(
             "ERROR: Library index operation=load failed; check configured folders and cache access",
         );
     }
+    // Issue #68: a file the user can see on disk must never vanish from the pickers in silence. Count
+    // (never name) what the index holds but cannot offer in the categories Studio offers, and leave one
+    // fixed-shape line in central Logs whenever that picture changes.
+    if let Ok(models) = result.as_ref() {
+        let (mut headers, mut unreadable, mut no_component) = (0usize, 0usize, 0usize);
+        for model in models {
+            if !["checkpoints", "diffusion_models", "unet"].contains(&model.category()) {
+                continue;
+            }
+            match model.unusable_reason() {
+                Some("metadataUnreadable") => unreadable += 1,
+                Some("noLoaderComponent") => no_component += 1,
+                Some(_) => headers += 1,
+                None => {}
+            }
+        }
+        let not_offered = headers + unreadable + no_component;
+        if not_offered > 0 {
+            let line = format!(
+                "INFO: Library index operation=scan indexed={} notOffered={} reasons=noModelHeaders:{},metadataUnreadable:{},noLoaderComponent:{}",
+                models.len(),
+                not_offered,
+                headers,
+                unreadable,
+                no_component
+            );
+            static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            if last.as_deref() != Some(line.as_str()) {
+                *last = Some(line.clone());
+                crate::logs::push(crate::logs::Source::Deas, &line);
+            }
+        }
+    }
     result
 }
 #[tauri::command]

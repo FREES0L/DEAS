@@ -16,6 +16,8 @@
   "logs.export": "Exporter en .txt",
   "logs.exportTitle": "Enregistrer les journaux",
   "logs.exported": "Enregistré",
+  "logs.file": "Fichier journal",
+  "logs.fileHelp": "Chaque ligne est ajoutée ici pendant la session, et la fin de la session précédente est relue après un redémarrage – un rapport peut indiquer ce fichier.",
   "logs.count": "{shown} sur {total} lignes",
   "logs.limited": "Affichage des {shown} plus récentes sur {count} correspondances ; Copier et Exporter incluent tout.",
   "logs.empty": "Aucune ligne pour le moment.",

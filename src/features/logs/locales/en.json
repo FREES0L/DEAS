@@ -16,6 +16,8 @@
   "logs.export": "Export .txt",
   "logs.exportTitle": "Save logs",
   "logs.exported": "Saved",
+  "logs.file": "Log file",
+  "logs.fileHelp": "Every line is appended here as the session runs, and the previous session's tail is read back after a restart - a report can name this file.",
   "logs.count": "{shown} of {total} lines",
   "logs.limited": "Showing the newest {shown} of {count} matches; Copy and Export include all.",
   "logs.empty": "No log lines yet.",

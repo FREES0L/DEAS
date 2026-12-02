@@ -72,6 +72,28 @@ struct SnapshotDetails {
     misplaced_all_in_one: bool,
 }
 
+impl SnapshotModel {
+    /// Why this indexed file is not offered as a selectable model; `None` when it is usable.
+    /// The codes are fixed and path-free so they can be logged (issue #68: a file the user can see on
+    /// disk must never disappear without a stated reason).
+    pub fn category(&self) -> &str {
+        &self.category
+    }
+
+    pub fn unusable_reason(&self) -> Option<&'static str> {
+        if self.details.component.is_some() {
+            return None;
+        }
+        if self.details.metadata_error.is_some() {
+            return Some("metadataUnreadable");
+        }
+        if self.details.detected_family.is_some() || self.details.family.is_some() {
+            return Some("noLoaderComponent");
+        }
+        Some("noModelHeaders")
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct SnapshotCheck {
     identity: String,
@@ -738,6 +760,54 @@ pub fn load_scoped(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_indexed_file_reports_why_it_cannot_be_offered() {
+        let entry = |family: Option<&str>,
+                     detected: Option<&str>,
+                     metadata_error: Option<&str>,
+                     component: Option<&str>| {
+            SnapshotModel {
+                category: "checkpoints".into(),
+                name: "x.safetensors".into(),
+                path: "/models/checkpoints/x.safetensors".into(),
+                size: 1,
+                local_preview: None,
+                info: None,
+                trigger_words: None,
+                details: SnapshotDetails {
+                    added_at: None,
+                    check: None,
+                    family: family.map(str::to_string),
+                    detected_family: detected.map(str::to_string),
+                    family_evidence: None,
+                    family_override: None,
+                    metadata_error: metadata_error.map(str::to_string),
+                    component: component.map(str::to_string),
+                    integrity: None,
+                    misplaced_all_in_one: false,
+                },
+            }
+        };
+        assert_eq!(
+            entry(None, None, None, Some("unet")).unusable_reason(),
+            None
+        );
+        assert_eq!(
+            entry(None, None, Some("header too large"), None).unusable_reason(),
+            Some("metadataUnreadable"),
+            "a file whose header could not be read is named differently from an unclassified one"
+        );
+        assert_eq!(
+            entry(Some("sdxl"), Some("sdxl"), None, None).unusable_reason(),
+            Some("noLoaderComponent")
+        );
+        assert_eq!(
+            entry(None, None, None, None).unusable_reason(),
+            Some("noModelHeaders"),
+            "the probe case: indexed, but no recognised model headers"
+        );
+    }
 
     #[test]
     fn scoped_refresh_reconciles_only_the_selected_folder() {

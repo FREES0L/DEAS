@@ -16,6 +16,8 @@
   "logs.export": "Als .txt exportieren",
   "logs.exportTitle": "Logs speichern",
   "logs.exported": "Gespeichert",
+  "logs.file": "Logdatei",
+  "logs.fileHelp": "Jede Zeile wird während der Sitzung hier angehängt, und der Schluss der vorherigen Sitzung wird nach einem Neustart wieder eingelesen – ein Fehlerbericht kann diese Datei nennen.",
   "logs.count": "{shown} von {total} Zeilen",
   "logs.limited": "Die neuesten {shown} von {count} Treffern werden angezeigt; Kopieren und Export enthalten alle.",
   "logs.empty": "Noch keine Logzeilen.",

@@ -16,6 +16,8 @@
   "logs.export": ".txt olarak dışa aktar",
   "logs.exportTitle": "Günlükleri kaydet",
   "logs.exported": "Kaydedildi",
+  "logs.file": "Günlük dosyası",
+  "logs.fileHelp": "Oturum boyunca her satır buraya eklenir ve önceki oturumun sonu yeniden başlatma sonrası geri okunur — bir rapor bu dosyayı belirtebilir.",
   "logs.count": "{total} satırdan {shown}",
   "logs.limited": "{count} eşleşmenin en yeni {shown} tanesi gösteriliyor; Kopyala ve Dışa aktar hepsini içerir.",
   "logs.empty": "Henüz günlük satırı yok.",

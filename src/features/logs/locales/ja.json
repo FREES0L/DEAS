@@ -16,6 +16,8 @@
   "logs.export": ".txt に書き出す",
   "logs.exportTitle": "ログを保存",
   "logs.exported": "保存しました",
+  "logs.file": "ログファイル",
+  "logs.fileHelp": "セッション中に各行がここへ追記され、再起動後は前回の末尾が読み戻されます。レポートでこのファイルを指定できます。",
   "logs.count": "{total} 行中 {shown} 行",
   "logs.limited": "{count} 件中、最新の {shown} 件を表示中。コピーと書き出しにはすべて含まれます。",
   "logs.empty": "まだログはありません。",

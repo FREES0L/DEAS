@@ -40,6 +40,16 @@ export function LogsPanel() {
   const [level, setLevel] = useState<LogLevel | 'all'>('all');
   const [search, setSearch] = useState('');
   const [note, setNote] = useState('');
+  const [file, setFile] = useState('');
+  useEffect(() => {
+    if (!native) return;
+    let alive = true;
+    // The file the log is mirrored into: a report can name it, and it survives a restart (#69).
+    void invoke<string | null>('native_logs_file')
+      .then((path) => { if (alive && path) setFile(path); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [native]);
   const view = useRef<HTMLPreElement>(null);
   useEffect(() => {
     if (!native) return;
@@ -88,6 +98,7 @@ export function LogsPanel() {
       <button type="button" className="logs-chip logs-action" data-logs-action="copy" disabled={!matches.length} onClick={() => void copy()}>{t('logs.copy')}</button>
       <button type="button" className="logs-chip logs-action" data-logs-action="export" disabled={!matches.length} onClick={() => void exportText()}>{t('logs.export')}</button>
     </div>
+    {file ? <p className="aio-help logs-file" data-logs-file title={t('logs.fileHelp')}>{t('logs.file')}<code>{file}</code></p> : null}
     <p className="aio-help logs-count" role="status">{!native ? t('logs.browser') : matches.length > SHOWN ? t('logs.limited', { shown: SHOWN, count: matches.length }) : t('logs.count', { shown: matches.length, total: entries.length })}{note && ` · ${note}`}</p>
     <pre ref={view} className="logs-view" tabIndex={0} aria-label={t('logs.lines')} onScroll={e => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24; }}>
       {visible.length ? visible.map(e => <span key={e.seq} className={`log-line log-${levelOf(e.text)}`}>{formatLog(e)}{'\n'}</span>) : <span className="log-line">{t('logs.empty')}</span>}

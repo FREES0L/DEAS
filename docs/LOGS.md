@@ -32,6 +32,19 @@ For a bug report, reproduce the problem, open **Logs**, select **All** for both 
 
 Reports and attachments are public. Never upload tokens, credentials, private prompts/media or model weights. Redact sensitive paths and metadata before submitting. No logs are collected or uploaded automatically, and an update is not a prerequisite for filing an issue.
 
+## The log file: what a restart keeps
+
+The in-memory ring is mirrored line by line into **`<app data>/deas-log.jsonl`** (JSON per line, mode
+`0600` on Unix) as the session runs. At startup the tail of that file (last 4 MiB) is read back, so the
+view opens with the previous session's rows and the sequence numbering continues above them. When the
+file passes 12 MiB it is rewritten from what the ring still retains, so it cannot grow without bound. The
+Logs view prints the path under its toolbar (*Log file*), which is the file a bug report should attach.
+
+That matters because two shipped flows tell the user to consult Logs and one of them (the app self-update)
+then tells them to **restart DEAS** - which used to destroy the evidence the next step depends on. A line
+that never reached the file (the process was killed, the disk refused the write) is still lost; the mirror
+is best-effort and a write failure never changes what the in-memory view reports.
+
 ## Reporting errors safely
 
 Discovery connection failures now show a translated **Backend not reachable** hint instead of the low-level `object_info` request URL. Start the owned backend under Backend; if already started, wait until ready, verify its current address and inspect Logs. A timeout says the backend may still be starting or busy, rather than claiming it stopped. An HTTP response keeps its status code and points to address/access checks. Malformed data, model/validation errors and uncertain execution outcomes remain separate; a transport failure after submission is not permission to blindly resubmit. Discovery transport diagnostics retain their endpoint/category in shared Logs, omit the request URL, and repeat at most once per endpoint/category per minute.

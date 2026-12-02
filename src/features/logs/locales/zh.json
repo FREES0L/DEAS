@@ -16,6 +16,8 @@
   "logs.export": "导出为 .txt",
   "logs.exportTitle": "保存日志",
   "logs.exported": "已保存",
+  "logs.file": "日志文件",
+  "logs.fileHelp": "会话期间每一行都会追加到此文件，重启后会读回上次会话的末尾内容——报告可以指明此文件。",
   "logs.count": "{total} 行中的 {shown} 行",
   "logs.limited": "显示 {count} 条匹配中最新的 {shown} 条；复制和导出包含全部。",
   "logs.empty": "暂无日志。",
