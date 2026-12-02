@@ -559,6 +559,27 @@ Settings/guard files live under the DEAS data folder; `componentOverrides` pins 
 companions when the stamp is wrong (owner panel). `install_repair` and environment
 mutation stay UI-only by design — the API reports, never repairs.
 
+**Sharing the card with a local model server.** `deas-agent-guard.json` is the lever: `unloadCommand`
+and `restoreCommand` run verbatim around every generate cycle (budgets 120 s and 900 s), `readyUrl` is
+polled until it answers 2xx, and `autoCycleVram: false` switches the legs off. A validated shape for a
+service that otherwise holds most of the VRAM:
+
+```json
+{
+  "unloadCommand": "<service> runtime stop --profile <launch-profile>",
+  "restoreCommand": "<service> runtime start --profile <launch-profile> --wait 600",
+  "readyUrl": "http://127.0.0.1:8080/health",
+  "autoCycleVram": true,
+  "freeOnQueueEnd": true
+}
+```
+
+Two things cost hours if you guess: the profile name usually carries a prefix the GUI adds (the tool's
+own refusal names the profile it wants), and **the owned backend cannot be started while the other
+service holds the card** - the cycle legs run around a generate cycle, not around Backend → Start, so
+stop the service first. Run both commands by hand once before writing them: they are executed verbatim,
+and the restore leg plus `readyUrl` is what guarantees the other service comes back on its own.
+
 ### D. What this build changed
 
 Canvas floor 8 (8..8192 ×8) with every path measured · LoRA classification truth + hex
