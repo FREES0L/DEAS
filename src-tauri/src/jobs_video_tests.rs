@@ -1821,6 +1821,59 @@ fn wan_high_low_split_matches_fastfidelity() {
 }
 
 #[test]
+fn wan_lora_targets_route_to_their_slot_chains() {
+    // The general split-checkpoint rule: an untargeted LoRA rides every chain, a `target`
+    // LoRA rides only that slot's chain (Wan 2.2 HIGH/LOW today, future families bring slots).
+    let mut i = wan();
+    i["loras"] = json!([
+        {"name": "both.safetensors", "strength": 1.0},
+        {"name": "high_only.safetensors", "strength": 0.8, "target": "high"},
+        {"name": "low_only.safetensors", "strength": 0.5, "target": "low"}
+    ]);
+    let g = compile(&i).unwrap();
+    assert_eq!(g["SH"]["inputs"]["model"], json!(["L2", 0]));
+    assert_eq!(g["SL"]["inputs"]["model"], json!(["lL2", 0]));
+    assert_eq!(g["L1"]["inputs"]["lora_name"], "both.safetensors");
+    assert_eq!(g["L2"]["inputs"]["lora_name"], "high_only.safetensors");
+    assert_eq!(g["lL1"]["inputs"]["lora_name"], "both.safetensors");
+    assert_eq!(g["lL2"]["inputs"]["lora_name"], "low_only.safetensors");
+    assert!(g.get("L3").is_none() && g.get("lL3").is_none());
+    // Old intents (no target anywhere) keep the one-list-on-both-chains graph.
+    let mut only_both = wan();
+    only_both["loras"] = json!([{"name": "both.safetensors", "strength": 1.0}]);
+    let g = compile(&only_both).unwrap();
+    assert_eq!(g["SH"]["inputs"]["model"], json!(["L1", 0]));
+    assert_eq!(g["SL"]["inputs"]["model"], json!(["lL1", 0]));
+    assert_eq!(
+        g["L1"]["inputs"]["lora_name"],
+        g["lL1"]["inputs"]["lora_name"]
+    );
+}
+
+#[test]
+fn wan_lora_targets_are_slot_bounded() {
+    // A `target` names a declared slot only; unknown words and non-slot families refuse.
+    for bad in [json!("mid"), json!(""), json!(1)] {
+        let mut i = wan();
+        i["loras"] = json!([{"name": "a.safetensors", "strength": 0.5, "target": bad}]);
+        assert!(compile(&i).is_err(), "not a wan slot: {bad}");
+    }
+    // LTX and H3 load one checkpoint file: they declare no slots, so a target refuses there.
+    for family in [ltx(), h3()] {
+        for slot in ["high", "low"] {
+            let mut i = family.clone();
+            i["loras"] = json!([{"name": "a.safetensors", "strength": 0.5, "target": slot}]);
+            assert!(compile(&i).is_err(), "{} has no model slots", i["family"]);
+        }
+    }
+    // A fourth key stays refused on Wan too.
+    let mut i = wan();
+    i["loras"] =
+        json!([{"name": "a.safetensors", "strength": 0.5, "target": "low", "enabled": true}]);
+    assert!(compile(&i).is_err());
+}
+
+#[test]
 fn h3_drives_director_guide_segment_nodes_and_publish() {
     let g = compile(&h3()).unwrap();
     assert_eq!(

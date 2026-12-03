@@ -69,7 +69,7 @@ export function RunPlan({intent,pipeline,notices,outputRoot,inputNotes=[]}:{inte
     {image?.imageReference&&row('studio.run.reference.vision',image.imageReference.visionModel)}
     {image?.diffusion&&<>{row('studio.run.textEncoder',image.diffusion.textEncoder)}{row('studio.run.vae',image.diffusion.vae)}</>}
     {video&&<>{row('studio.run.textEncoder',video.textEncoder)}{row('studio.run.vae',video.vae)}</>}
-    {!!intent.loras?.length&&row('studio.run.loras',<ul>{intent.loras.map((l,i)=><li key={i}>{l.name} · {l.strength}</li>)}</ul>)}
+    {!!intent.loras?.length&&row('studio.run.loras',<ul>{intent.loras.map((l,i)=><li key={i}>{l.name} · {l.strength}{'target' in l&&l.target?` · ${t(`studio.run.video.loraTarget.${l.target}`)}`:''}</li>)}</ul>)}
     {video?.family==='minimax-h3'&&!!video.dials?.length&&row('studio.run.dock.dials',<ul data-plan-dials>{video.dials.map((d,i)=><li key={i}>{d.dial} · {d.strength}{d.time?` · ${t('studio.dials.planCurve',{count:String(d.time.points.length)})}`:''}</li>)}</ul>)}
     {intent.options&&optionRows(intent.options)}
    </>)}
@@ -86,7 +86,7 @@ export function RunPlan({intent,pipeline,notices,outputRoot,inputNotes=[]}:{inte
      {video.chunks&&row('studio.run.opt.chunking',video.chunks)}
      {row('studio.plan.family',video.family)}
      {video.family==='ltx-2'&&<>{row('studio.run.video.passes',<ol>{Array.from({length:video.ltx.passes},(_,n)=><li key={n}>{t('studio.plan.pass',{n:String(n+1)})}{n===0?` · ${intent.steps} · ${intent.sampler}`:` · ${t('studio.plan.nativePass')}`}</li>)}</ol>)}{row('studio.run.video.textProjection',video.ltx.textProjection)}{video.ltx.spatialUpscaler!==undefined&&row('studio.run.video.upscaler',video.ltx.spatialUpscaler)}{video.ltx.sourceStrength!==undefined&&row('studio.run.video.sourceStrength',video.ltx.sourceStrength)}</>}
-     {video.family==='wan'&&<>{row('studio.plan.lowModel',video.wan.lowModel)}{row('studio.run.video.shiftHigh',video.wan.shiftHigh)}{row('studio.run.video.shiftLow',video.wan.shiftLow)}{row('studio.run.video.refinerStep',video.wan.refinerStep)}</>}
+     {video.family==='wan'&&<>{row('studio.plan.lowModel',video.wan.lowModel)}{row('studio.run.video.shiftHigh',video.wan.shiftHigh)}{row('studio.run.video.shiftLow',video.wan.shiftLow)}{row('studio.run.video.highSteps',video.wan.refinerStep)}{row('studio.run.video.lowSteps',intent.steps-video.wan.refinerStep)}</>}
      {(video.family==='minimax-h3'||video.family==='minimax-h3-hyperflow')&&<>{row('studio.plan.mode',video.h3.mode)}{video.family==='minimax-h3'&&<>{row('studio.run.video.shiftVideo',video.h3.shiftVideo)}{row('studio.run.video.shiftAudio',video.h3.shiftAudio)}</>}{(video.h3.references.length>0||!!video.h3.media?.length)&&row('studio.run.resolution.scaling',video.h3.inputScaling??'Fill and crop')}{video.h3.continuity&&row('studio.run.dock.continuity',data(video.h3.continuity))}</>}
 </>}
    </>)}

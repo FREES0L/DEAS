@@ -117,7 +117,7 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
  const resolve=(name:string,strength=1):RestoredReference=>({name,strength});
  const model=video?intent.model:intent.checkpoint;
  const modelFamily=context.models.find(m=>m.name===model)?.family;
- const family=(builtinFamilies as {id:string;loader:string;loraFamily?:string;temporalLatent?:boolean;clipType?:string;sigmas?:number[];imagePrompting?:string;defaults?:{width:number;height:number};multiple?:number;video?:{lowModel?:string[];fixedFps?:boolean;fps:number}}[]).find(f=>f.id===modelFamily);
+ const family=(builtinFamilies as {id:string;loader:string;loraFamily?:string;temporalLatent?:boolean;clipType?:string;sigmas?:number[];imagePrompting?:string;defaults?:{width:number;height:number};multiple?:number;video?:{modelSlots?:{id:string;primary?:boolean;namePair?:[string,string]}[];fixedFps?:boolean;fps:number}}[]).find(f=>f.id===modelFamily);
  if(!context.models.some(m=>m.name===model))unavailable.push(`model: ${model}`);
  for(const l of intent.loras??[])if(!context.allow?.loras?.includes(l.name)||!context.models.some(m=>m.name===l.name))unavailable.push(`LoRA: ${l.name}`);
  for(const [field,value,list] of [['sampler',intent.sampler,context.allow?.samplers],['scheduler',intent.scheduler,context.allow?.schedulers]] as const)if(!list?.includes(value))unavailable.push(`${field}: ${value}`);
@@ -229,10 +229,8 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
    if(intent.ltx.passes===1&&intent.ltx.spatialUpscaler)unsupported.push('ltx.spatialUpscaler');
   }
   if(intent.family==='wan'){
+   // The companion file may be a manual pairing, not the inferred name swap: only its presence matters.
    if(!context.models.some(m=>m.name===intent.wan.lowModel))unavailable.push(`model: ${intent.wan.lowModel}`);
-   const [high,low]=family?.video?.lowModel??[];
-   const inferred=high&&low?intent.model.replace(new RegExp(high,'i'),x=>x===x.toUpperCase()?low.toUpperCase():low):'';
-   if(inferred!==intent.wan.lowModel)unsupported.push('wan.lowModel');
   }
   if(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow'){
    component(intent.h3.audioVae,'vae');

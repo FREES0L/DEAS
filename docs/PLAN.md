@@ -289,7 +289,7 @@ Unless an item says otherwise, these stay open product-wide: Windows/WebView2 ru
 
 **Type:** FEATURE · **Needs:** PRIORITY
 
-**Later recipe features (W6).** LTX keep source audio (audio VAE encode + 3-D noise mask), LTX IC-LoRA control (`iclora_parameters` on core `LTXVAddGuide`), LTX per-segment prompts (GPL Prompt Relay patch, explicit opt-in only), LTX retake, source-fps resampling, H3 Image Inpaint as its own pipeline label, Wan T2V/S2V, per-model Wan LoRA lists. Unplanned ideas: colour transfer, watermark/soundmark, NAG, TritonVAE.
+**Later recipe features (W6).** LTX keep source audio (audio VAE encode + 3-D noise mask), LTX IC-LoRA control (`iclora_parameters` on core `LTXVAddGuide`), LTX per-segment prompts (GPL Prompt Relay patch, explicit opt-in only), LTX retake, source-fps resampling, H3 Image Inpaint as its own pipeline label, Wan T2V/S2V. (Per-model Wan LoRA lists landed with the split-checkpoint slots: LoRA `target` per declared model slot.) Unplanned ideas: colour transfer, watermark/soundmark, NAG, TritonVAE.
 
 #### V-11 · Seamless loop
 
@@ -1145,7 +1145,10 @@ weights are downloaded or generation started by the browser.
 
 - One flow per card (selection, destination, Prepare, consent and Start inside the picker); one-click single-variant download.
 - Exact sizes (HEAD/Content-Length) and a free-space check in the plan.
-- Per-version browsing beyond the 50-file listing cap; mark cards whose files are already local.
+- Per-version browsing beyond the listing cap (narrowed in 0.3.74: CivitAI listings are
+  bounded at 400 files per page instead of 50 and a creator browse follows the cursor chain,
+  so no model is dropped; per-version grouping inside one card is still open). Mark cards
+  whose files are already local.
 - Variant labels (quant suffix, size) for Hugging Face/HTTP sources; grouping exists only for CivitAI.
 - [x] Resumable downloads shipped in 0.3.8: native persisted background queue (per-job percent/MB-GB statistics, Logs entries, resume of kept partials across cancel/restart, Queue view opened instead of the byte footer; `native_download_start_queue`/`native_download_resume`/`native_download_clear_queue`). Fixture-verified; live-provider large-download and Windows acceptance remain open alongside the existing L-04 acceptance needs.
 

@@ -58,6 +58,17 @@ button.lora-set-preview:focus-visible { outline:2px solid var(--ok); outline-off
 .lora-selected-scroll button:focus-visible { outline:2px solid var(--ok); outline-offset:1px; }
 .lora-reorder-status { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); margin:0; }
 
+/* Split-checkpoint families (Wan 2.2 HIGH/LOW): the selected list groups by model slot —
+   an "all models" band over one column per slot. Layout only; skins stay shared. */
+.lora-slot-groups { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.65rem; align-items:start; }
+.lora-slot-group { border:1px solid var(--line); border-radius:.45rem; padding:.35rem .5rem; }
+.lora-slot-group:first-child { grid-column:1/-1; }
+.lora-slot-group h4 { margin:.15rem 0 .3rem; font-size:.85rem; color:var(--muted); }
+.lora-slot-group .media-help { color:var(--muted); font-size:.8rem; }
+.lora-set-entry.lora-slot-entry { grid-template-columns:2.5rem minmax(0,1fr) 7.5rem 4.5rem 2rem 1.8rem; }
+@media(max-width:900px) { .lora-slot-groups { grid-template-columns:minmax(0,1fr); } }
+@media(max-width:700px) { .lora-set-entry.lora-slot-entry { grid-template-columns:2.5rem minmax(0,1fr) 6rem 4rem 2rem 1.8rem; } }
+
 .lora-trigger-words button { padding:.3rem .5rem; color:inherit; background:var(--field); border:1px solid var(--line); border-radius:.3rem; overflow-wrap:anywhere; font-family:monospace; text-align:start; }
 .lora-trigger-words button[aria-pressed=true] { border-color:var(--ok); color:var(--ok); }
 .lora-trigger-words button:focus-visible { outline:2px solid var(--ok); outline-offset:2px; }

@@ -1,5 +1,10 @@
 # News
 
+## 0.3.74
+
+- **Wan 2.2 HIGH/LOW: full split control.** A **Low-noise model** selector pairs any LOW file with your HIGH checkpoint (the automatic name match stays the default). The LoRA dialog shows columns per model — assign each LoRA to the high-noise model, the low-noise model, or both, with its own strength, so HIGH/LOW LoRA pairs finally work. **High-noise steps** and **Low-noise steps** are now separate fields (default 50/50 of Steps). The same slot mechanism is model-family data, so future multi-file checkpoints get the same selectors.
+- **The Library lists every CivitAI model a creator has.** Your own catalog card list was missing new uploads (the MOSS models and the H3 Hi-Res Regenerate file); it is now regenerated with one command, `tools/generate_civitai_catalog.py`, and includes them. Choosing a creator under **Catalog source** loads the whole creator instead of the first 10 models, and CivitAI listings no longer drop models in the middle of a page.
+
 ## 0.3.73
 
 - **TVE handles long videos.** Upscale model and RIFE now stream the video window by window instead of loading it all at once, so a one-minute clip no longer runs out of GPU memory. Restart the backend once after updating.

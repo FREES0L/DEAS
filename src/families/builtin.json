@@ -310,7 +310,7 @@
     "components": {"textEncoders": ["umt5-xxl"], "vaes": ["wan-2.1-vae"]},
     "clipType": "wan", "textEncoders": ["umt5"], "vaes": ["wan_2.1_vae", "wan2.1_vae"],
     "defaults": { "width": 720, "height": 1280, "steps": 4, "cfg": 1, "sampler": "euler", "scheduler": "simple" },
-    "video": {"fps": 16, "seconds": 5, "lowModel": ["high", "low"], "roles": ["first", "last", "both"], "referenceMedia": [], "mixReferences": true, "lastAlone": false, "maxReferences": 0 },
+    "video": {"fps": 16, "seconds": 5, "modelSlots": [{"id": "high", "primary": true}, {"id": "low", "namePair": ["high", "low"]}], "roles": ["first", "last", "both"], "referenceMedia": [], "mixReferences": true, "lastAlone": false, "maxReferences": 0 },
     "architectures": ["wan-2"], "bases": ["Wan 2.1", "Wan 2.2"],
     "model": [["blocks.0.cross.attn.k", "patch.embedding"]],
     "lora": [["blocks.0.cross.attn.k"]]

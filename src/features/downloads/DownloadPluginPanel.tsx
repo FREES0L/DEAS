@@ -199,6 +199,10 @@ export interface DownloadPanelProps { installTarget?:string; modelsDir?:string; 
 // Undated sources stay last; never infer publication dates from filenames or IDs.
 const published=(r:{publishedAt?:string})=>Date.parse(r.publishedAt??'')||0;
 const key=(r:DownloadResource)=>JSON.stringify([r.id,r.url,r.locator]);
+// A CivitAI creator page carries 25 models; walking the native cursor chain lists the whole
+// creator instead of stopping after one page and waiting for another click. Bounded, so a
+// huge creator still shows the "next page" button rather than hanging the panel.
+const LISTING_PAGE_WALK=12;
 const views=['installed','catalog','queue'] as const;
 // A queue entry a "Resume" would restart; kept partial files continue where they stopped.
 const resumable=(state:string)=>state==='cancelled'||state==='failed'||state==='interrupted';
@@ -276,7 +280,11 @@ export function DownloadPanel({installTarget,modelsDir,authRevision=0,onStatus,e
  },[io.native,io.request,running,publishStatus]);
  const browse=(request:{providerId:string;scope:DownloadScope;locator:string},cursor?:string)=>{edit();void io.request(async()=>{
   const authenticated=authChoices.current.get(request.providerId)??(await readAuthStatus()).some(p=>p.providerId===request.providerId&&p.configured);
-  return {authenticated,listing:await browseDownloads({...request,authenticated,nsfw:true,...(cursor?{cursor}:{})})};
+  const query={...request,authenticated,nsfw:true};
+  let listing=await browseDownloads({...query,...(cursor?{cursor}:{})});
+  const walked=[...listing.resources];
+  for(let pages=1;request.scope==='user'&&listing.nextCursor&&pages<LISTING_PAGE_WALK;pages++){listing=await browseDownloads({...query,cursor:listing.nextCursor});walked.push(...listing.resources);}
+  return {authenticated,listing:{...listing,resources:request.scope==='user'?[...new Map(walked.map(r=>[key(r),r])).values()]:listing.resources}};
  },value=>{setAuthenticated(value.authenticated);const discovered=request.scope==='user'||request.scope==='search';if(discovered)setDiscovery(previous=>({providerId:request.providerId,scope:request.scope as 'user'|'search',locator:request.locator,authenticated:value.authenticated,listing:{...value.listing,resources:cursor&&previous?.providerId===request.providerId&&previous.scope===request.scope&&previous.locator===request.locator?[...new Map([...previous.listing.resources,...value.listing.resources].map(r=>[key(r),r])).values()]:value.listing.resources}}));setListing(previous=>({...value.listing,resources:cursor&&!discovered?[...new Map([...(previous?.resources??[]),...value.listing.resources].map(r=>[key(r),r])).values()]:value.listing.resources}));});};
  const current={providerId,scope,locator};
  const openEntry=(entry:CatalogEntry)=>{sourceEdit();setProviderId(entry.providerId);setScope(entry.scope);setLocator(entry.locator);setEntryId(entry.id);setFolder(entry.target);browse({providerId:entry.providerId,scope:entry.scope,locator:entry.locator});};

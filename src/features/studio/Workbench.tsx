@@ -118,7 +118,10 @@ import type {BeginnerPage} from '../beginner/Experience';
 import { NativeVideo, nativeVideo } from './NativeVideo';
 import { TemporalPreview } from './TemporalPreview';
 /** Data-only family plugin (also read natively for header detection): loader, runnable pipelines, encoder/VAE file patterns, starting settings. */
-interface Family extends ComponentFamily { id:string; name:string; multiple?:number; temporalLatent?:boolean; imagePrompting?:'revision'|'qwen-image-2.1'|'krea-2'|'moss-image'|'minimax-h3'; loader:string; pipelines:string[]; clipType?:string; /** Two-encoder families (Flux.1, SD3): slot 2 is picked by its filename pattern. */ clip?:{loader:'single'|'dual';encoders?:string[]}; textEncoders?:string[]; textProjections?:string[]; vaes?:string[]; audioVaes?:string[]; defaults?:{width:number;height:number;steps:number;cfg:number;sampler:string;scheduler:string}; sigmas?:number[]; loraFamily?:string; /** Video families: native fps/seconds, fixed fps (H3 is 24), Wan's high→low file-name pair. */ video?:VideoRoles&{fps:number;seconds:number;fixedFps?:boolean;lowModel?:[string,string]}; /** Per-variant recipe points (HyperFlow Flash). */ ggufLoader?:string; safetensorsLoader?:string; videoSigmaNode?:string; fixedSampler?:string; stepChoices?:number[]; defaultsNote?:string }
+/** One file of a multi-file checkpoint family (Wan 2.2 HIGH/LOW): the first declared slot is
+ * the primary chain, the rest are companions resolved by manual pick or name-pair swap. */
+interface ModelSlot {id:string;primary?:boolean;namePair?:[string,string]}
+interface Family extends ComponentFamily { id:string; name:string; multiple?:number; temporalLatent?:boolean; imagePrompting?:'revision'|'qwen-image-2.1'|'krea-2'|'moss-image'|'minimax-h3'; loader:string; pipelines:string[]; clipType?:string; /** Two-encoder families (Flux.1, SD3): slot 2 is picked by its filename pattern. */ clip?:{loader:'single'|'dual';encoders?:string[]}; textEncoders?:string[]; textProjections?:string[]; vaes?:string[]; audioVaes?:string[]; defaults?:{width:number;height:number;steps:number;cfg:number;sampler:string;scheduler:string}; sigmas?:number[]; loraFamily?:string; /** Video families: native fps/seconds, fixed fps (H3 is 24), Wan's high→low file-name pair. */ video?:VideoRoles&{fps:number;seconds:number;fixedFps?:boolean;modelSlots?:ModelSlot[]}; /** Per-variant recipe points (HyperFlow Flash). */ ggufLoader?:string; safetensorsLoader?:string; videoSigmaNode?:string; fixedSampler?:string; stepChoices?:number[]; defaultsNote?:string }
 /** Remembered video controls; family rows read only their own keys. */
 interface VideoPref { seconds:number; fps:number; passes:1|2|3; upscaler:string; shiftHigh:number; shiftLow:number; refinerStep:number; shiftVideo:number; shiftAudio:number; audioVae:string; textProjection:string }
 interface LatentPref {enabled:boolean;model:string;scale:number;steps:number;denoise:number;advanced?:H3LatentAdvanced}
@@ -143,8 +146,8 @@ const modelCategories=['checkpoints','diffusion_models','unet'];
 const supportedModelFormat=(m:LocalModel)=>/\.(safetensors|sft|ckpt|pt|pth|gguf)$/i.test(m.name);
 // LoRAs stay safetensors-only: a GGUF LoRA needs a proven LoRA loader first.
 const supportedLoraFormat=(m:LocalModel)=>/\.safetensors$/i.test(m.name);
-type Lora=SelectedLora;
-const isLoras=(v:unknown):v is Lora[]=>Array.isArray(v)&&v.every(l=>l&&typeof l.name==='string'&&typeof l.strength==='number'&&(l.enabled===undefined||typeof l.enabled==='boolean'));
+type Lora=SelectedLora&{target?:'high'|'low'};
+const isLoras=(v:unknown):v is Lora[]=>Array.isArray(v)&&v.every(l=>l&&typeof l.name==='string'&&typeof l.strength==='number'&&(l.enabled===undefined||typeof l.enabled==='boolean')&&(l.target===undefined||l.target==='high'||l.target==='low'));
 const isFaceRefineSettings=(v:unknown):v is FaceRefineSettings=>!!v&&typeof v==='object'&&typeof (v as FaceRefineSettings).auto==='boolean'&&typeof (v as FaceRefineSettings).prompt==='string'&&(['denoise','cropFactor','feather'] as const).every(k=>typeof (v as FaceRefineSettings)[k]==='number')&&((v as FaceRefineSettings).minFace===undefined||typeof (v as FaceRefineSettings).minFace==='number')&&((v as FaceRefineSettings).primaryOnly===undefined||typeof (v as FaceRefineSettings).primaryOnly==='boolean');
 /** Locale keys of the Director scaling modes (shared with the image input-scaling labels). */
 const h3ScalingKey:Record<H3Scaling,string>={Off:'off',Auto:'h3auto',Target:'target',Fit:'fit','Fill and crop':'crop','Fit and pad':'pad','Long side with divisible crop':'long'};
@@ -297,6 +300,8 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const identity=(m:LocalModel)=>JSON.stringify([m.category,m.path,m.name]);
  const [loraSetsOpen,setLoraSetsOpen]=useState(false);
  const [loras,setLoras]=usePref<Lora[]>('studio.run.loras',[],isLoras);
+ // Manual picks for split-checkpoint companion slots (Wan 2.2 low noise), keyed by slot id.
+ const [slotModels,setSlotModels]=usePref<Record<string,string>>('studio.run.video.slotModels',{},(v:unknown):v is Record<string,string>=>!!v&&!Array.isArray(v)&&typeof v==='object'&&Object.values(v).every(x=>typeof x==='string'));
  const [animaLoraRemap,setAnimaLoraRemap]=usePref('studio.run.animaLoraRemap',false,isBoolean);
  // Prompt pictures share attachment UI; only ReVision uses a strength and vision model.
  const [imageRefs,setImageRefs]=useState<{item:MediaItem;strength:number}[]>([]);
@@ -524,9 +529,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const familyOf=(m?:LocalModel)=>m?.family?families.get(m.family):undefined;
  // Content-detected components take precedence; unknown formats retain the family filename hints.
  const parts=(f?:Family)=>f?.loader==='diffusion'?{encoders:componentFiles(models??[],f,'textEncoders',componentOverrides.textEncoders),vaes:componentFiles(models??[],f,'vaes',componentOverrides.vaes),audioVaes:componentFiles(models??[],f,'audioVaes',componentOverrides.audioVaes),projections:componentFiles(models??[],f,'textProjections',componentOverrides.textProjections)}:null;
- // Wan 2.2 ships HIGH/LOW files; the counterpart is the same name with the pair swapped (case kept).
- // shortcut: file-name swap; upgrade when a header flag tells high from low.
- const lowOf=(m:LocalModel,f?:Family)=>{const [hi,lo]=f?.video?.lowModel??[];if(!hi||!lo)return '';const low=m.name.replace(new RegExp(hi,'i'),x=>x===x.toUpperCase()?lo.toUpperCase():lo);return low!==m.name&&(models??[]).some(x=>x.name===low&&x.category===m.category)?low:'';};
+ // Wan 2.2 and other multi-file checkpoints: the family declares model slots. The primary slot is
+ // the picked checkpoint; a companion resolves to the manual picker choice first, else to the
+ // same name with the declared pair swapped (case kept). Upgrade when a header flag tells high from low.
+ const extraSlots=(f?:Family)=>f?.video?.modelSlots?.filter(s=>!s.primary)??[];
+ const slotFile=(m:LocalModel,id:string,f?:Family)=>{const manual=slotModels[id];if(manual&&manual!==m.name&&(models??[]).some(x=>x.name===manual&&x.category===m.category&&(!x.family||x.family===f?.id)))return manual;const [hi,lo]=f?.video?.modelSlots?.find(s=>s.id===id)?.namePair??[];if(!hi||!lo)return '';const low=m.name.replace(new RegExp(hi,'i'),x=>x===x.toUpperCase()?lo.toUpperCase():lo);return low!==m.name&&(models??[]).some(x=>x.name===low&&x.category===m.category)?low:'';};
+ const missingSlots=(m:LocalModel,f?:Family)=>extraSlots(f).filter(s=>!slotFile(m,s.id,f)).map(s=>s.id);
  // Unknown checkpoints stay usable (self-contained loader, like SwarmUI); everything else must be a known family with a recipe for the pipeline.
  const blocked=(m:LocalModel,p:Pipeline):string=>{
  if(m.metadataError)return 'modelMeta.invalid';
@@ -543,7 +551,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  if(f.loader==='checkpoint'&&m.category!=='checkpoints')return 'studio.run.family.checkpointFolder';
  if(!f.pipelines.includes(p))return 'studio.run.pipe.noRecipe';
  // Missing companions block Run, not model selection: users must be able to open their pickers.
- if(videoPipelines.includes(p)&&f.video?.lowModel&&!lowOf(m,f))return 'studio.run.family.noEncoder';
+ if(videoPipelines.includes(p)&&missingSlots(m,f).length)return 'studio.run.family.noEncoder';
  return '';
  };
  const allModels=(models??[]).filter(m=>modelCategories.includes(m.category)).sort(byName);
@@ -801,9 +809,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   const model=loraByName.get(backendModelNameKey(l.name));
   return l.enabled!==false&&(l.enabled===true||!model||loraMatchesFamily(model));
  });
- const activeLoras=selectedLoras.flatMap(({name,strength})=>{
+ const activeLoras=selectedLoras.flatMap(({name,strength,target})=>{
   const model=loraByName.get(backendModelNameKey(name));
-  return model?[{name:model.name,strength}]:[];
+  // A slot `target` only rides the intent while a split-checkpoint family is selected;
+  // single-model families keep the plain {name,strength} pair.
+  return model?[target&&family?.video?.modelSlots?.length?{name:model.name,strength,target}:{name:model.name,strength}]:[];
  });
  const previousUses=useRef<Set<string>|null>(null);
  const appliedUsageModels=[...(model?[model]:[]),...activeLoras.flatMap(l=>{const m=loraByName.get(backendModelNameKey(l.name));return m?[m]:[];})];
@@ -894,7 +904,10 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // A chained refinement that cannot run blocks Run instead of being silently dropped.
  if(streamRequested&&streamReason)unavailable.push(streamReason);
  if((h3Image||isVideo&&isH3Video(videoFamily))&&faceRefineAutoEnabled&&faceRefineAutoUnavailable)unavailable.push(faceRefineAutoUnavailable);
- const lowModel=isVideo&&model?lowOf(model,family):'';
+ const lowSlots=isVideo&&model?extraSlots(family).map(s=>({id:s.id,name:slotFile(model,s.id,family)})):[];
+ const lowModel=lowSlots.find(s=>s.id==='low')?.name??lowSlots[0]?.name??'';
+ const slotCandidates=(m:LocalModel)=>(models??[]).filter(x=>x.category===m.category&&x.name!==m.name&&(!x.family||x.family===family?.id)).map(x=>x.name).sort();
+ if(lowSlots.some(s=>!s.name))unavailable.push(t('studio.run.video.slotMissing',{slot:t(`studio.run.video.slot.${lowSlots.find(s=>!s.name)!.id}`)}));
  const lowFile=lowModel?(models??[]).find(m=>m.name===lowModel&&m.category===model?.category):undefined;
  if(lowFile&&checkModel(lowFile).compatibility==='blocked')unavailable.push(`${lowFile.metadataError?t('modelMeta.invalid'):modelCheckText(checkModel(lowFile),t)} ${lowModel}`);
  if(!isMusic&&[checkpoint,textEncoder,lowModel].some(isGguf)){
@@ -1255,7 +1268,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
     intent={...base,...(firstFrame?.path?{firstFrame:nameOf(firstFrame)}:{}),...last,...source,family:'ltx-2',...(latentEnabled?{latentUpscale:{model:latentModel,scale:2 as const}}:{}),ltx:{textProjection,audioVae,passes:video.passes,...(video.passes>1?{spatialUpscaler:video.upscaler}:{}),
      ...(keyframes.length?{keyframes}:{}),...('sourceVideo' in source?{sourceStrength}:{})}};
    }
-   else if(vf==='wan')intent={...base,firstFrame:firstFrame?.path?nameOf(firstFrame):'',...last,family:'wan',wan:{lowModel:lowOf(model!,family),shiftHigh:video.shiftHigh,shiftLow:video.shiftLow,refinerStep:video.refinerStep}};
+   else if(vf==='wan')intent={...base,firstFrame:firstFrame?.path?nameOf(firstFrame):'',...last,family:'wan',wan:{lowModel,shiftHigh:video.shiftHigh,shiftLow:video.shiftLow,refinerStep:video.refinerStep}};
    else if(pipeline==='v2v'||pipeline==='ref2v'){
     // H3 has no video-to-video mode: both run REF2VA, the source video (with or without its sound) as a video reference.
     const includeReferences=!cont?.continuity.sourceId||!!plan.useReferences;
@@ -2379,7 +2392,7 @@ const promptTools=forgeContext&&<>
    setTextEncoder(intent.textEncoder);setTextEncoder2('');setVae(intent.vae);
    const shared={...defaultVideo,seconds:intent.frames/intent.frameRate,fps:intent.frameRate};
    if(intent.family==='ltx-2'){setVideo({...shared,passes:intent.ltx.passes,upscaler:intent.ltx.spatialUpscaler??'',audioVae:intent.ltx.audioVae,textProjection:intent.ltx.textProjection});setSourceStrength(intent.ltx.sourceStrength??1);}
-   else if(intent.family==='wan')setVideo({...shared,shiftHigh:intent.wan.shiftHigh,shiftLow:intent.wan.shiftLow,refinerStep:intent.wan.refinerStep});
+   else if(intent.family==='wan'){setVideo({...shared,shiftHigh:intent.wan.shiftHigh,shiftLow:intent.wan.shiftLow,refinerStep:intent.wan.refinerStep});setSlotModels({low:intent.wan.lowModel});}
    else {setVideo({...shared,audioVae:intent.h3.audioVae,shiftVideo:intent.h3.shiftVideo,shiftAudio:intent.h3.shiftAudio});setH3Scaling(intent.h3.inputScaling??'Fill and crop');}
   }else{
    setTextEncoder(intent.diffusion?.textEncoder??'');setTextEncoder2(intent.diffusion?.textEncoder2??'');setVae(intent.diffusion?.vae??'');
@@ -2650,7 +2663,11 @@ const promptTools=forgeContext&&<>
        {videoFamily==='ltx-2'&&<>
         <label className="wb-field"><span>{t('studio.run.video.passes')}</span><select value={video.passes} onChange={e=>setVideo({...video,passes:Number(e.target.value) as VideoPref['passes']})}>{[1,2,3].map(n=><option key={n} value={n} disabled={n>1&&!(choices?.latentUpscaleModels?.length||!choices)}>{n}</option>)}</select></label>
         {video.passes>1&&pick('studio.run.video.upscaler',video.upscaler||choices?.latentUpscaleModels?.[0]||'',choices?.latentUpscaleModels??[],v=>setVideo({...video,upscaler:v}),loadChoices)}</>}
-       {videoFamily==='wan'&&<>{num('video.shiftHigh',video.shiftHigh,n=>setVideo({...video,shiftHigh:clamp(n,0.5,20)}),0.5,20,0.5)}{num('video.shiftLow',video.shiftLow,n=>setVideo({...video,shiftLow:clamp(n,0.5,20)}),0.5,20,0.5)}{num('video.refinerStep',Math.min(video.refinerStep,steps-1),n=>setVideo({...video,refinerStep:clamp(Math.round(n),1,Math.max(1,steps-1))}),1,Math.max(1,steps-1),1)}</>}
+       {videoFamily==='wan'&&<>{num('video.shiftHigh',video.shiftHigh,n=>setVideo({...video,shiftHigh:clamp(n,0.5,20)}),0.5,20,0.5)}{num('video.shiftLow',video.shiftLow,n=>setVideo({...video,shiftLow:clamp(n,0.5,20)}),0.5,20,0.5)}
+        {/* One sigma schedule split between the two chains: the graph runs HIGH on steps 0..refinerStep
+            and LOW on the rest, so the per-model step counts are the pair below (total Steps = high + low). */}
+        {num('video.highSteps',video.refinerStep,n=>{const h=clamp(Math.round(n),1,149);const l=Math.min(Math.max(1,steps-video.refinerStep),150-h);setVideo({...video,refinerStep:h});setSteps(h+l);},1,149,1)}{num('video.lowSteps',Math.max(1,steps-video.refinerStep),n=>{const l=clamp(Math.round(n),1,149);const h=Math.min(Math.max(1,video.refinerStep),150-l);setVideo({...video,refinerStep:h});setSteps(h+l);},1,149,1)}
+        {model&&extraSlots(family).map(s=><label className="wb-field wb-wide" key={`slot-${s.id}`}><span>{t(`studio.run.video.slot.${s.id}`)}</span><select data-slot-model={s.id} aria-label={t(`studio.run.video.slot.${s.id}`)} title={t('studio.run.video.slotHint')} value={slotFile(model,s.id,family)} onChange={e=>setSlotModels({...slotModels,[s.id]:e.target.value})}><option value="">{t('studio.run.video.slotPick')}</option>{slotCandidates(model).map(n=><option key={n} value={n}>{n}</option>)}</select></label>)}</>}
        {videoFamily==='minimax-h3'&&<>{num('video.shiftVideo',video.shiftVideo,n=>setVideo({...video,shiftVideo:clamp(n,0.01,100)}),0.01,100,0.5)}{num('video.shiftAudio',video.shiftAudio,n=>setVideo({...video,shiftAudio:clamp(n,0.01,100)}),0.01,100,0.5)}
         {/* The Director scales every reference picture/video (incl. first/last frame) to the canvas with this mode. */}
         {(pipeline!=='t2v'||!!lastFrame)&&<><label className="wb-field wb-wide"><span>{t('studio.run.resolution.scaling')}</span><select data-h3-scaling value={h3Scaling} title={t(`studio.run.resolution.hint.${h3ScalingKey[h3Scaling]}`)} onChange={e=>setH3Scaling(e.target.value as H3Scaling)}>{h3Scalings.map(s=><option key={s} value={s}>{t(`studio.run.resolution.scale.${h3ScalingKey[s]}`)}</option>)}</select></label><p className="wb-resolution-hint wb-wide">{t(`studio.run.resolution.hint.${h3ScalingKey[h3Scaling]}`)}</p></>}</>}
@@ -2907,7 +2924,7 @@ const promptTools=forgeContext&&<>
  {companionDownload&&<dialog ref={companionDialog} data-companion-download className="continuity-overlay" aria-label={t('downloads.title')} onCancel={e=>{e.preventDefault();setCompanionDownload(null);}}><header className="continuity-overlay-header"><h2>{t('downloads.title')}</h2><button type="button" onClick={()=>setCompanionDownload(null)}>{t('studio.close')}</button></header><div className="wb-dock-panel"><p>{t('studio.run.latent.consent')}</p><DownloadPanel embedded installTarget={root} modelsDir={modelsDir} initialCategory={companionDownload} onStatus={s=>{if(s.state==='succeeded'){void load();void refreshChoices(false);}}}/></div></dialog>}
   {visionDownload&&<dialog ref={visionDialog} data-vision-download className="continuity-overlay" aria-label={t("studio.run.reference.dlAsk")} onCancel={e=>{e.preventDefault();closeVisionDownload();}}><header className="continuity-overlay-header"><h2>{t("studio.run.reference.dlAsk")}</h2><button type="button" onClick={closeVisionDownload}>{t("studio.close")}</button></header><div className="wb-dock-panel"><p>{t("studio.run.latent.consent")}</p><DownloadPanel embedded installTarget={root} modelsDir={modelsDir} initialEntryIds={visionIds} filenameFilter={["clip_vision_g.safetensors"]} onStatus={visionDownloadStatus}/></div></dialog>}
  {latentDownload&&<dialog ref={latentDialog} data-latent-upscale-download className="continuity-overlay" aria-label={t('studio.run.latent.download')} onCancel={e=>{e.preventDefault();closeLatentDownload();}}><header className="continuity-overlay-header"><h2>{t('studio.run.latent.download')}</h2><button type="button" onClick={closeLatentDownload}>{t('studio.close')}</button></header><div className="wb-dock-panel"><p>{t('studio.run.latent.consent')}</p><DownloadPanel embedded installTarget={root} modelsDir={modelsDir} initialEntryIds={latentIds} filenameFilter={latentDownload==='minimax-h3'?['minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors','minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors','MiniMax H3 Latent Upscaler.safetensors','minimax h3 latent upscaler.safetensors','minimax_h3_latent_upscaler.safetensors']:['ltx-2.3-spatial-upscaler-x2-1.1.safetensors','LTX-2.3-Latent-Upscaler.safetensors']} onStatus={latentDownloadStatus}/></div></dialog>}
- {loraSetsOpen&&<LoraSetsDialog animaRemap={animaImage?{checked:animaLoraRemap,available:animaLoraAvailable,onChange:setAnimaLoraRemap}:undefined} root={modelsDir??endpoint} selected={loras} active={activeLoras.map(l=>l.name)} models={allLoraModels} onChange={setLoras} usable={m=>supportedLoraFormat(m)&&checkLoraForExecution(m).compatibility!=='blocked'} onClose={()=>setLoraSetsOpen(false)} onBrowse={()=>{setLoraSetsOpen(false);setDockTab('loras');}}/>}
+ {loraSetsOpen&&<LoraSetsDialog animaRemap={animaImage?{checked:animaLoraRemap,available:animaLoraAvailable,onChange:setAnimaLoraRemap}:undefined} root={modelsDir??endpoint} selected={loras} active={activeLoras.map(l=>l.name)} models={allLoraModels} onChange={setLoras} usable={m=>supportedLoraFormat(m)&&checkLoraForExecution(m).compatibility!=='blocked'} onClose={()=>setLoraSetsOpen(false)} onBrowse={()=>{setLoraSetsOpen(false);setDockTab('loras');}} loraSlots={family?.video?.modelSlots&&family.video.modelSlots.length>1?family.video.modelSlots.map(s=>({id:s.id,label:t(`studio.run.video.loraTarget.${s.id}`)})):undefined}/>}
  {referencesOpen&&refsTab&&!planVisible&&<ReferencesOverlay dropPrompt={dropPrompt} onDropItems={isH3Video(videoFamily)?stageReferenceDrops:undefined} manager={isH3Video(videoFamily)} subtitle={family?.name} pickerHint={t('studio.run.video.roles.pick')} onClose={()=>{setReferencesOpen(false);referencesButton.current?.focus();}} picker={<MediaPanel toolbar={error?<p role="alert" className="error-message">{backendErrorText(error,t)}</p>:undefined} selected={rolePick} onSelect={setRolePick} roots={roots} outputRevision={outputRevision} controls={{query,onQuery:setQuery,sort,onSort:setSort,view:dockView,onView:setDockView,type:dockType,onType:setDockType}} marks={marks} actions={mediaActions}/>}>{!isH3Video(videoFamily)&&videoRoleEditor()}{refmods.length>0&&!isH3Video(videoFamily)&&<div className="wb-ref"><p>{t('studio.run.video.roles.unsupported')}</p><button type="button" className="wb-dock-action" data-video-refmods-clear onClick={()=>updateVideoMode({references:refs.length},()=>setRefmods([]))}>{t('studio.run.video.roles.remove',{role:t('studio.run.video.refmods')})}</button></div>}{(family?.video?.roles.includes('reference')||refs.length>0)&&<ReferencesPanel manager={isH3Video(videoFamily)} frames={{first:firstFrame,last:lastFrame,onRemove:removeVideoRole}} assignment={isH3Video(videoFamily)?videoRoleEditor(true):undefined} endpoint={endpoint} root={root} refs={refs} onChange={changeRefs} family={isH3Video(videoFamily)?videoFamily:'ltx-2'} seconds={video.seconds} label={refLabel} onAdd={addRefs} onPack={(adds,mods,replace)=>addRefs(adds,replace,mods)} inputRoot={roots.input} outputRoot={outputDir} refmods={refmods} onRefmods={next=>{if(next.length&&!family?.video?.mixReferences&&(firstFrame||lastFrame)){setError(t('studio.run.video.roles.mixing'));return;}updateVideoMode({references:roleReferenceCounts.current.refs+next.length},()=>{roleReferenceCounts.current.mods=next.length;setRefmods(next);});}} library={native&&endpoint.trim()?()=>readRefMods(endpoint):undefined} refmodCreate={native&&endpoint.trim()&&isH3Video(videoFamily)?{vae,audioVae,modelsDir:roots.models,vaes:family?componentFiles(models??[],family,'vaes'):[],audioVaes:family?componentFiles(models??[],family,'audioVaes'):[],upload:path=>uploadInput(endpoint,path)}:undefined} onInsert={insertTag}/>}</ReferencesOverlay>}
  {referencesOpen&&imageRefsButton&&<ReferencesOverlay dropPrompt={dropPrompt} onDropItems={h3Refs?stageReferenceDrops:undefined} manager={h3Refs} imageEdit={h3Refs} subtitle={h3Refs?`${family?.name} · ${t('studio.run.pipe.i2i')}`:undefined} onClose={()=>{setReferencesOpen(false);referencesButton.current?.focus();}} picker={<MediaPanel toolbar={error?<p role="alert" className="error-message">{backendErrorText(error,t)}</p>:undefined} selected={h3Refs?imageReferencePick:null} onSelect={item=>{if(h3Refs)setImageReferencePick(item);else if(item.path&&validReference(item))togglePromptRef(item as MediaItem&{path:string});}} roots={roots} outputRevision={outputRevision} controls={{query,onQuery:setQuery,sort,onSort:setSort,view:dockView,onView:setDockView,type:dockType,onType:setDockType}} marks={marks} actions={mediaActions}/>}>{h3Refs?<ImageReferencesManager managedDrops source={media} refs={imageRefs} selected={imageReferencePick} max={refMax} valid={validReference} onAdd={addH3ImageRefs} onSource={useAsSource} onClearSource={clearH3Source} onChange={setImageRefs} onInsert={insertTag} onReplace={replaceHistoryReference} replaceAllowed={historyReferenceCompatible}/>:<div className="wb-image-references" data-image-references>{imageRefBar()}</div>}</ReferencesOverlay>}
  {/* Keep H3 editors with their Workbench state; only their DOM lives in the retained Forge tab. */}

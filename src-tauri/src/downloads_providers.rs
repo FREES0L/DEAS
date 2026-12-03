@@ -3,6 +3,17 @@
 //! api/v1/models (items/modelVersions/files); Ollama GET api/tags (models).
 use super::*;
 use serde_json::Value;
+
+/// CivitAI creator/search pages are paged by **models**, but each model expands into every
+/// file of every version. The shared 50-resource wall therefore dropped whole models from a
+/// page (the owner's own listing: 56 files in the first ten models), which reads as "the
+/// catalog is missing my models". One CivitAI page is bounded by its own model page size and
+/// the 2 MiB JSON wall, so a page-worth of files gets its own, much higher bound.
+pub(super) const MAX_CIVITAI_PAGE_FILES: usize = 400;
+
+/// Models fetched per CivitAI listing request. 10 meant eight "Next page" clicks for a
+/// creator with 75 models; the response stays well under the 2 MiB JSON wall at 25.
+pub(super) const CIVITAI_PAGE_MODELS: usize = 25;
 pub(super) struct Page {
     pub resources: Vec<Resource>,
     pub next: Option<Url>,
@@ -353,7 +364,7 @@ pub(super) async fn list(
             u.query_pairs_mut()
                 .append_pair("username", &r.locator)
                 .append_pair("sort", "Newest")
-                .append_pair("limit", "10")
+                .append_pair("limit", &CIVITAI_PAGE_MODELS.to_string())
                 .append_pair("page", "1")
                 .append_pair("nsfw", if r.nsfw { "true" } else { "false" });
             u
@@ -366,7 +377,7 @@ pub(super) async fn list(
             let mut u = endpoint(p, &["api", "v1", "models"])?;
             u.query_pairs_mut()
                 .append_pair("query", q)
-                .append_pair("limit", "20")
+                .append_pair("limit", &CIVITAI_PAGE_MODELS.to_string())
                 .append_pair("sort", "Newest")
                 .append_pair("nsfw", if r.nsfw { "true" } else { "false" });
             u
@@ -653,8 +664,8 @@ pub(super) async fn list(
                         .and_then(Value::as_u64)
                         .ok_or("Missing model version ID")?;
                     for f in array(version.get("files").ok_or("Missing version files")?)? {
-                        if resources.len() >= MAX_RESOURCES {
-                            warnings.push("CivitAI version files truncated at 50; browse a specific model for narrower results".into());
+                        if resources.len() >= MAX_CIVITAI_PAGE_FILES {
+                            warnings.push("CivitAI page truncated at 400 files; browse a specific model for narrower results".into());
                             break;
                         }
                         let name = text(f, "name")?;

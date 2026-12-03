@@ -1678,12 +1678,24 @@ pub(crate) fn validate(i: &Value) -> Result<&str, String> {
         }
     }
     if i.get("loras").is_some_and(|l| {
+        let slots = crate::model_families::model_slots(family);
         !l.as_array().is_some_and(|a| {
             a.len() <= crate::jobs::MAX_RUN_LORAS
                 && a.iter().all(|x| {
-                    x.as_object().is_some_and(|o| o.len() == 2)
-                        && x["name"].as_str().is_some_and(comfy_model_name)
+                    x.as_object().is_some_and(|o| {
+                        o.len() == 2
+                            || (o.len() == 3
+                                && o.keys().all(|k| {
+                                    matches!(k.as_str(), "name" | "strength" | "target")
+                                }))
+                    }) && x["name"].as_str().is_some_and(comfy_model_name)
                         && finite(&x["strength"], -10.0, 10.0)
+                        // A LoRA `target` names one model slot of a multi-file checkpoint
+                        // (Wan 2.2 high/low, future families declare their own slots).
+                        // Absent means every chain; a single-file family has no slots at all.
+                        && x.get("target").is_none_or(|t| {
+                            t.as_str().is_some_and(|s| slots.contains(&s))
+                        })
                 })
         })
     }) {
@@ -2260,13 +2272,36 @@ fn wan(i: &Value) -> Result<Value, String> {
         "2":{"class_type":"CLIPTextEncode","inputs":{"text":i["positivePrompt"],"clip":["C",0]}},
         "3":{"class_type":"CLIPTextEncode","inputs":{"text":i["negativePrompt"],"clip":["C",0]}},
     });
-    // shortcut: one LoRA list with one strength on both high and low; upgrade to per-model lists for split LoRAs (lightx2v).
+    // Wan 2.2 loads one file per declared model slot, so generation LoRAs can bind to a
+    // slot: an untargeted LoRA rides EVERY chain (old intents stay byte-identical), a
+    // `target` LoRA rides only that slot's chain. Options and chunking keep applying to both.
+    let slots = crate::model_families::model_slots("wan");
+    let (hi, lo) = (
+        slots.first().copied().unwrap_or("high"),
+        slots.get(1).copied().unwrap_or("low"),
+    );
+    let for_slot = |slot: &str| -> Value {
+        let keep: Vec<Value> = i["loras"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter(|l| l["target"].as_str().is_none_or(|t| t == slot))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut c = i.clone();
+        c["loras"] = Value::Array(keep);
+        c
+    };
+    let high_i = for_slot(hi);
+    let low_i = for_slot(lo);
     let high = model_chain(
         &mut g,
         "",
         json!(["1", 0]),
         None,
-        i,
+        &high_i,
         "WanChunkFeedForward",
         "dim_threshold",
     );
@@ -2275,7 +2310,7 @@ fn wan(i: &Value) -> Result<Value, String> {
         "l",
         json!(["1L", 0]),
         None,
-        i,
+        &low_i,
         "WanChunkFeedForward",
         "dim_threshold",
     );

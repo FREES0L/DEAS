@@ -3540,15 +3540,21 @@ pub(crate) fn check_passthrough_shape(key: &str, value: &Value) -> Result<(), Ap
                 .ok_or_else(|| invalid("loras must be an array of {name, strength}".to_owned()))?;
             if loras.len() > crate::jobs::MAX_RUN_LORAS
                 || loras.iter().any(|lora| {
-                    lora.as_object().is_none_or(|object| object.len() != 2)
-                        || !lora["name"]
+                    lora.as_object().is_none_or(|object| {
+                        !(object.len() == 2
+                            || (object.len() == 3
+                                && object.keys().all(|k| {
+                                    matches!(k.as_str(), "name" | "strength" | "target")
+                                })
+                                && object.get("target").is_some_and(Value::is_string)))
+                    }) || !lora["name"]
                             .as_str()
                             .is_some_and(crate::jobs::comfy_model_name)
                         || !lora["strength"].as_f64().is_some_and(finite)
                 })
             {
                 return Err(invalid(format!(
-                    "loras must be at most {} {{name, strength}} pairs",
+                    "loras must be at most {} {{name, strength, optional target slot}} pairs",
                     crate::jobs::MAX_RUN_LORAS
                 )));
             }

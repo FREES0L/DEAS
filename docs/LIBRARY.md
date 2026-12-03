@@ -18,11 +18,17 @@ known size, base model and shuffle sorting apply to the loaded catalog snapshot;
 usage and version-count sorts are not offered without that evidence. Undated or
 size-unknown cards stay last. File/version rows retain newest-first ordering.
 Bundled dates are a catalog snapshot; live CivitAI user/search requests ask for
-newest results. Sorting covers loaded results, not unseen provider pages. The
+newest results. Sorting covers loaded results, not unseen provider pages: choosing
+a **Catalog source** creator walks CivitAI's cursor chain (25 models per request, at
+most twelve requests per browse) so a whole creator is listed instead of its first
+page, and a still-remaining page keeps the **Browse next page** button. The
 18+ badge reflects the provider's model classification, not the preview image
 rating. Opening a CivitAI model lists individual files across its versions (up to
-50); quantizations are selected explicitly, never downloaded together automatically.
+400); quantizations are selected explicitly, never downloaded together automatically.
 Conflicting destination filenames block the plan instead of overwriting files.
+The bundled creator cards come from `tools/generate_civitai_catalog.py`, which lists
+every public CivitAI model of that creator (NSFW included, cursor pages followed); a
+new upload appears after the next regeneration, not on its own.
 
 ## Catalog and Installed views
 

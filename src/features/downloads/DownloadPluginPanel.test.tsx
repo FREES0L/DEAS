@@ -197,6 +197,31 @@ it('a creator source groups its models by category and base model like the bundl
  fireEvent.change(screen.getByRole('combobox',{name:'Base model'}),{target:{value:'Anima'}});
  expect(shown()).toEqual(['Anima LoRA']);
 });
+it('a creator source walks the CivitAI cursor chain instead of stopping after one page',async()=>{
+ // CivitAI pages 25 models per request; the owner's creators carry several pages. A listing
+ // that stopped at page one is what read as "the catalog is missing my models".
+ const creator={id:'civitai-creator-moss',label:'Browse CivitAI creator DaSiWa',providerId:'fixture',scope:'user',locator:'DaSiWa',kind:'model',target:'other'};
+ const withCreator={...catalog,providers:[{...catalog.providers[0],scopes:['index','repo','user']}],entries:[...catalog.entries,creator]};
+ const file=(id:string)=>({...resource,id,label:`${id}.safetensors`,locator:id});
+ const pages=[{resources:[file('a'),file('b')],nextCursor:'p2'},{resources:[file('c')],nextCursor:'p3'},{resources:[file('d')],nextCursor:null}];
+ const cursors:(string|null)[]=[];
+ vi.mocked(invoke).mockImplementation(async(c,args)=>{
+  if(c==='native_download_catalog')return withCreator;
+  if(c==='native_auth_status')return [];
+  if(c==='native_download_browse'){
+   const page=pages[cursors.length];cursors.push((args as {request:{cursor?:string}}).request.cursor??null);
+   return {resources:page.resources,warnings:[],nextCursor:page.nextCursor};
+  }
+  return c==='native_files_present'?[false,false,false,false]:null;
+});
+ await open();
+ const shown=async()=>{await waitFor(()=>expect([...document.querySelectorAll('[data-catalog-gallery] .library-card-main')].map(e=>e.getAttribute('aria-label'))).toHaveLength(4));return [...document.querySelectorAll('[data-catalog-gallery] .library-card-main')].map(e=>e.getAttribute('aria-label')).sort();};
+ fireEvent.change(screen.getByLabelText('Catalog source'),{target:{value:'civitai-creator-moss'}});
+ expect(await shown()).toEqual(['a.safetensors','b.safetensors','c.safetensors','d.safetensors']);
+ expect(cursors).toEqual([null,'p2','p3']);
+ // The whole creator is loaded, so no further page is offered.
+ expect(screen.queryByRole('button',{name:'Browse next page'})).toBeNull();
+});
 it('keeps the first card browse alive when another card is clicked while pending',async()=>{
  let resolve!:(value:unknown)=>void;
  vi.mocked(invoke).mockImplementation(async c=>c==='native_download_catalog'?{...catalog,entries:[...catalog.entries,{...catalog.entries[0],id:'second',label:'Second card'}]}:c==='native_auth_status'?[]:c==='native_download_browse'?new Promise(r=>{resolve=r;}):null);

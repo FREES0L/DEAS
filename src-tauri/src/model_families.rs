@@ -100,6 +100,51 @@ struct Family {
     /// Allowed step counts when the model only samples fixed schedules.
     #[serde(default, rename = "stepChoices")]
     step_choices: Vec<u64>,
+    /// Video recipe points: the model-slot layout of a multi-file checkpoint family.
+    #[serde(default)]
+    video: VideoPoints,
+}
+
+/// One file of a checkpoint that ships as several files (Wan 2.2 HIGH/LOW noise pair).
+/// The first declared slot is the PRIMARY chain the intent's `model` loads; every LoRA
+/// `target` names one of these slot ids, and an untargeted LoRA rides every chain.
+#[derive(Deserialize, Default)]
+struct ModelSlot {
+    id: String,
+    #[serde(default)]
+    primary: bool,
+}
+
+#[derive(Deserialize, Default)]
+struct VideoPoints {
+    #[serde(default, rename = "modelSlots")]
+    model_slots: Vec<ModelSlot>,
+}
+
+/// Slot ids a family declares for a multi-file checkpoint, the primary slot first
+/// (Wan 2.2: `["high", "low"]`). Empty means the family loads one checkpoint file,
+/// so a LoRA `target` is rejected for it. Future split-checkpoint families bring
+/// their own ids here and the gates follow the data.
+pub(crate) fn model_slots(family_id: &str) -> Vec<&'static str> {
+    let Some(family) = families().iter().find(|f| f.id == family_id) else {
+        return Vec::new();
+    };
+    let mut slots: Vec<&'static str> = family
+        .video
+        .model_slots
+        .iter()
+        .filter(|s| s.primary)
+        .map(|s| s.id.as_str())
+        .collect();
+    slots.extend(
+        family
+            .video
+            .model_slots
+            .iter()
+            .filter(|s| !s.primary)
+            .map(|s| s.id.as_str()),
+    );
+    slots
 }
 
 #[derive(Deserialize, Default)]
@@ -1127,6 +1172,15 @@ pub fn detect_with_evidence(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_checkpoint_slots_are_family_data() {
+        // Multi-file checkpoints are family data, not a compiler branch: the primary slot first.
+        assert_eq!(model_slots("wan"), vec!["high", "low"]);
+        // Single-file families declare none, so a LoRA `target` is refused for them.
+        assert!(model_slots("minimax-h3").is_empty());
+        assert!(model_slots("ltx-2").is_empty());
+    }
 
     fn write(dir: &Path, name: &str, header: Value) -> std::path::PathBuf {
         let text = header.to_string();

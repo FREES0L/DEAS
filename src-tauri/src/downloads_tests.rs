@@ -139,7 +139,7 @@ fn strict_catalog_and_extension() {
             .as_array()
             .unwrap()
             .len(),
-        15 + 35
+        15 + 39
     );
     let dials = c
         .entries
@@ -154,10 +154,18 @@ fn strict_catalog_and_extension() {
         .iter()
         .filter(|e| e.id.starts_with("civitai-") && !e.id.starts_with("civitai-creator"))
         .collect::<Vec<_>>();
-    assert_eq!(bundled.len(), 35);
+    assert_eq!(bundled.len(), 39);
     assert!(bundled.iter().any(|e| e.auth) && bundled.iter().any(|e| e.media.is_some()));
     assert!(bundled.iter().any(|e| e.nsfw) && bundled.iter().any(|e| !e.nsfw));
     assert!(bundled.iter().all(|e| e.base.is_some()));
+    // Every CivitAI model the creator lists is in the bundle: the MOSS family must be present
+    // because an image family with its own loader is exactly what a stale catalog drops.
+    assert!(bundled.iter().any(|e| e.base.as_deref() == Some("MOSS Image")));
+    assert!(bundled
+        .iter()
+        .filter(|e| e.base.as_deref() == Some("MOSS Image"))
+        .all(|e| e.target == "diffusion_models"
+            || e.target == "loras"));
     assert!(bundled.iter().all(|e| e.scope == "model"
         && matches!(
             e.target.as_str(),
@@ -671,7 +679,7 @@ async fn official_adapter_shapes_use_real_fixture_transport() {
             "user",
             "alice",
             serde_json::json!({"items":[{"id":12,"modelVersions":[{"id":34,"files":[{"id":56,"name":"tiny.safetensors","downloadUrl":"https://civitai.com/api/download/models/34","hashes":{"SHA256":"0".repeat(64)}}]}]}],"metadata":{}}),
-            "/api/v1/models?username=alice&sort=Newest&limit=10&page=1&nsfw=false",
+            "/api/v1/models?username=alice&sort=Newest&limit=25&page=1&nsfw=false",
             true,
         ),
         (
@@ -679,7 +687,7 @@ async fn official_adapter_shapes_use_real_fixture_transport() {
             "search",
             "dark lora",
             serde_json::json!({"items":[{"id":12,"name":"Dark","type":"LORA","nsfw":true,"modelVersions":[{"id":34,"name":"v1","availability":"EarlyAccess","baseModel":"LTXV 2.3","publishedAt":"2026-01-02T00:00:00Z","images":[{"type":"video","url":"https://image.civitai.com/x/original=true/0.mp4"},{"type":"image","url":"https://image.civitai.com/x/original=true/1.jpeg"}],"files":[]}]}],"metadata":{}}),
-            "/api/v1/models?query=dark+lora&limit=20&sort=Newest&nsfw=false",
+            "/api/v1/models?query=dark+lora&limit=25&sort=Newest&nsfw=false",
             false,
         ),
     ];
@@ -821,6 +829,84 @@ async fn github_user_pagination_may_switch_to_canonical_user_id_path() {
     };
     assert!(providers::list(&p, &r, None, None).await.is_err());
     task.join().unwrap();
+}
+#[tokio::test]
+async fn civitai_creator_page_keeps_every_model_and_pages_without_a_link_header() {
+    // Two real CivitAI behaviours that made a creator look half-empty: the next page comes in
+    // the JSON body (`metadata.nextPage`), never a Link header; and one paged listing expands
+    // into far more files than models (the owner's first ten models carry 56 files), so the
+    // shared 50-resource wall used to drop whole models from the middle of a page.
+    let models: Vec<serde_json::Value> = (0..10)
+        .map(|m| {
+            serde_json::json!({
+                "id": 100 + m,
+                "name": format!("Model {m}"),
+                "type": "Checkpoint",
+                "modelVersions": [{
+                    "id": 900 + m,
+                    "name": "v1",
+                    "baseModel": "MOSS Image",
+                    "files": (0..8).map(|f| serde_json::json!({
+                        "id": (100 + m) * 10 + f,
+                        "name": format!("model{m}-{f}.safetensors"),
+                        "downloadUrl": "https://civitai.com/api/download/models/900",
+                        "hashes": {"SHA256": "0".repeat(64)}
+                    })).collect::<Vec<_>>()
+                }]
+            })
+        })
+        .collect();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let origin2 = origin.clone();
+    let task = thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let req = request(&mut s);
+        let body = serde_json::json!({
+            "items": models,
+            "metadata": {"nextPage": format!("{origin2}/api/v1/models?username=alice&sort=Newest&limit=25&page=2&cursor=2026-11-08%2016%3A53%3A10.107%7C3042149")}
+        });
+        let b = serde_json::to_vec(&body).unwrap();
+        write!(s,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",b.len()).unwrap();
+        s.write_all(&b).unwrap();
+        req
+    });
+    let mut p = provider(origin.clone());
+    p.kind = "civitai".into();
+    p.scopes = vec!["user".into()];
+    let r = BrowseRequest {
+        provider_id: p.id.clone(),
+        scope: "user".into(),
+        locator: "alice".into(),
+        cursor: None,
+        authenticated: false,
+        nsfw: true,
+    };
+    let page = providers::list(&p, &r, None, None).await.unwrap();
+    assert_eq!(page.resources.len(), 80);
+    assert_eq!(
+        page.resources
+            .iter()
+            .filter_map(|res| res.category.clone())
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        1
+    );
+    assert_eq!(
+        page.resources
+            .iter()
+            .map(|res| res.id.split(':').nth(1).unwrap().to_owned())
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        10,
+        "every model of the page must stay listed"
+    );
+    assert!(!page.warnings.iter().any(|w| w.contains("truncated")));
+    let next = page.next.expect("CivitAI continuation comes from metadata.nextPage");
+    assert!(next.query_pairs().any(|(k, v)| k == "cursor" && !v.is_empty()));
+    assert!(task.join().unwrap().starts_with(
+        "GET /api/v1/models?username=alice&sort=Newest&limit=25&page=1&nsfw=true"
+    ));
 }
 #[tokio::test]
 async fn continuation_is_native_opaque_and_bound_to_request() {

@@ -620,6 +620,54 @@ test.each((['checkpoints','diffusion_models'] as const).flatMap(category=>(['fil
  expect(runWorkbenchJob).not.toHaveBeenCalled();
 });
 
+test('Wan split checkpoint: low slot picker, manual pairing and the high/low step split',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"i2v"');
+ const m=(category:string,name:string)=>({category,name,path:`/m/${name}`,size:1,info:null,family:'wan'});
+ vi.mocked(scanModels).mockResolvedValue([m('diffusion_models','WAN22/high.safetensors'),m('diffusion_models','WAN22/low.safetensors'),m('diffusion_models','WAN22/fast_low.safetensors'),m('text_encoders','umt5_xxl_fp8.safetensors'),m('vae','wan_2.1_vae.safetensors')]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,nodes:[...evidence.allowlist.nodes,'UNETLoader'],diffusionModels:['WAN22/high.safetensors','WAN22/low.safetensors','WAN22/fast_low.safetensors'],textEncoders:['umt5_xxl_fp8.safetensors'],vaes:['wan_2.1_vae.safetensors'],clipTypes:['wan']}});
+ const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
+ const view=render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ await waitFor(()=>expect(document.querySelector<HTMLSelectElement>('[data-model-picker]')?.value).toBe('WAN22/high.safetensors'));
+ const slot=screen.getByRole('combobox',{name:'Low-noise model'});
+ expect(slot).toHaveProperty('value','WAN22/low.safetensors');
+ // A manual pairing wins over the automatic name swap.
+ fireEvent.change(slot,{target:{value:'WAN22/fast_low.safetensors'}});
+ expect(screen.getByRole('combobox',{name:'Low-noise model'})).toHaveProperty('value','WAN22/fast_low.safetensors');
+ // One sigma schedule split between the chains: high and low step counts are separate, Steps = high + low.
+ const steps0=Number((screen.getByRole('spinbutton',{name:'Steps'}) as HTMLInputElement).value);
+ expect([(screen.getByRole('spinbutton',{name:'High-noise steps'}) as HTMLInputElement).value,(screen.getByRole('spinbutton',{name:'Low-noise steps'}) as HTMLInputElement).value]).toEqual(['2',String(steps0-2)]);
+ fireEvent.change(screen.getByRole('spinbutton',{name:'Low-noise steps'}),{target:{value:'3'}});
+ expect((screen.getByRole('spinbutton',{name:'Steps'}) as HTMLInputElement).value).toBe('5');
+ fireEvent.change(screen.getByRole('spinbutton',{name:'High-noise steps'}),{target:{value:'3'}});
+ expect((screen.getByRole('spinbutton',{name:'Steps'}) as HTMLInputElement).value).toBe('6');
+ view.rerender(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
+ await waitFor(()=>expect(JSON.parse(view.container.querySelector('[data-plan-intent]')!.textContent!).wan.lowModel).toBe('WAN22/fast_low.safetensors'));
+ const intent=JSON.parse(view.container.querySelector('[data-plan-intent]')!.textContent!);
+ expect([intent.steps,intent.wan.refinerStep]).toEqual([6,3]);
+});
+
+test('Wan LoRA dialog groups by model slot; the assignment rides the intent, unassigned LoRAs stay on every chain',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"i2v"');
+ localStorage.setItem('deas.pref.studio.run.loras',JSON.stringify([{name:'one.safetensors',strength:0.8,enabled:true},{name:'two.safetensors',strength:0.5,enabled:true}]));
+ const m=(category:string,name:string)=>({category,name,path:`/m/${name}`,size:1,info:null,family:'wan'});
+ vi.mocked(scanModels).mockResolvedValue([m('diffusion_models','WAN22/high.safetensors'),m('diffusion_models','WAN22/low.safetensors'),m('loras','one.safetensors'),m('loras','two.safetensors'),m('text_encoders','umt5_xxl_fp8.safetensors'),m('vae','wan_2.1_vae.safetensors')]);
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...evidence,allowlist:{...evidence.allowlist,nodes:[...evidence.allowlist.nodes,'UNETLoader'],diffusionModels:['WAN22/high.safetensors','WAN22/low.safetensors'],loras:['one.safetensors','two.safetensors'],textEncoders:['umt5_xxl_fp8.safetensors'],vaes:['wan_2.1_vae.safetensors'],clipTypes:['wan']}});
+ const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
+ const view=render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ await waitFor(()=>expect(document.querySelector<HTMLSelectElement>('[data-model-picker]')?.value).toBe('WAN22/high.safetensors'));
+ fireEvent.click(document.querySelector('[data-open-lora-sets]')!);
+ const dialog=await screen.findByRole('dialog',{name:'Selected LoRAs and sets'});
+ expect(dialog.querySelectorAll('[data-lora-slot]')).toHaveLength(3);
+ expect(dialog.querySelector('[data-lora-slot="all"] [data-lora-row="one.safetensors"]')).toBeTruthy();
+ fireEvent.change(within(dialog).getByRole('combobox',{name:'one.safetensors: assign to model'}),{target:{value:'high'}});
+ await waitFor(()=>expect(dialog.querySelector('[data-lora-slot="high"] [data-lora-row="one.safetensors"]')).toBeTruthy());
+ expect(dialog.querySelector('[data-lora-slot="all"] [data-lora-row="two.safetensors"]')).toBeTruthy();
+ fireEvent.keyDown(dialog,{key:'Escape'});
+ view.rerender(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
+ const shown=()=>JSON.parse(view.container.querySelector('[data-plan-intent]')!.textContent!);
+ await waitFor(()=>expect(shown().loras).toEqual([{name:'one.safetensors',strength:0.8,target:'high'},{name:'two.safetensors',strength:0.5}]));
+});
+
 test('Wan LOW metadata errors remain visible dependencies of the selected HIGH model',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"i2v"');
  const file={category:'diffusion_models',name:'wan_high.gguf',path:'/m/wan_high.gguf',size:1,info:null,family:'wan'};
