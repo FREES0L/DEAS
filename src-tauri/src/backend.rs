@@ -845,11 +845,18 @@ impl Lifecycle {
                         expected.name, expected.uuid
                     )
                 })?;
-            if actual.compute_capability != expected.compute_capability
-                || actual.driver_version != expected.driver_version
+            let cuda = approved
+                .plan
+                .torch
+                .as_ref()
+                .and_then(|torch| torch.cuda.as_deref());
+            if let Some(notice) =
+                crate::install::torch_profile::start_hardware_gate(expected, cuda, &actual)?
             {
-                return Err(
-                    "NVIDIA hardware/driver changed; use Backend → Re-run installation".into(),
+                // A driver update is worth a log line, not a rebuilt environment.
+                crate::logs::push(
+                    crate::logs::Source::Deas,
+                    &format!("WARN backend.gpu: {notice}"),
                 );
             }
         }

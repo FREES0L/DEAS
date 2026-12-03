@@ -136,6 +136,7 @@
   "setup.gpu.stopFirst": "GPUを変更するには、先にバックエンドを停止してください。",
   "setup.gpu.changed": "GPUの選択を適用しました。",
   "setup.gpu.searchHint": "インストール済みの NVIDIA 環境が 2 枚以上の NVIDIA GPU を認識している場合のみ表示されます。",
+  "setup.gpu.driverUpdated": "インストール以降に NVIDIA ドライバーが変更されました（{recorded} → {live}）。インストール済みの PyTorch プロファイルはドライバーの最低要件をまたの充たしているため、再インストールは不要です。",
   "setup.advanced": "詳細オプション",
   "setup.tab.installed": "インストール済み",
   "installer.chain.uv": "uv",

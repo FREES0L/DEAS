@@ -9,6 +9,13 @@ use std::{
 /// Persisted GPU identity in plan/install manifests. The five-field shape is stable so
 /// environments created by newer builds stay openable by older ones and vice versa; the
 /// owned-manifest round-trip check compares this exact shape.
+///
+/// It records the hardware the installed packages were provisioned against, not the live
+/// system. Backend start verifies against it with [`start_hardware_gate`]: the same physical
+/// card (UUID, also used as `CUDA_VISIBLE_DEVICES`) and the same compute capability must still
+/// be visible, and the live driver must still satisfy the installed CUDA profile's floor. A
+/// plain driver update therefore never invalidates an environment; only the install/update
+/// paths (`provision`, `refreshed_hardware`) rewrite this record.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hardware {
@@ -103,12 +110,7 @@ pub fn select(h: &Hardware) -> Result<Torch, String> {
         .compute_capability
         .parse()
         .map_err(|_| "NVIDIA_GPU: invalid compute capability; update nvidia-smi and re-plan")?;
-    let driver: Vec<u32> = h
-        .driver_version
-        .split('.')
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .map_err(|_| "NVIDIA_DRIVER: invalid driver version; update driver and re-plan")?;
+    let driver = driver_parts(&h.driver_version)?;
     let legacy = name.contains("GTX 10")
         || name.contains("PASCAL")
         || name.contains("LEGACY")
@@ -117,7 +119,11 @@ pub fn select(h: &Hardware) -> Result<Torch, String> {
         if !(6.0..6.2).contains(&cc) {
             return Err("NVIDIA_GPU: legacy name/capability mismatch; no CPU fallback".into());
         }
-        if driver.as_slice() < [525, 60, 13].as_slice() {
+        if driver
+            < driver_floor(Some("12.1"))
+                .unwrap_or(&[525, 60, 13])
+                .to_vec()
+        {
             return Err(
                 "NVIDIA_DRIVER: CUDA 12.1 requires Linux driver >=525.60.13; update and re-plan"
                     .into(),
@@ -128,7 +134,7 @@ pub fn select(h: &Hardware) -> Result<Torch, String> {
     if !(7.5..13.0).contains(&cc) {
         return Err("NVIDIA_GPU: supported baseline requires Pascal 6.0/6.1 or compute capability 7.5–12.x; no CPU fallback".into());
     }
-    if driver.first().copied().unwrap_or(0) < 580 {
+    if driver < driver_floor(Some("13.0")).unwrap_or(&[580]).to_vec() {
         return Err(
             "NVIDIA_DRIVER: CUDA 13.0 requires Linux driver >=580; update and re-plan".into(),
         );
@@ -141,6 +147,98 @@ pub fn select(h: &Hardware) -> Result<Torch, String> {
         Some("13.0"),
     ))
 }
+/// Dotted driver/toolkit version as number components. An unparsable version is a gate
+/// failure, never a silent pass; the driver string comes from `nvidia-smi`, not the frontend.
+pub fn driver_parts(version: &str) -> Result<Vec<u32>, String> {
+    version
+        .split('.')
+        .map(|part| {
+            part.parse().map_err(|_| {
+                format!(
+                    "NVIDIA_DRIVER: invalid driver version {version}; update driver and re-plan"
+                )
+            })
+        })
+        .collect()
+}
+/// Minimum NVIDIA driver branch for a CUDA major version: CUDA release notes Table 2
+/// ("CUDA Toolkit and Minimum Required Driver Version for CUDA Minor Version Compatibility"):
+/// 13.x >= 580, 12.x >= 525, 11.x >= 450. `12.1` carries the stricter floor of the Pascal
+/// cu121 pin that `select` installs, so the planning gate and the start gate never disagree.
+/// `None` (a CPU profile, or a CUDA major this build does not know) has no NVIDIA floor.
+pub fn driver_floor(cuda: Option<&str>) -> Option<&'static [u32]> {
+    const FLOORS: &[(&str, &[u32])] = &[
+        ("12.1", &[525, 60, 13]),
+        ("12.", &[525]),
+        ("13.", &[580]),
+        ("11.", &[450]),
+    ];
+    cuda.and_then(|cuda| {
+        FLOORS
+            .iter()
+            .find(|(major, _)| cuda.starts_with(major))
+            .map(|(_, floor)| *floor)
+    })
+}
+/// Does a live driver still satisfy the CUDA profile that is already installed in an
+/// environment? This is deliberately not `select`: `select` answers what this build would
+/// install now, the floor answers whether the wheels already on disk still run.
+pub fn check_driver_floor(cuda: Option<&str>, driver: &str) -> Result<(), String> {
+    let Some(floor) = driver_floor(cuda) else {
+        return Ok(());
+    };
+    let actual = driver_parts(driver)?;
+    if actual < floor.to_vec() {
+        return Err(format!(
+            "NVIDIA_DRIVER: driver {} is below the minimum {} for the installed CUDA {} PyTorch profile; update the NVIDIA driver (and reboot after a driver update) or re-plan the backend",
+            driver,
+            floor
+                .iter()
+                .map(|part| part.to_string())
+                .collect::<Vec<_>>()
+                .join("."),
+            cuda.unwrap_or("unknown"),
+        ));
+    }
+    Ok(())
+}
+/// The backend-start hardware gate for an existing environment. The planned card is already
+/// matched by UUID by the caller; here the compute capability must be unchanged (another
+/// capability may not run the installed PyTorch profile, so a new plan is required) and the
+/// live driver must still meet that profile's floor. `Ok(Some(notice))` means the start
+/// continues after a driver-only change and the caller logs the notice.
+pub fn start_hardware_gate(
+    recorded: &Hardware,
+    installed_cuda: Option<&str>,
+    actual: &Gpu,
+) -> Result<Option<String>, String> {
+    if actual.compute_capability != recorded.compute_capability {
+        return Err(format!(
+            "NVIDIA_GPU: compute capability changed ({} -> {}) on {}; the installed PyTorch profile may not support it — use Backend → Update environment, or create a new installation plan",
+            recorded.compute_capability, actual.compute_capability, actual.uuid
+        ));
+    }
+    check_driver_floor(installed_cuda, &actual.driver_version).map_err(|error| {
+        format!(
+            "{error} (driver {} recorded at install)",
+            recorded.driver_version
+        )
+    })?;
+    if actual.driver_version == recorded.driver_version {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "NVIDIA driver {} -> {} on {} ({}); the installed PyTorch profile {} is unchanged and still meets its driver floor",
+        recorded.driver_version,
+        actual.driver_version,
+        actual.name,
+        actual.uuid,
+        installed_cuda
+            .map(|cuda| format!("CUDA {cuda}"))
+            .unwrap_or_else(|| "CPU".into()),
+    )))
+}
+
 fn version(spec: &str) -> Vec<u32> {
     let number = spec.split_once("==").map_or("", |(_, v)| v);
     number.split('.').map(|p| p.parse().unwrap_or(0)).collect()
@@ -390,6 +488,135 @@ mod tests {
         assert!(parse("").is_err());
         assert!(parse("GPU-a, A, 615.1, 12.0, 8192\nGPU-b, B, 615.1, 12.0, 8192").is_err());
         assert!(parse("GPU-a, A, 615.1, 12.0, not-a-number").is_err());
+    }
+    /// The planning gate and the start gate must agree about which driver can run which CUDA.
+    #[test]
+    fn driver_floors_match_the_profile_gates() {
+        assert_eq!(driver_floor(Some("13.0")), Some(&[580][..]));
+        assert_eq!(driver_floor(Some("13.2")), Some(&[580][..]));
+        assert_eq!(driver_floor(Some("12.8")), Some(&[525][..]));
+        assert_eq!(driver_floor(Some("12.1")), Some(&[525, 60, 13][..]));
+        assert_eq!(driver_floor(Some("11.8")), Some(&[450][..]));
+        assert_eq!(driver_floor(None), None);
+        assert_eq!(driver_floor(Some("10.0")), None);
+        for (driver, passes) in [
+            ("580", true),
+            ("579.99", false),
+            ("620.85.02", true),
+            ("570.172.08", false),
+            ("unparsable", false),
+        ] {
+            assert_eq!(
+                select(&fixture("NVIDIA GeForce RTX 4070", driver, "8.9").hardware()).is_ok(),
+                passes,
+                "{driver}"
+            );
+            assert_eq!(
+                check_driver_floor(Some("13.0"), driver).is_ok(),
+                passes,
+                "{driver}"
+            );
+        }
+        for (driver, passes) in [("525.60.13", true), ("525.60.12", false)] {
+            assert_eq!(
+                select(&fixture("GTX 1080", driver, "6.1").hardware()).is_ok(),
+                passes,
+                "{driver}"
+            );
+            assert_eq!(
+                check_driver_floor(Some("12.1"), driver).is_ok(),
+                passes,
+                "{driver}"
+            );
+        }
+        // A CPU profile has no NVIDIA floor; a broken driver string never passes.
+        assert!(check_driver_floor(None, "470.0").is_ok());
+        assert!(driver_parts("").is_err());
+    }
+    #[test]
+    fn start_gate_accepts_a_driver_change_on_the_same_card() {
+        let recorded = fixture("NVIDIA GeForce RTX 5090", "620.85.02", "12.0").hardware();
+        let notice = start_hardware_gate(
+            &recorded,
+            Some("13.0"),
+            &fixture("NVIDIA GeForce RTX 5090", "625.10.01", "12.0"),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(notice.contains("620.85.02 -> 625.10.01"), "{notice}");
+        assert!(notice.contains("CUDA 13.0"), "{notice}");
+        // Unchanged identity: no notice, no log line.
+        assert_eq!(
+            start_hardware_gate(
+                &recorded,
+                Some("13.0"),
+                &fixture("NVIDIA GeForce RTX 5090", "620.85.02", "12.0"),
+            )
+            .unwrap(),
+            None
+        );
+        // A rollback that still meets the installed profile's floor starts as well.
+        assert!(start_hardware_gate(
+            &recorded,
+            Some("13.0"),
+            &fixture("NVIDIA GeForce RTX 5090", "580.65", "12.0"),
+        )
+        .unwrap()
+        .is_some());
+    }
+    #[test]
+    fn start_gate_refuses_another_capability_or_a_driver_below_the_floor() {
+        let recorded = fixture("NVIDIA GeForce RTX 4070", "620.85.02", "8.9").hardware();
+        let capability = start_hardware_gate(
+            &recorded,
+            Some("13.0"),
+            &fixture("NVIDIA GeForce RTX 4070", "620.85.02", "12.0"),
+        )
+        .unwrap_err();
+        assert!(
+            capability.contains("compute capability changed (8.9 -> 12.0)"),
+            "{capability}"
+        );
+        // The refusal must not push the user into the destructive reinstall any more.
+        assert!(!capability.contains("Re-run installation"), "{capability}");
+        let old_driver = start_hardware_gate(
+            &recorded,
+            Some("13.0"),
+            &fixture("NVIDIA GeForce RTX 4070", "570.172.08", "8.9"),
+        )
+        .unwrap_err();
+        assert!(old_driver.contains("below the minimum 580"), "{old_driver}");
+        assert!(
+            old_driver.contains("driver 620.85.02 recorded at install"),
+            "{old_driver}"
+        );
+        // An unparsable live driver is a refusal, never a silent pass.
+        assert!(start_hardware_gate(
+            &recorded,
+            Some("13.0"),
+            &fixture("NVIDIA GeForce RTX 4070", "n/a", "8.9"),
+        )
+        .is_err());
+    }
+    #[test]
+    #[ignore = "Read-only live NVIDIA gate against the host driver; no installation"]
+    fn live_host_driver_passes_the_gate_with_a_stale_record() {
+        let live = probe().unwrap();
+        let stale = Hardware {
+            driver_version: "580.65".into(),
+            ..live.clone().hardware()
+        };
+        let cuda = select(&live.hardware()).unwrap().cuda.unwrap_or_default();
+        let notice = start_hardware_gate(&stale, Some(&cuda), &live)
+            .unwrap()
+            .unwrap();
+        println!("live {cuda} gate: {notice}");
+        // Synthetic floor check with the live card's capability.
+        let below = Gpu {
+            driver_version: "470.0".into(),
+            ..live.clone()
+        };
+        assert!(start_hardware_gate(&stale, Some(&cuda), &below).is_err());
     }
     fn gpu(uuid: &str, name: &str, driver: &str, cc: &str) -> Gpu {
         Gpu {

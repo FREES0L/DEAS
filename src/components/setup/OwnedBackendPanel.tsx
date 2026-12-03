@@ -135,12 +135,19 @@ export function OwnedBackendPanel({installSucceeded,onConnectExisting,onStatusCh
  // The selector only exists when the installed card is visible among at least two GPUs.
  const plannedGpu=gpus?.planned??null;
  const gpuChoice=plannedGpu&&gpus&&gpus.gpus.length>=2&&gpus.gpus.some(g=>g.uuid===plannedGpu.uuid)?{planned:plannedGpu,gpus:gpus.gpus}:null;
+ // Read-only: the plan records the driver the packages were installed against; a later driver
+ // update is expected and needs no reinstall (the native start gate checks the CUDA floor).
+ const liveGpu=plannedGpu?gpus?.gpus.find(g=>g.uuid===plannedGpu.uuid)??null:null;
+ const driverChange=plannedGpu&&liveGpu&&liveGpu.driverVersion!==plannedGpu.driverVersion
+  ?{recorded:plannedGpu.driverVersion,live:liveGpu.driverVersion}
+  :null;
  return <section className="aio-detail" aria-label={t('setup.backendLifecycle.title')}>
   <h3>{t('setup.backendLifecycle.title')}</h3>
   <p className="aio-help">{t(native?'setup.backendLifecycle.help':'setup.backendLifecycle.browser')}</p>
   <p role={status?'status':undefined}>{t(status?`setup.backendLifecycle.${status.state}`:'setup.backendLifecycle.unknown')}</p>
   <p className="aio-help">{t('setup.backendLifecycle.notReady')}</p>
   {status?.endpoint&&<p>{t('setup.backendLifecycle.endpoint')}: <code>{status.endpoint}</code></p>}
+  {driverChange&&<p className="aio-help" data-gpu-driver-changed>{t('setup.gpu.driverUpdated',driverChange)}</p>}
   {gpuChoice&&<div className="aio-gpu">
    <h4>{t('setup.gpu.title')}</h4>
    <p className="aio-help">{t(active?'setup.gpu.stopFirst':'setup.gpu.help')}</p>

@@ -1,5 +1,9 @@
 # News
 
+## 0.3.77
+
+- **A graphics-driver update no longer breaks the backend.** After an NVIDIA driver update, DEAS refused to start the backend with *NVIDIA hardware/driver changed — Re-run installation*, which implied rebuilding the whole environment. It now checks what actually decides compatibility: the same graphics card, the same compute capability, and a driver that still meets the minimum for the PyTorch version already installed. Normal driver updates simply start again — Backend and Logs note the change, and nothing is reinstalled. (If `nvidia-smi` itself reports a driver/kernel mismatch after an update, reboot the machine first; DEAS still refuses in that case on purpose.)
+
 ## 0.3.76
 
 - **Huge LoRA libraries no longer block the backend.** A user with ~4,880 LoRAs could not start DEAS at all: the backend's node list grew past DEAS's 16 MiB response limit and startup failed with *object_info exceeded response size limit*. That list now gets its own 128 MiB limit; every other backend answer keeps the 16 MiB bound. This is also the suspected cause of the two "backend start times out at 120 s" reports — if that was you, update and try again.

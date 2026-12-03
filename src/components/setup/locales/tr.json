@@ -136,6 +136,7 @@
   "setup.gpu.stopFirst": "GPU'yu değiştirmek için backend'i durdurun.",
   "setup.gpu.changed": "GPU seçimi uygulandı.",
   "setup.gpu.searchHint": "Yalnızca kurulu bir NVIDIA ortamı iki veya daha fazla NVIDIA GPU gördüğünde gösterilir.",
+  "setup.gpu.driverUpdated": "NVIDIA sürücü kurulumdan bu yana değişti ({recorded} → {live}). Kurulu PyTorch profili sürücü alt sınırını karőlamaya devam ediyor; yeniden kurulum gerekmez.",
   "setup.advanced": "Gelişmiş seçenekler",
   "setup.tab.installed": "Kuruldu",
   "installer.chain.uv": "uv",

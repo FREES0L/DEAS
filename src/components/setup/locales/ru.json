@@ -136,6 +136,7 @@
   "setup.gpu.stopFirst": "Остановите бэкенд, чтобы сменить его GPU.",
   "setup.gpu.changed": "Выбор GPU применён.",
   "setup.gpu.searchHint": "Показывается, только если установленная среда NVIDIA видит две или более видеокарты NVIDIA.",
+  "setup.gpu.driverUpdated": "Драйвер NVIDIA изменился с момента установки ({recorded} → {live}). Установленный профиль PyTorch по-прежнему соответствует минимальной версии драйвера; переустановка не требуется.",
   "setup.advanced": "Расширенные опции",
   "setup.tab.installed": "Установленные",
   "installer.chain.uv": "uv",

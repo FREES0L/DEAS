@@ -136,6 +136,7 @@
   "setup.gpu.stopFirst": "Arrêtez le backend pour changer son GPU.",
   "setup.gpu.changed": "Sélection du GPU appliquée.",
   "setup.gpu.searchHint": "Affiché uniquement lorsqu’un environnement NVIDIA installé voit au moins deux GPU NVIDIA.",
+  "setup.gpu.driverUpdated": "Le pilote NVIDIA a changé depuis l’installation ({recorded} → {live}). Le profil PyTorch installé respecte toujours la version minimale du pilote ; aucune réinstallation n’est nécessaire.",
   "setup.advanced": "Options avancées",
   "setup.tab.installed": "Installé",
   "installer.chain.uv": "uv",

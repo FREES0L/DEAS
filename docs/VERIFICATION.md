@@ -6638,3 +6638,54 @@ models folder"]}` and `GET /v1/models?q=deas-refresh-probe` returned the file wi
 refresh door **does** name its roots; the file is simply known-but-unusable, and the pickers keep only
 entries with a `component`, so it disappears without a trace. Probes deleted, index back to 217 models.
 Diagnosis and next step in [#68](https://github.com/darksidewalker/DEAS/issues/68).
+
+## 0.3.77 — the driver-change start gate (Linux, live probe)
+
+Rule change under test: backend start no longer refuses an owned environment because the recorded
+NVIDIA driver string differs from the live one. `install_torch.rs::start_hardware_gate` now requires the
+recorded card's UUID (unchanged, also the `CUDA_VISIBLE_DEVICES` pin) plus an unchanged **compute
+capability**, and the live driver to be at or above the floor of the CUDA profile **that is installed**
+(`driver_floor`: 13.x >= 580, 12.x >= 525, 11.x >= 450; the Pascal cu121 pin keeps the stricter
+525.60.13, from CUDA's minor-version-compatibility table). A driver-only change logs one line and starts;
+nothing in `deas-plan.json` / `deas-install.json` is rewritten at start.
+
+- Unit gate: `cargo test --lib -- --test-threads=1 torch_profile` -> **12 passed / 2 ignored**, including
+  the new `driver_floors_match_the_profile_gates` (planning `select` and the start floor never disagree,
+  including the cu121 and cu130 boundary pairs `525.60.13`/`525.60.12` and `580`/`579.99`),
+  `start_gate_accepts_a_driver_change_on_the_same_card` (upgrade **and** rollback above the floor, and the
+  exact-log-line shape) and `start_gate_refuses_another_capability_or_a_driver_below_the_floor`
+  (capability wording, no "Re-run installation" text, an unparsable driver refuses rather than passes).
+- Live probe against the real host GPU, no installation and no GPU work:
+  `cargo test --lib -- --test-threads=1 --ignored --nocapture torch_profile::tests::live_host_driver_passes_the_gate_with_a_stale_record`
+  printed `live 13.0 gate: NVIDIA driver 580.65 -> 620.85.02 on NVIDIA GeForce RTX 5090
+  (GPU-<uuid redacted>); the installed PyTorch profile CUDA 13.0 is unchanged and still meets its driver floor`
+  — a deliberately stale record passes the gate against this host's **real** `nvidia-smi` answer, and the
+  same live card with a synthetic 470.0 driver is refused.
+- Context probe on this host: `deas-plan.json` records `driverVersion 620.85.02`, `computeCapability 12.0`,
+  `GPU-<uuid redacted>`, and `nvidia-smi --query-gpu=uuid,name,driver_version,compute_cap,memory.total` answers
+  the same UUID, driver and capability with `torch cuda 13.0 / torch==2.14.1` pinned — so this host is not
+  itself in the failing state; the failing shape was reproduced synthetically, not by downgrading anything.
+- Frontend: `OwnedBackendPanel.test.tsx` -> **44 passed** (the two new checks green alone too): a
+  planned/live driver mismatch renders `data-gpu-driver-changed` naming both versions and **no** reinstall
+  action, a match renders nothing, and the notice issues no extra IPC. `npm run typecheck` clean;
+  `npm run test:core` **300 / 300** (covers `setup.gpu.driverUpdated` parity across all seven locale
+  dictionaries and the JSX key audit). Full `npm run test:ui` **2 625 passed / 2 failed** — the two are the
+  documented H3 continuity `IPC fixture` timeouts (10 025 ms / 10 144 ms) and pass alone:
+  `Workbench.h3Continuity.ref2v.test.tsx` + `Workbench.h3Continuity.v2v.test.tsx` -> **9 passed**.
+- Native suite: serial `cargo test --lib -- --test-threads=1` in a private `TMPDIR` (`~/dea-safe-tmp`) ->
+  **2 134 passed / 2 failed / 85 ignored** in all three full runs (~330 s each). The 2 are the documented
+  load-timing shutdown
+  fixtures `backend::tests::no_console_python_shutdown_pipe_wakes_asyncio_and_runs_finally` and
+  `…stop_allows_python_finally_and_drains_shutdown_output_before_restarting` ("bootstrap did not stop",
+  3 s fixture waits). Adjudicated, not assumed: on this tree `cargo test --lib -- --test-threads=1
+  backend::tests` is **37 passed / 0 failed** in 15.88 s, and the same module run in a temporary `HEAD`
+  worktree (base tree, before the change) is **37 passed / 0 failed** in 15.86 s — identical, while the
+  loaded runs of both trees exceeded the wall-clock deadline (a local inference engine held ~50 GB RSS at
+  250 % CPU during those suites). Neither fixture touches `Lifecycle::start` or the hardware gate.
+- `cargo clippy --all-targets -- -D warnings` -> clean (exit 0). `rustfmt --check` clean for the two changed
+  Rust files; `git diff --check` clean.
+
+**Not measured:** a full Backend → Start click-through on an environment whose NVIDIA driver really changed,
+on Linux or Windows. The gate, the floor table, the log line and the read-only Backend notice are verified
+with fixtures plus the live probe; the real driver-update acceptance stays open in
+[PLAN B-04](PLAN.md#b-04--selective-backend-updates).

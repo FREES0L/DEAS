@@ -208,6 +208,24 @@ describe('owned backend lifecycle — mock IPC fixtures, not real ComfyUI/GPU ve
   await act(async()=>{});
   expect(screen.queryByRole('combobox',{name:'GPU'})).toBeNull();
  });
+ it('names a driver update since installation as a read-only notice',async()=>{
+  const live={...GPU_A,driverVersion:'625.10.01'};
+  vi.mocked(invoke).mockImplementation(async command=>command==='native_backend_gpus'?{planned:GPU_A,gpus:[live]}:fixture('stopped'));
+  mount(true);
+  await screen.findByText('The NVIDIA driver changed since installation (615.71.09 → 625.10.01). The installed PyTorch profile still meets its driver minimum, so no reinstall is needed.');
+  // Read-only: the notice never turns into an install/reinstall action or a GPU selector.
+  expect(document.querySelector('[data-gpu-driver-changed]')).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Re-run installation'})).toBeNull();
+  expect(screen.queryByRole('combobox',{name:'GPU'})).toBeNull();
+  expect(vi.mocked(invoke).mock.calls.map(([command])=>command)).toEqual(['native_backend_gpus']);
+ });
+ it('stays silent while the live driver matches the recorded one',async()=>{
+  vi.mocked(invoke).mockImplementation(async command=>command==='native_backend_gpus'?{planned:GPU_A,gpus:[GPU_A]}:fixture('stopped'));
+  mount(true);
+  await waitFor(()=>expect(invoke).toHaveBeenCalledExactlyOnceWith('native_backend_gpus'));
+  await act(async()=>{});
+  expect(document.querySelector('[data-gpu-driver-changed]')).toBeNull();
+ });
 });
 
 async function installFixture(result:'succeeded'|'failed',updateCheck?:()=>unknown) {
