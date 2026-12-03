@@ -271,6 +271,20 @@ fn parse_snapshot(
 
 // Bounds apply even to chunked responses with no Content-Length.
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+/// `/object_info` alone gets a larger bound: LoRA and checkpoint names repeat across every loader
+/// class, so a big personal library outgrows the shared 16 MiB wall by itself. A reporter with
+/// ~4,880 LoRAs could not start the owned backend at all (the same failure underlies the "backend
+/// start times out at 120 s" reports in issues #71/#73). 128 MiB is that request's answer, exactly
+/// as the reporter asked; every other endpoint keeps the 16 MiB bound.
+const MAX_OBJECT_INFO_BYTES: usize = 128 * 1024 * 1024;
+
+fn response_limit(endpoint: &str) -> usize {
+    if endpoint == "object_info" || endpoint.starts_with("object_info/") {
+        MAX_OBJECT_INFO_BYTES
+    } else {
+        MAX_RESPONSE_BYTES
+    }
+}
 const LOCAL_DISCOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
 const DEFAULT_DISCOVERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -364,19 +378,20 @@ async fn get_json(
             "BACKEND_HTTP_ERROR: {endpoint} returned HTTP {status}"
         ));
     }
+    let limit = response_limit(endpoint);
     if response
         .content_length()
-        .is_some_and(|length| length > MAX_RESPONSE_BYTES as u64)
+        .is_some_and(|length| length > limit as u64)
     {
         return Err(format!(
-            "{endpoint} exceeded response size limit ({MAX_RESPONSE_BYTES} bytes)"
+            "{endpoint} exceeded response size limit ({limit} bytes)"
         ));
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
-        if chunk.len() > MAX_RESPONSE_BYTES - body.len() {
+        if chunk.len() > limit - body.len() {
             return Err(format!(
-                "{endpoint} exceeded response size limit ({MAX_RESPONSE_BYTES} bytes)"
+                "{endpoint} exceeded response size limit ({limit} bytes)"
             ));
         }
         body.extend_from_slice(&chunk);
@@ -655,6 +670,85 @@ mod tests {
         );
     }
 
+    #[test]
+    fn object_info_is_the_only_endpoint_with_the_larger_response_bound() {
+        assert_eq!(
+            super::response_limit("object_info"),
+            super::MAX_OBJECT_INFO_BYTES
+        );
+        assert_eq!(
+            super::response_limit("object_info/VAELoader"),
+            super::MAX_OBJECT_INFO_BYTES
+        );
+        assert_eq!(
+            super::response_limit("system_stats"),
+            super::MAX_RESPONSE_BYTES
+        );
+        assert_eq!(super::MAX_OBJECT_INFO_BYTES, 128 * 1024 * 1024);
+    }
+
+    #[tokio::test]
+    async fn an_object_info_answer_above_the_shared_bound_is_accepted() {
+        // The 0.3.76 report: a ~4,880-LoRA library pushes /object_info past 16 MiB and the
+        // backend could not start at all. The same answer must now parse cleanly.
+        let body = format!(
+            r#"{{"KSampler":{{"pad":"{}"}}}}"#,
+            "x".repeat(super::MAX_RESPONSE_BYTES)
+        );
+        let (url, server) = serve(vec![("200 OK", body)]).await;
+        let base = super::validate_base_url(&url).unwrap();
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .no_proxy()
+            .build()
+            .unwrap();
+        let nodes = super::get_json(&client, &base, "object_info", false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(nodes["KSampler"]["pad"].is_string());
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_endpoint_above_the_shared_bound_is_rejected_declared_or_chunked() {
+        let size = super::MAX_RESPONSE_BYTES + 1;
+        for response in [
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n"),
+            format!(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{size:x}\r\n{}\r\n0\r\n\r\n",
+                " ".repeat(size)
+            ),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/", listener.local_addr().unwrap());
+            let task = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let mut buffer = [0; 1024];
+                    let n = socket.read(&mut buffer).await.unwrap();
+                    assert!(n > 0);
+                    request.extend_from_slice(&buffer[..n]);
+                }
+                // The client is permitted to drop the connection on an oversized response.
+                let _ = socket.write_all(response.as_bytes()).await;
+                String::from_utf8(request).unwrap()
+            });
+            let base = super::validate_base_url(&url).unwrap();
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .no_proxy()
+                .build()
+                .unwrap();
+            assert!(super::get_json(&client, &base, "system_stats", false)
+                .await
+                .unwrap_err()
+                .contains("response size limit"));
+            task.await.unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn an_ordinary_caller_does_not_seed_the_handoff_and_age_or_forget_clears_it() {
         let (url, server) = serve(vec![
@@ -771,7 +865,22 @@ mod tests {
 
     #[tokio::test]
     async fn inspection_caps_response_size() {
-        let (url, server) = serve(vec![("200 OK", " ".repeat(16 * 1024 * 1024 + 1))]).await;
+        // `/object_info` carries the 128 MiB bound (0.3.76); a declared Content-Length past
+        // it is rejected before the body is read, so the wall stays cheap to prove.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            super::MAX_OBJECT_INFO_BYTES + 1
+        );
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            let count = stream.read(&mut request).await.unwrap();
+            assert!(count > 0);
+            // The client drops an oversized response without reading the body.
+            let _ = stream.write_all(response.as_bytes()).await;
+        });
         assert!(super::inspect_backend(url)
             .await
             .unwrap_err()
@@ -794,7 +903,8 @@ mod tests {
                 .await
                 .unwrap();
             let data = vec![b' '; 1024 * 1024];
-            for _ in 0..17 {
+            // Past the 128 MiB `/object_info` bound; the client stops reading at the wall.
+            for _ in 0..129 {
                 if stream.write_all(b"100000\r\n").await.is_err() {
                     break;
                 }

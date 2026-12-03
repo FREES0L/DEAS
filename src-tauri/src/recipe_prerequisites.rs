@@ -1612,22 +1612,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bounds_declared_and_chunked_response_bytes() {
-        let size = crate::MAX_RESPONSE_BYTES + 1;
+    async fn bounds_declared_object_info_response_bytes() {
+        // `/object_info` alone carries the 128 MiB bound (0.3.76, large LoRA libraries); a
+        // declared Content-Length past it is rejected before the body is read, so the wall
+        // is cheap to prove. The shared 16 MiB bound for every other endpoint - declared
+        // and chunked - is pinned in the lib tests.
+        let size = crate::MAX_OBJECT_INFO_BYTES + 1;
         let declared =
             format!("HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n");
-        let chunked = format!(
-            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{size:x}\r\n{}\r\n0\r\n\r\n",
-            " ".repeat(size)
-        );
-        for response in [declared, chunked] {
-            let (base, request) = fixture_response(response, Duration::ZERO).await;
-            assert!(recipe_prerequisites(base, None)
-                .await
-                .unwrap_err()
-                .contains("response size limit"));
-            request.await.unwrap();
-        }
+        let (base, request) = fixture_response(declared, Duration::ZERO).await;
+        assert!(recipe_prerequisites(base, None)
+            .await
+            .unwrap_err()
+            .contains("response size limit"));
+        request.await.unwrap();
     }
 
     #[test]

@@ -1,5 +1,9 @@
 # News
 
+## 0.3.76
+
+- **Huge LoRA libraries no longer block the backend.** A user with ~4,880 LoRAs could not start DEAS at all: the backend's node list grew past DEAS's 16 MiB response limit and startup failed with *object_info exceeded response size limit*. That list now gets its own 128 MiB limit; every other backend answer keeps the 16 MiB bound. This is also the suspected cause of the two "backend start times out at 120 s" reports — if that was you, update and try again.
+
 ## 0.3.75
 
 - **Auto Refine works again on a full queue.** After about 20 runs the Workbench queue was full of finished history, and Auto Refine refused everything with "only 0 are free" until you restarted DEAS. Finished history now makes room exactly like a normal Run does — Auto Refine keeps only its own passes and the picture it refines. Generation + refine/upscale + Auto Refine stack without limits; only a single series with more than 19 targets/masks still has to shrink.
