@@ -4,6 +4,51 @@ use super::*;
 const WORKBENCH_LIMIT: usize = 20;
 pub(super) const MAX_ADMISSION_EPOCH: u64 = (1_u64 << 53) - 1;
 
+/// Pick the queue row a full Workbench should evict to admit one more job. A plain Run
+/// takes the oldest terminal row. An Auto Refine chain does the same for foreign rows so
+/// a full 20-entry queue can no longer lock the feature out ([issue #77]); its own
+/// submitted passes and the source row stay protected, and terminal SAM intermediates
+/// remain first in line either way.
+pub(super) fn evict_index(session: &Session, auto_refine: bool) -> Option<usize> {
+    let candidate = |job: &Job, prefer_sam: bool| -> bool {
+        if !job.terminal() {
+            return false;
+        }
+        if !auto_refine {
+            return true;
+        }
+        let sam = job.plan.intent["recipeId"] == "sam3-mask";
+        if sam {
+            return true;
+        }
+        if prefer_sam {
+            return false;
+        }
+        !(session
+            .auto_refine_passes
+            .iter()
+            .any(|pass| pass == &job.id)
+            || session.auto_refine_source.as_deref() == Some(job.id.as_str()))
+    };
+    for prefer_sam in [true, false] {
+        if !auto_refine && prefer_sam {
+            continue;
+        }
+        for (index, entry) in session.workbench.iter().enumerate() {
+            if entry
+                .lock()
+                .ok()?
+                .job
+                .as_ref()
+                .is_some_and(|job| candidate(job, prefer_sam))
+            {
+                return Some(index);
+            }
+        }
+    }
+    None
+}
+
 // Fixed categories keep the shared limiter bounded without hiding a different failure.
 static WORKBENCH_FAILURE_LAST: Mutex<std::collections::BTreeMap<&'static str, std::time::Instant>> =
     Mutex::new(std::collections::BTreeMap::new());
@@ -293,17 +338,7 @@ impl Jobs {
                 return Err("An exclusive diagnostic operation is in flight or unknown".into());
             }
             if session.workbench.len() == WORKBENCH_LIMIT {
-                let mut evict = None;
-                for (index, entry) in session.workbench.iter().enumerate() {
-                    if entry.lock()?.job.as_ref().is_some_and(|job| {
-                        job.terminal()
-                            && (!auto_refine || job.plan.intent["recipeId"] == "sam3-mask")
-                    }) {
-                        evict = Some(index);
-                        break;
-                    }
-                }
-                let index = evict.ok_or(
+                let index = evict_index(&session, auto_refine).ok_or(
                     "Workbench queue capacity reached; active and unknown jobs are retained",
                 )?;
                 session.workbench.remove(index);
@@ -338,19 +373,38 @@ impl Jobs {
         .map_err(|_| "Workbench Run task failed")?
     }
 
-    /// Auto Refine retains every non-SAM pass permanently in the queue; check the whole run fits
-    /// before the first upload, with SAM intermediates counted as evictable.
+    /// Record a job submitted by the in-flight Auto Refine chain so the eviction path
+    /// protects it (and only it) among the chain's rows.
+    pub(super) fn refine_note(&self, id: &str) -> Result<(), String> {
+        let mut session = self.lock()?;
+        if session.auto_refine && !session.auto_refine_passes.iter().any(|pass| pass == id) {
+            session.auto_refine_passes.push(id.to_owned());
+        }
+        Ok(())
+    }
+
+    /// Auto Refine keeps the source row and every submitted non-SAM pass of the current
+    /// chain, but foreign terminal history is evictable exactly like a plain Run, so a
+    /// full Workbench queue cannot lock the feature out ([issue #77]). Non-terminal rows
+    /// and terminal SAM intermediates keep their previous roles.
     pub(super) fn refine_slots_ok(&self, passes: usize) -> Result<(), String> {
-        let occupied = self
-            .lock()?
+        let session = self.lock()?;
+        let occupied = session
             .workbench
             .iter()
             .filter(|held| {
                 held.lock()
-                    .map(|session| {
-                        session.job.as_ref().is_none_or(|job| {
-                            !job.terminal() || job.plan.intent["recipeId"] != "sam3-mask"
-                        })
+                    .map(|state| match state.job.as_ref() {
+                        None => true,
+                        Some(job) if !job.terminal() => true,
+                        Some(job) if job.plan.intent["recipeId"] == "sam3-mask" => false,
+                        Some(job) => {
+                            session
+                                .auto_refine_passes
+                                .iter()
+                                .any(|pass| pass == &job.id)
+                                || session.auto_refine_source.as_deref() == Some(job.id.as_str())
+                        }
                     })
                     .unwrap_or(true)
             })

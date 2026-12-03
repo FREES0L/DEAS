@@ -300,6 +300,8 @@ impl Drop for Operation {
     fn drop(&mut self) {
         if let Ok(mut session) = self.0.lock() {
             session.auto_refine = false;
+            session.auto_refine_passes.clear();
+            session.auto_refine_source = None;
         }
     }
 }
@@ -370,6 +372,7 @@ impl Jobs {
             .as_str()
             .ok_or("Auto Refine job identity missing")?;
         *pass_job = Some(id.to_owned());
+        self.refine_note(id)?;
         let held = self
             .workbench_job(id)?
             .ok_or("Auto Refine job no longer held")?;
@@ -412,6 +415,9 @@ impl Jobs {
                 .as_str()
                 .ok_or("Auto Refine source identity missing")?
                 .to_owned();
+            // The source row stays in the queue for the whole chain; foreign terminal
+            // history becomes evictable like a plain Run ([issue #77]).
+            self.lock()?.auto_refine_source = Some(id.clone());
             let terminal = self.refine_wait(&held, &id, epoch, &format!("series={series} pass=0/{passes}")).await?;
             // Authoritative immutable generation settings, not subsequently edited UI settings.
             intent = terminal["intent"].clone();
@@ -1606,5 +1612,117 @@ mod tests {
                     .is_some_and(|h| Arc::ptr_eq(&h.0, &root.0)),
             "a held child is a distinct session, so the guard keeps it as a source"
         );
+    }
+
+    fn queue_row(id: &str, state: &'static str, recipe: &str) -> Arc<Jobs> {
+        let held = Arc::new(Jobs::default());
+        held.lock().unwrap().job = Some(Job {
+            id: id.into(),
+            plan: Plan {
+                id: id.into(),
+                base: reqwest::Url::parse("http://127.0.0.1:8188").unwrap(),
+                intent: json!({"recipeId": recipe}),
+                graph: json!({}),
+                consumed: false,
+                media_root: None,
+                local_models: Default::default(),
+            },
+            client_id: String::new(),
+            prompt_id: None,
+            state,
+            outputs: Vec::new(),
+            history_outputs: Vec::new(),
+            error: None,
+            submitting: false,
+            polling: false,
+            metadata: None,
+            transition: None,
+            live: Arc::new(Mutex::new(Live::default())),
+        });
+        held
+    }
+
+    #[test]
+    fn full_queue_eviction_keeps_auto_refine_chain_and_source_issue_77() {
+        let mut session = Session::default();
+        session
+            .workbench
+            .push(queue_row("mask", "failed", "sam3-mask"));
+        session.auto_refine_passes = vec!["pass".into()];
+        session.auto_refine_source = Some("source".into());
+        session
+            .workbench
+            .push(queue_row("pass", "succeeded", "image"));
+        session
+            .workbench
+            .push(queue_row("source", "succeeded", "image"));
+        session
+            .workbench
+            .push(queue_row("running", "running", "image"));
+        // Terminal SAM intermediates stay first in line for the chain.
+        assert_eq!(crate::jobs::workbench::evict_index(&session, true), Some(0));
+        // Then foreign terminal history, exactly like a plain Run; the source row and the
+        // chain's submitted passes remain protected, and non-terminal rows never move.
+        session.workbench.remove(0);
+        session
+            .workbench
+            .push(queue_row("old", "succeeded", "image"));
+        assert_eq!(crate::jobs::workbench::evict_index(&session, true), Some(3));
+        session.workbench.remove(3);
+        assert_eq!(
+            crate::jobs::workbench::evict_index(&session, true),
+            None,
+            "only protected and active rows remain"
+        );
+        // A plain Run still takes the oldest terminal row regardless of recipe.
+        session
+            .workbench
+            .insert(0, queue_row("any", "succeeded", "image"));
+        assert_eq!(
+            crate::jobs::workbench::evict_index(&session, false),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn auto_refine_preflight_survives_a_full_history_queue_issue_77() {
+        let jobs = Jobs::default();
+        for index in 0..19 {
+            jobs.lock().unwrap().workbench.push(queue_row(
+                &format!("old-{index}"),
+                "succeeded",
+                "image",
+            ));
+        }
+        jobs.lock()
+            .unwrap()
+            .workbench
+            .push(queue_row("source", "succeeded", "image"));
+        jobs.lock().unwrap().auto_refine_source = Some("source".into());
+        // A previous 20-entry history no longer locks Auto Refine out: only the protected
+        // source occupies a slot, so 19 passes fit and 20 do not.
+        jobs.refine_slots_ok(19).unwrap();
+        assert!(jobs.refine_slots_ok(20).is_err());
+    }
+
+    #[test]
+    fn auto_refine_preflight_counts_only_protected_rows() {
+        let jobs = Jobs::default();
+        jobs.lock().unwrap().auto_refine_passes = vec!["pass".into()];
+        jobs.lock()
+            .unwrap()
+            .workbench
+            .push(queue_row("pass", "succeeded", "image"));
+        jobs.lock()
+            .unwrap()
+            .workbench
+            .push(queue_row("mask", "succeeded", "sam3-mask"));
+        jobs.lock()
+            .unwrap()
+            .workbench
+            .push(queue_row("running", "running", "image"));
+        // occupied = chain pass + running row; the terminal SAM intermediate is evictable.
+        jobs.refine_slots_ok(18).unwrap();
+        assert!(jobs.refine_slots_ok(19).is_err());
     }
 }

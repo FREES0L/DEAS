@@ -160,12 +160,13 @@ fn strict_catalog_and_extension() {
     assert!(bundled.iter().all(|e| e.base.is_some()));
     // Every CivitAI model the creator lists is in the bundle: the MOSS family must be present
     // because an image family with its own loader is exactly what a stale catalog drops.
-    assert!(bundled.iter().any(|e| e.base.as_deref() == Some("MOSS Image")));
+    assert!(bundled
+        .iter()
+        .any(|e| e.base.as_deref() == Some("MOSS Image")));
     assert!(bundled
         .iter()
         .filter(|e| e.base.as_deref() == Some("MOSS Image"))
-        .all(|e| e.target == "diffusion_models"
-            || e.target == "loras"));
+        .all(|e| e.target == "diffusion_models" || e.target == "loras"));
     assert!(bundled.iter().all(|e| e.scope == "model"
         && matches!(
             e.target.as_str(),
@@ -867,7 +868,12 @@ async fn civitai_creator_page_keeps_every_model_and_pages_without_a_link_header(
             "metadata": {"nextPage": format!("{origin2}/api/v1/models?username=alice&sort=Newest&limit=25&page=2&cursor=2026-11-08%2016%3A53%3A10.107%7C3042149")}
         });
         let b = serde_json::to_vec(&body).unwrap();
-        write!(s,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",b.len()).unwrap();
+        write!(
+            s,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            b.len()
+        )
+        .unwrap();
         s.write_all(&b).unwrap();
         req
     });
@@ -902,11 +908,16 @@ async fn civitai_creator_page_keeps_every_model_and_pages_without_a_link_header(
         "every model of the page must stay listed"
     );
     assert!(!page.warnings.iter().any(|w| w.contains("truncated")));
-    let next = page.next.expect("CivitAI continuation comes from metadata.nextPage");
-    assert!(next.query_pairs().any(|(k, v)| k == "cursor" && !v.is_empty()));
-    assert!(task.join().unwrap().starts_with(
-        "GET /api/v1/models?username=alice&sort=Newest&limit=25&page=1&nsfw=true"
-    ));
+    let next = page
+        .next
+        .expect("CivitAI continuation comes from metadata.nextPage");
+    assert!(next
+        .query_pairs()
+        .any(|(k, v)| k == "cursor" && !v.is_empty()));
+    assert!(task
+        .join()
+        .unwrap()
+        .starts_with("GET /api/v1/models?username=alice&sort=Newest&limit=25&page=1&nsfw=true"));
 }
 #[tokio::test]
 async fn continuation_is_native_opaque_and_bound_to_request() {

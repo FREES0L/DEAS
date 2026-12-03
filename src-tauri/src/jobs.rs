@@ -73,6 +73,10 @@ pub struct Jobs(
 #[derive(Default)]
 struct Session {
     auto_refine: bool,
+    // Job IDs submitted by the in-flight Auto Refine chain, plus its protected source row.
+    // Foreign terminal history stays evictable exactly like a plain Run ([issue #77]).
+    auto_refine_passes: Vec<String>,
+    auto_refine_source: Option<String>,
     audio_post: Option<Arc<std::sync::atomic::AtomicBool>>,
     studio: bool,
     workbench: Vec<Arc<Jobs>>,

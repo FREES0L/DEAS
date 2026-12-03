@@ -1,5 +1,9 @@
 # News
 
+## 0.3.75
+
+- **Auto Refine works again on a full queue.** After about 20 runs the Workbench queue was full of finished history, and Auto Refine refused everything with "only 0 are free" until you restarted DEAS. Finished history now makes room exactly like a normal Run does — Auto Refine keeps only its own passes and the picture it refines. Generation + refine/upscale + Auto Refine stack without limits; only a single series with more than 19 targets/masks still has to shrink.
+
 ## 0.3.74
 
 - **Wan 2.2 HIGH/LOW: full split control.** A **Low-noise model** selector pairs any LOW file with your HIGH checkpoint (the automatic name match stays the default). The LoRA dialog shows columns per model — assign each LoRA to the high-noise model, the low-noise model, or both, with its own strength, so HIGH/LOW LoRA pairs finally work. **High-noise steps** and **Low-noise steps** are now separate fields (default 50/50 of Steps). The same slot mechanism is model-family data, so future multi-file checkpoints get the same selectors.

@@ -3543,13 +3543,13 @@ pub(crate) fn check_passthrough_shape(key: &str, value: &Value) -> Result<(), Ap
                     lora.as_object().is_none_or(|object| {
                         !(object.len() == 2
                             || (object.len() == 3
-                                && object.keys().all(|k| {
-                                    matches!(k.as_str(), "name" | "strength" | "target")
-                                })
+                                && object
+                                    .keys()
+                                    .all(|k| matches!(k.as_str(), "name" | "strength" | "target"))
                                 && object.get("target").is_some_and(Value::is_string)))
                     }) || !lora["name"]
-                            .as_str()
-                            .is_some_and(crate::jobs::comfy_model_name)
+                        .as_str()
+                        .is_some_and(crate::jobs::comfy_model_name)
                         || !lora["strength"].as_f64().is_some_and(finite)
                 })
             {
