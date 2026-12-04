@@ -296,6 +296,17 @@
     "lora": [["token.refiner"], ["blocks.0.adaln.proj"], ["audio.patch.proj"], ["blocks.49.mlp.fc"], ["blocks.49.attn.out.proj"]]
   },
   {
+    "id": "ltx-2.5", "multiple": 32, "name": "LTX 2.5", "forge": "LTX 2.3", "loraFamily": "ltx-2", "loader": "diffusion", "pipelines": ["t2v", "i2v", "v2v", "ref2v"],
+    "components": {"audioVaes": ["ltx-2.3-audio-vae"]},
+    "clipType": "ltxv", "textEncoders": ["gemma"], "vaes": ["video_vae"], "audioVaes": ["audio_vae"],
+    "defaults": {"width": 1280, "height": 704, "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "linear_quadratic"},
+    "defaultsNote": "Same 8k+1 frame grid, 32-pixel canvas multiple, 128-channel video latent and audio layout as LTX 2.3 (measured on the 2.5 VAEs and an FP8 transformer, docs/PLAN.md V-19). Gemma 4 text encoder as ONE file with the projection baked in (CLIPLoader type ltxv); steps 8 / CFG 1 are the distilled-merge values used in the V-19 runs and are unverified for the official dev checkpoint. The intent family stays ltx-2: only the encoder loading differs.",
+    "video": {"fps": 24, "seconds": 5, "intentFamily": "ltx-2", "roles": ["first", "last", "both", "reference", "source"], "referenceMedia": ["image"], "mixReferences": true, "lastAlone": true, "maxReferences": 8 },
+    "architectures": ["lightricks-ltx-video-2-5", "lightricks-ltx-video-2.5", "meta:avtransformer:model_version=2.5"], "bases": ["LTX 2.5"],
+    "model": [],
+    "lora": []
+  },
+  {
     "id": "ltx-2", "multiple": 32, "name": "LTX 2 / 2.3", "forge": "LTX 2.3", "loader": "diffusion", "pipelines": ["t2v", "i2v", "v2v", "ref2v"],
     "components": {"audioVaes": ["ltx-2.3-audio-vae"], "textProjections": ["ltx-2.3-text-projection"]},
     "clipType": "ltxv", "textEncoders": ["gemma"], "textProjections": ["text_projection"], "vaes": ["video_vae"], "audioVaes": ["audio_vae"],

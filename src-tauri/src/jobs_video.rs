@@ -1016,9 +1016,10 @@ fn validate_ltx(l: &Value, frames: u64, source: bool) -> Result<(), String> {
             "continuity",
             "timeline",
         ],
-    ) && ["textProjection", "audioVae"]
-        .iter()
-        .all(|k| l[*k].as_str().is_some_and(comfy_model_name))
+    ) && l["audioVae"].as_str().is_some_and(comfy_model_name)
+        // LTX 2.3 loads a text encoder plus a projection file; LTX 2.5 ships one Gemma 4 file with the projection baked in.
+        && l.get("textProjection")
+            .is_none_or(|p| p.as_str().is_some_and(comfy_model_name))
         && (1..=3).contains(&passes)
         && (passes == 1) == l.get("spatialUpscaler").is_none()
         && l.get("spatialUpscaler")
@@ -1026,7 +1027,7 @@ fn validate_ltx(l: &Value, frames: u64, source: bool) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err("Invalid ltx: {textProjection, audioVae, passes 1-3, spatialUpscaler exactly when passes > 1}".into())
+        Err("Invalid ltx: {textProjection (LTX 2.3 only), audioVae, passes 1-3, spatialUpscaler exactly when passes > 1}".into())
     }
 }
 
@@ -2233,7 +2234,11 @@ fn ltx(i: &Value) -> Value {
     let (w1, h1) = if passes > 1 { (w / 2, h / 2) } else { (w, h) };
     let mut g = json!({
         "1":unet_loader("ltx-2",&i["model"]),
-        "C":crate::jobs::dual_clip_loader(&i["textEncoder"], &l["textProjection"], "ltxv"),
+        "C":if l.get("textProjection").is_some() {
+            crate::jobs::dual_clip_loader(&i["textEncoder"], &l["textProjection"], "ltxv")
+        } else {
+            crate::jobs::clip_loader(&i["textEncoder"], &json!("ltxv"))
+        },
         "V":{"class_type":"VAELoader","inputs":{"vae_name":i["vae"]}},
         "AV":{"class_type":"VAELoader","inputs":{"vae_name":l["audioVae"]}},
         "N":{"class_type":"RandomNoise","inputs":{"noise_seed":i["seed"]}},
@@ -2889,7 +2894,8 @@ pub(crate) fn requirements(i: &Value) -> Vec<(&'static str, Vec<&str>)> {
         .into_iter()
         .partition(|name| crate::jobs::is_gguf(name));
     let quantized_clip = crate::jobs::is_gguf(i["textEncoder"].as_str().unwrap_or_default());
-    let (encoders, types) = match (quantized_clip, family == "ltx-2") {
+    let dual_encoder = family == "ltx-2" && b.get("textProjection").is_some();
+    let (encoders, types) = match (quantized_clip, dual_encoder) {
         (true, true) => ("ggufDualTextEncoders", "ggufDualClipTypes"),
         (true, false) => ("ggufTextEncoders", "ggufClipTypes"),
         _ => ("textEncoders", "clipTypes"),

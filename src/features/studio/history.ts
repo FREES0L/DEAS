@@ -224,7 +224,7 @@ export function historyRestore(record:HistoryRecord,context:RestoreContext):Hist
    if(!category?.includes(name))unavailable.push(`${slot}: ${name}`);
   };
   if(intent.family==='ltx-2'){
-   component(intent.ltx.audioVae,'vae');component(intent.ltx.textProjection,'encoder');
+   component(intent.ltx.audioVae,'vae');if(intent.ltx.textProjection)component(intent.ltx.textProjection,'encoder');
    if(intent.ltx.spatialUpscaler)component(intent.ltx.spatialUpscaler,'upscale');
    if(intent.ltx.passes===1&&intent.ltx.spatialUpscaler)unsupported.push('ltx.spatialUpscaler');
   }

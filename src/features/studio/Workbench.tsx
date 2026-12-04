@@ -122,7 +122,7 @@ import { TemporalPreview } from './TemporalPreview';
 /** One file of a multi-file checkpoint family (Wan 2.2 HIGH/LOW): the first declared slot is
  * the primary chain, the rest are companions resolved by manual pick or name-pair swap. */
 interface ModelSlot {id:string;primary?:boolean;namePair?:[string,string]}
-interface Family extends ComponentFamily { id:string; name:string; multiple?:number; temporalLatent?:boolean; imagePrompting?:'revision'|'qwen-image-2.1'|'krea-2'|'moss-image'|'minimax-h3'; loader:string; pipelines:string[]; clipType?:string; /** Two-encoder families (Flux.1, SD3): slot 2 is picked by its filename pattern. */ clip?:{loader:'single'|'dual';encoders?:string[]}; textEncoders?:string[]; textProjections?:string[]; vaes?:string[]; audioVaes?:string[]; defaults?:{width:number;height:number;steps:number;cfg:number;sampler:string;scheduler:string}; sigmas?:number[]; loraFamily?:string; /** Video families: native fps/seconds, fixed fps (H3 is 24), Wan's high→low file-name pair. */ video?:VideoRoles&{fps:number;seconds:number;fixedFps?:boolean;modelSlots?:ModelSlot[]}; /** Per-variant recipe points (HyperFlow Flash). */ ggufLoader?:string; safetensorsLoader?:string; videoSigmaNode?:string; fixedSampler?:string; stepChoices?:number[]; defaultsNote?:string }
+interface Family extends ComponentFamily { id:string; name:string; multiple?:number; temporalLatent?:boolean; imagePrompting?:'revision'|'qwen-image-2.1'|'krea-2'|'moss-image'|'minimax-h3'; loader:string; pipelines:string[]; clipType?:string; /** Two-encoder families (Flux.1, SD3): slot 2 is picked by its filename pattern. */ clip?:{loader:'single'|'dual';encoders?:string[]}; textEncoders?:string[]; textProjections?:string[]; vaes?:string[]; audioVaes?:string[]; defaults?:{width:number;height:number;steps:number;cfg:number;sampler:string;scheduler:string}; sigmas?:number[]; loraFamily?:string; /** Video families: native fps/seconds, fixed fps (H3 is 24), Wan's high→low file-name pair. */ video?:VideoRoles&{fps:number;seconds:number;fixedFps?:boolean;modelSlots?:ModelSlot[];/** The intent/graph family this catalog family runs as (LTX 2.5 runs as ltx-2 with a single-file text encoder). */intentFamily?:VideoFamily}; /** Per-variant recipe points (HyperFlow Flash). */ ggufLoader?:string; safetensorsLoader?:string; videoSigmaNode?:string; fixedSampler?:string; stepChoices?:number[]; defaultsNote?:string }
 /** Remembered video controls; family rows read only their own keys. */
 interface VideoPref { seconds:number; fps:number; passes:1|2|3; upscaler:string; shiftHigh:number; shiftLow:number; refinerStep:number; shiftVideo:number; shiftAudio:number; audioVae:string; textProjection:string }
 interface LatentPref {enabled:boolean;model:string;scale:number;steps:number;denoise:number;advanced?:H3LatentAdvanced}
@@ -655,7 +655,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const recommendedSecond=dualClip?componentFilesNamed(models??[],family?.clip?.encoders?.[1]?[family.clip.encoders[1]]:[]):[];
  const textEncoder2=textEncoder2Pref||recommendedSecond[0]||'';
  const vae=vaePref||recommended?.vaes[0]||'';
- const videoFamily=family?.video?family.id as VideoFamily:undefined;
+ const videoFamily=family?.video?(family.video.intentFamily??family.id) as VideoFamily:undefined;
  // H3 picture edits reuse the H3 video latent upscale; the node refuses masked latents, so Inpaint has none.
  const h3MaskedEdit=pipeline==='i2i'&&family?.id==='minimax-h3'&&edit==='inpaint';
  const latent=(isVideo||(pipeline==='i2i'&&family?.id==='minimax-h3'&&!h3MaskedEdit))&&(videoFamily==='minimax-h3'||videoFamily==='ltx-2');
@@ -916,7 +916,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  if(lowFile&&checkModel(lowFile).compatibility==='blocked')unavailable.push(`${lowFile.metadataError?t('modelMeta.invalid'):modelCheckText(checkModel(lowFile),t)} ${lowModel}`);
  if(!isMusic&&[checkpoint,textEncoder,lowModel].some(isGguf)){
   if(choices){
-   const dual=videoFamily==='ltx-2'&&isVideo;
+   const dual=videoFamily==='ltx-2'&&isVideo&&!!family?.textProjections;
    const quantizedEncoder=isGguf(textEncoder);
    const loader=clipLoaderName(textEncoder,dual);
    const encoders=quantizedEncoder?(dual?choices.ggufDualTextEncoders:choices.ggufTextEncoders):choices.textEncoders;
@@ -1277,7 +1277,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
      ...placed.flatMap(p=>{const r=refs.find(x=>x.item.path===p.path);return r?[{image:nameOf(r.item),frame:p.frame,strength:r.strength}]:[];})];
     const action=cont&&plan.steps[cont.index]?.action.trim();
     const relay=storyTimelineBlock(cont?plan.steps[cont.index]:undefined,plan.ltxEpsilon);
-    intent={...base,...(action?{positivePrompt:action}:{}),...(firstFrame?.path&&!ltxContinues?{firstFrame:nameOf(firstFrame)}:{}),...last,...source,family:'ltx-2',...(latentEnabled?{latentUpscale:{model:latentModel,scale:2 as const}}:{}),ltx:{textProjection,audioVae,passes:video.passes,...(video.passes>1?{spatialUpscaler:video.upscaler}:{}),
+    intent={...base,...(action?{positivePrompt:action}:{}),...(firstFrame?.path&&!ltxContinues?{firstFrame:nameOf(firstFrame)}:{}),...last,...source,family:'ltx-2',...(latentEnabled?{latentUpscale:{model:latentModel,scale:2 as const}}:{}),ltx:{...(family?.textProjections?{textProjection}:{}),audioVae,passes:video.passes,...(video.passes>1?{spatialUpscaler:video.upscaler}:{}),
      ...(keyframes.length?{keyframes}:{}),...('sourceVideo' in source?{sourceStrength}:{}),...(cont?{continuity:{session:cont.continuity.session,sourceId:cont.continuity.sourceId,capture:true,...(ltxContinues?{overlapFrames:ltxOverlap}:{}),...(ltxContinues&&plan.outputMode==='segment'?{outputMode:'segment' as const}:{})}}:{}),...(relay?{timeline:relay}:{})}};
    }
    else if(vf==='wan')intent={...base,firstFrame:firstFrame?.path?nameOf(firstFrame):'',...last,family:'wan',wan:{lowModel,shiftHigh:video.shiftHigh,shiftLow:video.shiftLow,refinerStep:video.refinerStep}};
@@ -2406,7 +2406,7 @@ const promptTools=forgeContext&&<>
   if(isVideoIntent(intent)){
    setTextEncoder(intent.textEncoder);setTextEncoder2('');setVae(intent.vae);
    const shared={...defaultVideo,seconds:intent.frames/intent.frameRate,fps:intent.frameRate};
-   if(intent.family==='ltx-2'){setVideo({...shared,passes:intent.ltx.passes,upscaler:intent.ltx.spatialUpscaler??'',audioVae:intent.ltx.audioVae,textProjection:intent.ltx.textProjection});setSourceStrength(intent.ltx.sourceStrength??1);}
+   if(intent.family==='ltx-2'){setVideo({...shared,passes:intent.ltx.passes,upscaler:intent.ltx.spatialUpscaler??'',audioVae:intent.ltx.audioVae,textProjection:intent.ltx.textProjection??''});setSourceStrength(intent.ltx.sourceStrength??1);}
    else if(intent.family==='wan'){setVideo({...shared,shiftHigh:intent.wan.shiftHigh,shiftLow:intent.wan.shiftLow,refinerStep:intent.wan.refinerStep});setSlotModels({low:intent.wan.lowModel});}
    else {setVideo({...shared,audioVae:intent.h3.audioVae,shiftVideo:intent.h3.shiftVideo,shiftAudio:intent.h3.shiftAudio});setH3Scaling(intent.h3.inputScaling??'Fill and crop');}
   }else{

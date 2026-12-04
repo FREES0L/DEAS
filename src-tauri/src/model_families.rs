@@ -390,7 +390,15 @@ fn header(path: &Path) -> Option<(String, String, TensorShapes, Vec<String>)> {
             .unwrap_or("")
             .to_ascii_lowercase()
     };
-    let arch = meta_text("modelspec.architecture");
+    let mut arch = meta_text("modelspec.architecture");
+    // Files without a modelspec claim but with the LTX AV transformer config (`config` JSON) and a `model_version`
+    // (2.3.0, 2.5.0) are named after both, so a family can list `meta:avtransformer:model_version=2.5`.
+    if arch.is_empty() && meta_text("config").contains("avtransformer3dmodel") {
+        let version = meta_text("model_version");
+        if !version.is_empty() {
+            arch = format!("meta:avtransformer:model_version={version}");
+        }
+    }
     let ss_values = ["ss_base_model_version", "ss_network_module"]
         .into_iter()
         .map(meta_text)
@@ -1539,6 +1547,78 @@ mod tests {
             (plain.latent, plain.zero_negative, plain.patch),
             (None, false, None)
         );
+    }
+
+    /// `DEAS_FILE=<model> cargo test --lib detect_real_file -- --ignored --nocapture` prints the detected family.
+    #[test]
+    #[ignore]
+    fn detect_real_file() {
+        let path = std::path::PathBuf::from(std::env::var("DEAS_FILE").unwrap());
+        println!("FAMILY={:?}", detect("diffusion_models", &path, None));
+    }
+
+    #[test]
+    fn ltx_25_is_told_from_ltx_23_by_architecture_or_model_version_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = serde_json::json!({"dtype":"BF16","shape":[1],"data_offsets":[0,2]});
+        let keys = serde_json::json!({"audio_to_video_attn.to_q.weight":t});
+        let with = |name: &str, meta: Value| {
+            let mut head = keys.clone();
+            head["__metadata__"] = meta;
+            write(dir.path(), name, head)
+        };
+        let cfg =
+            serde_json::json!({"transformer":{"_class_name":"AVTransformer3DModel"}}).to_string();
+        // The community FP8 transformer: no modelspec claim, only config + model_version.
+        let v25 = with(
+            "a.safetensors",
+            serde_json::json!({"config":cfg,"model_version":"2.5.0"}),
+        );
+        assert_eq!(
+            detect("diffusion_models", &v25, None).as_deref(),
+            Some("ltx-2.5")
+        );
+        let v23 = with(
+            "b.safetensors",
+            serde_json::json!({"config":cfg,"model_version":"2.3.0"}),
+        );
+        assert_eq!(
+            detect("diffusion_models", &v23, None).as_deref(),
+            Some("ltx-2")
+        );
+        // A model_version on a non-LTX config never claims LTX 2.5.
+        let other = with(
+            "c.safetensors",
+            serde_json::json!({"config":"{}","model_version":"2.5.0"}),
+        );
+        assert_eq!(
+            detect("diffusion_models", &other, None).as_deref(),
+            Some("ltx-2")
+        );
+        // The modelspec architecture of each generation.
+        let a25 = with(
+            "d.safetensors",
+            serde_json::json!({"modelspec.architecture":"lightricks-ltx-video-2-5"}),
+        );
+        assert_eq!(
+            detect("diffusion_models", &a25, None).as_deref(),
+            Some("ltx-2.5")
+        );
+        let a23 = with(
+            "e.safetensors",
+            serde_json::json!({"modelspec.architecture":"lightricks-ltx-video-2-3"}),
+        );
+        assert_eq!(
+            detect("diffusion_models", &a23, None).as_deref(),
+            Some("ltx-2")
+        );
+        // Base-model fallback of other formats; LoRAs stay with the LTX 2 family.
+        let plain = write(dir.path(), "f.bin", serde_json::json!({}));
+        assert_eq!(
+            detect("diffusion_models", &plain, Some("LTX 2.5")).as_deref(),
+            Some("ltx-2.5")
+        );
+        assert_eq!(model_slots("ltx-2.5"), Vec::<&str>::new());
     }
 
     #[test]

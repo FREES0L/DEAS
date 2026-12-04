@@ -1134,6 +1134,31 @@ fn wildcard_seed_is_accepted_and_bounded_in_video_intents() {
 }
 
 #[test]
+fn ltx_25_loads_one_gemma_4_file_and_keeps_the_ltx_graph() {
+    let mut i = ltx();
+    i["textEncoder"] = json!("gemma4_12b_ltx25-int8.safetensors");
+    i["ltx"].as_object_mut().unwrap().remove("textProjection");
+    let g = compile(&i).unwrap();
+    assert_eq!(g["C"]["class_type"], json!("CLIPLoader"));
+    assert_eq!(g["C"]["inputs"]["type"], json!("ltxv"));
+    assert_eq!(
+        g["C"]["inputs"]["clip_name"],
+        json!("gemma4_12b_ltx25-int8.safetensors")
+    );
+    assert!(g["C"]["inputs"].get("clip_name2").is_none());
+    assert_eq!(g["EL"]["class_type"], json!("EmptyLTXVLatentVideo"));
+    // LTX 2.3 still builds the two-file loader.
+    assert_eq!(
+        compile(&ltx()).unwrap()["C"]["class_type"],
+        json!("DualCLIPLoader")
+    );
+    // A projection that is present must still be a model name.
+    let mut bad = ltx();
+    bad["ltx"]["textProjection"] = json!("../x");
+    assert!(compile(&bad).is_err());
+}
+
+#[test]
 fn ltx_timeline_routes_the_model_and_positive_through_the_director_node() {
     let mut i = ltx();
     i["ltx"]["timeline"] = json!({"epsilon":0.5,"segments":[

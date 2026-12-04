@@ -122,6 +122,25 @@ test('LTX Continuity: a plain Run captures a new take, a planner step pins the c
  expect(readH3Session).not.toHaveBeenCalled();
 });
 
+test('LTX 2.5 runs as the ltx-2 intent with one Gemma 4 file and no projection',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,diffusionModels:['LTX2/ltx25.safetensors'],textEncoders:['gemma4_12b_ltx25-int8.safetensors'],vaes:['LTX2/LTX25_video_vae.safetensors','LTX2/LTX25_audio_vae.safetensors']}});
+ vi.mocked(scanModels).mockResolvedValue([
+  {category:'unet',name:'LTX2/ltx25.safetensors',path:'/m/unet/LTX2/ltx25.safetensors',size:1,info:null,family:'ltx-2.5'},
+  {category:'text_encoders',name:'gemma4_12b_ltx25-int8.safetensors',path:'/m/text_encoders/g4.safetensors',size:1,info:null},
+  {category:'vae',name:'LTX2/LTX25_video_vae.safetensors',path:'/m/vae/v.safetensors',size:1,info:null},
+  {category:'vae',name:'LTX2/LTX25_audio_vae.safetensors',path:'/m/vae/a.safetensors',size:1,info:null}]);
+ vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('ltx25','failed'),error:'fixture'});
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ expect(document.querySelector('[data-run-components]')?.textContent).not.toContain('projection');
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ const intent=vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {family:string;textEncoder:string;vae:string;ltx:{audioVae:string;textProjection?:string}};
+ expect(intent).toMatchObject({family:'ltx-2',textEncoder:'gemma4_12b_ltx25-int8.safetensors',vae:'LTX2/LTX25_video_vae.safetensors',ltx:{audioVae:'LTX2/LTX25_audio_vae.safetensors'}});
+ expect(intent.ltx).not.toHaveProperty('textProjection');
+});
+
 test('LTX storyboard: generations hold segments; two or more compile to the relay timeline, one stays a plain prompt',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  const step=(id:string,segments:{id:string;seconds:number;prompt:string}[])=>({id,seconds:segments.reduce((n,s)=>n+s.seconds,0),action:segments.length===1?segments[0].prompt:'',segments});

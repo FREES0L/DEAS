@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.84
+
+- **New: LTX 2.5 is its own model family.** Files are told from LTX 2.3 by `modelspec.architecture` (`lightricks-ltx-video-2-5`), by the AV-transformer `config` + `model_version` 2.5 metadata (the community FP8 transformer carries only that), or by the CivitAI base *LTX 2.5*. The family loads **one Gemma 4 text-encoder file with the projection baked in** (no projection picker; `CLIPLoader` type `ltxv`) and shares the audio VAE type, 8k+1 frame grid, 32-pixel canvas, Storyboard/Continuity, multi-pass and latent upscale with LTX 2.3 — the intent family stays `ltx-2`, `ltx.textProjection` is simply omitted. LTX 2.3 LoRAs are offered for 2.5 files (`loraFamily`); compatibility is the user's call. Defaults 8 steps / CFG 1 / euler are the V-19 run values, unverified for the official checkpoint.
+
 ## 0.3.83
 
 - **New: Korean (ko-KR) UI language** (community translation, PR #82, issue #81). Korean joins the language selector as 한국어 (ko-KR); a Korean system language (`ko` or `ko-KR`) selects it automatically, explicit choices are kept. All dictionaries have full key and placeholder parity, including the 0.3.79–0.3.83 Storyboard/LTX Continuity strings added on merge; some strings are machine-translated and would benefit from native-speaker review.
