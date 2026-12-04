@@ -21,7 +21,9 @@ test('H3 never silently replaces references with keyframes (including RefMods)',
  const cap=capability('minimax-h3');
  expect(videoRoleBlock(cap,'reference',image,{...empty,first:true})).toBe('studio.run.video.roles.mixing');
  for(const role of ['first','last','both'] as const)expect(videoRoleBlock(cap,role,image,{...empty,references:1})).toBe('studio.run.video.roles.mixing');
- expect(videoRoleBlock(cap,'source',video,empty)).toBe('studio.run.pipe.noRecipe');
+ // No source-video input, but it reads video references: point there (issue #83).
+ expect(videoRoleBlock(cap,'source',video,empty)).toBe('studio.run.video.roles.sourceAsReference');
+ expect(videoRoleBlock(capability('minimax-h3-hyperflow'),'source',video,empty)).toBe('studio.run.video.roles.noInput');
  expect(empty).toEqual({first:false,last:false,source:false,references:0});
 });
 test('LTX allows source + guides + frames but caps guides at eight',()=>{
@@ -34,6 +36,7 @@ test('missing files, mismatched media and unsupported family roles are explained
  const cap=capability('wan');
  expect(videoRoleBlock(cap,'first',null,empty)).toBe('studio.run.video.roles.pick');
  expect(videoRoleBlock(cap,'first',video,empty)).toBe('studio.run.video.roles.media');
- expect(videoRoleBlock(cap,'reference',image,empty)).toBe('studio.run.pipe.noRecipe');
+ expect(videoRoleBlock(cap,'reference',image,empty)).toBe('studio.run.video.roles.noInput');
+ expect(videoRoleBlock(undefined,'first',image,empty)).toBe('studio.run.pipe.noRecipe');
  expect(cap.lastAlone).toBe(false);
 });

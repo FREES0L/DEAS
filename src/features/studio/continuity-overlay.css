@@ -21,6 +21,9 @@
 .continuity-overlay-body { min-height: 0; min-width: 0; overflow: auto; padding: 1rem; overflow-wrap: anywhere; }
 .continuity-overlay .wb-options { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
 .continuity-overlay .wb-option-row, .continuity-overlay .wb-cont-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* A checkbox and its text read as one control (issue #83): the shared .wb-option > span spreads them to both edges. */
+.continuity-overlay .wb-option > .wb-option-row { justify-content: flex-start; align-items: center; }
+.continuity-overlay .wb-option > .wb-option-row > input[type="checkbox"] { flex: none; margin: 0; }
 /* Join clips: the two checkbox rows keep one fixed box/text alignment whichever source (segments or files) is listed above them (issue #80). */
 .continuity-overlay .wb-cont-check { flex-wrap: nowrap; align-items: flex-start; justify-content: flex-start; }
 .continuity-overlay .wb-cont-check input[type="checkbox"] { appearance: auto; flex: none; width: 1.1rem; height: 1.1rem; margin: .1rem 0 0; padding: 0; border: 0; background: transparent; }

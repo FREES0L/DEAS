@@ -36,7 +36,7 @@
   "studio.run.video.roles.pick": "Choisissez un fichier, puis attribuez son rôle.",
   "studio.run.video.roles.media": "Ce rôle nécessite une image ou une vidéo source du type correspondant.",
   "studio.run.video.roles.mixing": "Ce modèle ne permet pas de mélanger les références et les images de début/fin. Retirez d’abord les rôles existants.",
-  "studio.run.video.roles.continuity": "Cette source Continuity est liée à sa famille de modes. Créez un nouveau plan avant de la modifier.",
+  "studio.run.video.roles.continuity": "Les checkpoints Continuity de cette session ont été créés dans un autre mode vidéo ; ajouter ou retirer une référence changerait de mode et casserait la chaîne. Pour changer de mode, ouvrez Continuity et choisissez Nouvelle session (les clips terminés restent sur le backend).",
   "studio.run.video.roles.remove": "Retirer {role}",
   "studio.samVideo.cuts": "Détecter les coupes franches",
   "studio.samVideo.sceneThreshold": "Seuil de différence entre images",
@@ -1597,5 +1597,7 @@
   "studio.run.story.settings": "Réglages",
   "studio.run.story.overlapHint": "Images du clip précédent fixées comme début de la génération suivante (8k+1, 25 par défaut).",
   "studio.run.story.outputHint": "« Nouveau segment seulement » n’exporte que ce qu’une suite ajoute ; le checkpoint garde toujours toute la chronologie.",
-  "studio.run.story.secondsShort": "{seconds} s"
+  "studio.run.story.secondsShort": "{seconds} s",
+  "studio.run.video.roles.sourceAsReference": "Ce modèle n’a pas d’entrée vidéo source. Ajoutez plutôt la vidéo comme Référence ; il lit les références vidéo.",
+  "studio.run.video.roles.noInput": "Ce modèle n’a pas d’entrée pour ce rôle."
 }

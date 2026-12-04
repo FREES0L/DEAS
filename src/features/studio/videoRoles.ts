@@ -6,7 +6,8 @@ export type VideoRole=typeof videoRoles[number];
 export interface VideoRoles { roles:VideoRole[]; referenceMedia:('image'|'video'|'audio')[]; mixReferences:boolean; lastAlone:boolean; maxReferences:number }
 export interface VideoRoleState { first:boolean; last:boolean; source:boolean; references:number }
 export function videoRoleBlock(cap:VideoRoles|undefined,role:VideoRole,item:MediaItem|null,state:VideoRoleState):string {
- if(!cap?.roles.includes(role))return 'studio.run.pipe.noRecipe';
+ // A family without the role says so; one that reads video references points there instead of a missing recipe (issue #83).
+ if(!cap?.roles.includes(role))return !cap?'studio.run.pipe.noRecipe':role==='source'&&cap.roles.includes('reference')&&cap.referenceMedia.includes('video')?'studio.run.video.roles.sourceAsReference':'studio.run.video.roles.noInput';
  if(!cap.mixReferences&&(role==='reference'?(state.first||state.last):(role!=='source'&&state.references>0)))return 'studio.run.video.roles.mixing';
  if(role==='reference'&&state.references>=cap.maxReferences)return 'studio.run.video.refFull';
  if(!item?.path)return 'studio.run.video.roles.pick';

@@ -36,7 +36,7 @@
   "studio.run.video.roles.pick": "Pick a file, then assign its role.",
   "studio.run.video.roles.media": "This role needs an image or a source video of the matching type.",
   "studio.run.video.roles.mixing": "References and first/last frames cannot be mixed with this model. Remove the existing roles first.",
-  "studio.run.video.roles.continuity": "This Continuity source is bound to its current mode family. Start a new plan before changing it.",
+  "studio.run.video.roles.continuity": "Continuity checkpoints in this session were made in another video mode; adding or removing a reference would switch modes and break the chain. To change modes, open Continuity and choose New session (finished clips stay on the backend).",
   "studio.run.video.roles.remove": "Remove {role}",
   "studio.samVideo.cuts": "Detect hard cuts",
   "studio.samVideo.sceneThreshold": "Frame-difference threshold",
@@ -1597,5 +1597,7 @@
   "studio.run.story.settings": "Settings",
   "studio.run.story.overlapHint": "Frames of the previous clip pinned as the start of the next generation (8k+1, default 25).",
   "studio.run.story.outputHint": "New segment only exports just what a continuation adds; the checkpoint always keeps the whole timeline.",
-  "studio.run.story.secondsShort": "{seconds} s"
+  "studio.run.story.secondsShort": "{seconds} s",
+  "studio.run.video.roles.sourceAsReference": "This model has no source-video input. Add the video as a Reference instead; it reads video references.",
+  "studio.run.video.roles.noInput": "This model has no input for this role."
 }

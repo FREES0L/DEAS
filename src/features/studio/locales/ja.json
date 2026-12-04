@@ -36,7 +36,7 @@
   "studio.run.video.roles.pick": "ファイルを選択して役割を割り当ててください。",
   "studio.run.video.roles.media": "この役割には対応する種類の画像またはソース動画が必要です。",
   "studio.run.video.roles.mixing": "このモデルでは参照と最初・最後のフレームを併用できません。既存の役割を先に削除してください。",
-  "studio.run.video.roles.continuity": "このContinuityソースは現在のモード系統に固定されています。変更前に新しいプランを開始してください。",
+  "studio.run.video.roles.continuity": "このセッションの Continuity チェックポイントは別の動画モードで作成されています。参照を追加・削除するとモードが変わりチェーンが壊れます。モードを変えるには Continuity を開いて「新しいセッション」を選んでください（完成したクリップはバックエンドに残ります）。",
   "studio.run.video.roles.remove": "{role}を削除",
   "studio.samVideo.cuts": "ハードカットを検出",
   "studio.samVideo.sceneThreshold": "フレーム差分しきい値",
@@ -1597,5 +1597,7 @@
   "studio.run.story.settings": "設定",
   "studio.run.story.overlapHint": "前のクリップの末尾から次の生成の先頭に固定するフレーム数（8k+1、既定 25）。",
   "studio.run.story.outputHint": "「新しいセグメントのみ」は続きで追加された部分だけを書き出します。チェックポイントは常に全体を保持します。",
-  "studio.run.story.secondsShort": "{seconds} 秒"
+  "studio.run.story.secondsShort": "{seconds} 秒",
+  "studio.run.video.roles.sourceAsReference": "このモデルにはソース動画の入力がありません。代わりに動画を参照として追加してください（動画の参照を読み込めます）。",
+  "studio.run.video.roles.noInput": "このモデルにはこの役割の入力がありません。"
 }

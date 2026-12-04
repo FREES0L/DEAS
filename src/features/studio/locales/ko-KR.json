@@ -36,7 +36,7 @@
   "studio.run.video.roles.pick": "파일을 선택한 다음 해당 역할을 할당합니다.",
   "studio.run.video.roles.media": "이 역할에는 일치하는 유형의 이미지 또는 소스 영상이 필요합니다.",
   "studio.run.video.roles.mixing": "이 모델에서는 참조와 첫 번째/마지막 프레임을 혼합할 수 없습니다. 먼저 기존 역할을 제거합니다.",
-  "studio.run.video.roles.continuity": "이 연속성 소스는 현재 모드 제품군에 바인딩됩니다. 변경하기 전에 새로운 계획을 시작하세요.",
+  "studio.run.video.roles.continuity": "이 세션의 Continuity 체크포인트는 다른 영상 모드에서 만들어졌습니다. 참조를 추가하거나 제거하면 모드가 바뀌어 체인이 끊깁니다. 모드를 바꾸려면 Continuity를 열고 새 세션을 선택하세요(완료된 클립은 백엔드에 남습니다).",
   "studio.run.video.roles.remove": "{role} 제거",
   "studio.samVideo.cuts": "하드 컷 감지",
   "studio.samVideo.sceneThreshold": "프레임 차이 임계값",
@@ -1597,5 +1597,7 @@
   "studio.run.story.settings": "설정",
   "studio.run.story.overlapHint": "이전 클립에서 다음 생성의 시작으로 고정하는 프레임(8k+1, 기본 25).",
   "studio.run.story.outputHint": "“새 세그먼트만”은 이어서 추가된 부분만 내보내며, 체크포인트는 항상 전체 타임라인을 유지합니다.",
-  "studio.run.story.secondsShort": "{seconds}초"
+  "studio.run.story.secondsShort": "{seconds}초",
+  "studio.run.video.roles.sourceAsReference": "이 모델에는 소스 영상 입력이 없습니다. 대신 영상을 참조로 추가하세요. 영상 참조를 읽을 수 있습니다.",
+  "studio.run.video.roles.noInput": "이 모델에는 이 역할의 입력이 없습니다."
 }

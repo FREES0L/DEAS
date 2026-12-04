@@ -36,7 +36,7 @@
   "studio.run.video.roles.pick": "Выберите файл, затем назначьте его роль.",
   "studio.run.video.roles.media": "Эта роль требует картинки или исходного видео подходящего типа.",
   "studio.run.video.roles.mixing": "Референсы и первый/последний кадры нельзя смешивать с этой моделью. Сначала уберите существующие роли.",
-  "studio.run.video.roles.continuity": "Этот источник Continuity связан со своим текущим семейством режимов. Начните новый план, прежде чем менять его.",
+  "studio.run.video.roles.continuity": "Чекпойнты Continuity в этой сессии созданы в другом режиме видео; добавление или удаление референса сменит режим и разорвёт цепочку. Чтобы сменить режим, откройте Continuity и выберите «Новая сессия» (готовые клипы остаются на бэкенде).",
   "studio.run.video.roles.remove": "Убрать {role}",
   "studio.samVideo.cuts": "Находить жёсткие склейки",
   "studio.samVideo.sceneThreshold": "Порог различия кадров",
@@ -1597,5 +1597,7 @@
   "studio.run.story.settings": "Настройки",
   "studio.run.story.overlapHint": "Кадры предыдущего клипа, закреплённые как начало следующей генерации (8k+1, по умолчанию 25).",
   "studio.run.story.outputHint": "«Только новый сегмент» экспортирует лишь добавленное продолжением; чекпойнт всегда хранит весь таймлайн.",
-  "studio.run.story.secondsShort": "{seconds} с"
+  "studio.run.story.secondsShort": "{seconds} с",
+  "studio.run.video.roles.sourceAsReference": "У этой модели нет входа исходного видео. Добавьте видео как референс — модель читает видео-референсы.",
+  "studio.run.video.roles.noInput": "У этой модели нет входа для этой роли."
 }

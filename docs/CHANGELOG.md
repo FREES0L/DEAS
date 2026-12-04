@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.87
+
+- **Fixed: LTX Storyboard generations showed up in the MiniMax H3 Continuity panel (and the other way round).** Both families shared one saved plan, so every generation, segment, session and source picked for LTX also appeared in the H3 panel. The LTX Storyboard now has its own plan (`studio.run.continuity.ltx`); H3 Continuity keeps the existing one. Once, on start: an old shared plan holding LTX storyboard data (segments, LTX overlap or transition softness) moves to the LTX plan, and the H3 plan keeps only its own steps, session and settings (its source checkpoint is dropped when the plan was last an LTX one). A finished clip is pinned into the plan of the family that ran it, even if the model changed meanwhile; Beginner mode pauses and restores both.
+- **Fixed: the MiniMax H3 Prompt Forge's Detail and Creativity sliders showed only a number, and the handle stopped short of the right end (issue #83).** They were bare 1–10 range inputs that dropped the names the node pack sends with its model list (`detail_levels`, the creativity presets) and inherited the general input padding. They now use the Prompt Forge tab's ladder: the readout names the step (*7 · Rich*, *10 · Wild*), both ends are labelled, the value is announced by name to screen readers, and the handle reaches both ends. Writers without names keep the plain number.
+- **Fixed: "Continuity active" sat far from its checkbox (issue #83).** The shared option style spreads a row to both edges; inside the Continuity overlay a checkbox and its text now sit together.
+- **Changed: clearer reasons for disabled input roles (issue #83).** *Use as source video* on MiniMax H3 said *No verified recipe for this pipeline yet*; it now says the model has no source-video input and to add the video as a Reference (H3 reads video references). Other roles a model lacks say so directly. The Continuity lock on *Add as reference* (H3 checkpoints made in one video mode cannot continue in REF2VA or back) stays, and its message now says how to change modes: open Continuity and choose **New session**.
+
 ## 0.3.86
 
 - **Fixed: "Diagnostic nodes are not available on this backend: DaSiWaLTXContinuityAppend".** The LTX Continuity and DaSiWa LTX Director nodes that LTX Continuity/Storyboard (0.3.79+) needs were never published; node pack **0.5.67** now ships them. Run **Backend → Upgrade** (ComfyUI and node packs), then restart the backend.

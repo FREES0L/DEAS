@@ -1,5 +1,10 @@
 # News
 
+## 0.3.87
+
+- **The LTX Storyboard and MiniMax H3 Continuity no longer share their plan:** scenes you plan for LTX stay in the Storyboard and no longer appear in the H3 Continuity panel.
+- **Prompt Forge (MiniMax H3): Detail and Creativity show their names again** (*Standard*, *Rich*, *Wild* …), and the slider reaches the far end. **Continuity active** sits next to its checkbox, and disabled *Add as reference* / *Use as source video* entries now say what to do instead. Thanks @NexTGenioN (#83).
+
 ## 0.3.86
 
 - **LTX Continuity / Storyboard works out of the box now:** the needed nodes are in node pack 0.5.67. If you saw *Diagnostic nodes are not available on this backend: DaSiWaLTXContinuityAppend*, run **Backend → Upgrade** and restart the backend.

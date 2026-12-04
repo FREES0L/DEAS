@@ -22,7 +22,7 @@ export function writePref(key:string,value:unknown){try{localStorage.setItem(pre
 export function forgetPref(key:string){try{localStorage.removeItem(prefix+key);}catch{/* Storage may be unavailable. */}}
 
 export const STUDIO_RESET_EVENT='deas:reset-studio-preferences';
-const preservedStudioPreferenceKeys=['studio.run.recentSeeds','studio.run.continuity','studio.run.metadataOpen'];
+const preservedStudioPreferenceKeys=['studio.run.recentSeeds','studio.run.continuity','studio.run.continuity.ltx','studio.run.metadataOpen'];
 const STUDIO_SETTINGS_EVENT='deas:studio-settings';
 type SettingsTransfer={mode:'capture'|'defaults'|'validate'|'apply';settings:Record<string,unknown>;keys:Set<string>;invalid:string[]};
 /** Capture live controls, including an unsaved project draft, not stale localStorage. */

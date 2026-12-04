@@ -39,6 +39,7 @@ import { videoRoles, videoRoleBlock, videoRolePipeline, type VideoRole, type Vid
 import { isMaskBlur, isMaskGrow, isNumber, isUnit, clamp } from './studioGuards';
 import { wizardDraft } from './wizardDraft';
 import { guidePlacements, joinedPrompt, storyTimelineBlock } from '../../lib/ltxTimeline';
+import { h3PlanKey, ltxPlanKey, splitContinuityPlans } from '../../lib/continuityPlans';
 import { defaultPlan, isContinuityPlan, nextStep, resolveClip, continuitySource, pinStep, type ContinuityPlan } from '../../lib/continuity';
 import { defaultLyingSigma, isLyingSigma, lyingSigmaSamplingNodes, lyingSigmaScheduleIssue } from '../../lib/lyingSigma';
 import { LyingSigmaControls } from './LyingSigmaControls';
@@ -414,7 +415,10 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [sourceAudio,setSourceAudio]=usePref('studio.run.video.sourceAudio',false,isBoolean);
  const [h3Scaling,setH3Scaling]=usePref<H3Scaling>('studio.run.video.h3Scaling','Fill and crop',oneOf(...h3Scalings));
  // MiniMax H3 continuity plan (overlay): steps run one by one, each pinning the clip the previous one produced.
- const [userPlan,setUserPlan]=usePref('studio.run.continuity',defaultPlan(),isContinuityPlan);
+ // MiniMax H3 Continuity and the LTX Storyboard keep separate plans (one shared plan showed LTX generations in the H3 panel).
+ useState(splitContinuityPlans);
+ const [userPlan,setUserPlan]=usePref(h3PlanKey,defaultPlan(),isContinuityPlan);
+ const [ltxPlan,setLtxPlan]=usePref(ltxPlanKey,defaultPlan(),isContinuityPlan);
  // Movie Maker chains run on their own in-memory plan: while it is held, the planner, Run all and clip pinning work on it and the user's saved plan is untouched.
  const [moviePlan,setMoviePlan]=useState<{n:number;plan:ContinuityPlan;shotIds:string[]}|null>(null);
  const moviePlanRef=useRef<{n:number;plan:ContinuityPlan;shotIds:string[]}|null>(null);
@@ -425,8 +429,6 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const abortMovieChain=(n:number,index:number,shotIds:readonly string[],error:string)=>{if(movieChain.current?.n!==n)return;movieChain.current=null;setMovieChainAbort({n,index,shotId:shotIds[index]??shotIds[0]??'',total:shotIds.length,error});};
  // Jobs of the chain's steps, so each shot's progress and finished clip are reported to Movie Maker (the wizard's own single-job tracking cannot follow a chain).
  const movieJobs=useRef(new Map<string,{n:number;index:number;shotId:string;total:number;intent:VideoIntentV1;last?:JobStatus}>());
- const plan=moviePlan?.plan??userPlan;
- const setPlan=(v:ContinuityPlan|((p:ContinuityPlan)=>ContinuityPlan))=>{if(moviePlan)setMoviePlan(m=>m&&{...m,plan:typeof v==='function'?v(m.plan):v});else setUserPlan(v);};
  const [referencesOpen,setReferencesOpen]=useState(false);
  useEffect(()=>{if(!referencesOpen)setReferenceDrops([]);},[referencesOpen]);
 const referencesButton=useRef<HTMLButtonElement>(null);
@@ -437,7 +439,7 @@ const referencesButton=useRef<HTMLButtonElement>(null);
  const dialsButton=useRef<HTMLButtonElement>(null),dialsDialog=useRef<HTMLDialogElement>(null),dialsClose=useRef<HTMLButtonElement>(null);
  const [rackOpen,setRackOpen]=useState(false);const [dialPresetsOpen,setDialPresetsOpen]=useState(false);const rackButton=useRef<HTMLButtonElement>(null);
  const closeDials=()=>{dialsDialog.current?.close();setDialsOpen(false);dialsButton.current?.focus();};
- const planRun=useRef<{jobId:string;index:number;all:boolean;imported?:H3ImportedVideo}|null>(null);const [autoPlan,setAutoPlan]=useState(false);const [resolving,setResolving]=useState(false);
+ const planRun=useRef<{jobId:string;index:number;all:boolean;ltx:boolean;imported?:H3ImportedVideo}|null>(null);const [autoPlan,setAutoPlan]=useState(false);const [resolving,setResolving]=useState(false);
  const [edit,setEdit]=usePref('studio.run.edit','resample',oneOf(...editModes));
  // Post-Processing (SwarmUI Refine / Upscale): opt-in second pass after every run, or applied alone to the shown image.
  const [post,setPost]=usePref('studio.run.post',false,isBoolean);
@@ -693,6 +695,10 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  // H3 keeps its Director continuity; LTX 2.x pins the source checkpoint's latent tail (DaSiWa LTX Continuity nodes, one pass, full timeline).
  const continuityH3=isH3Video(videoFamily)&&isVideo;
  const continuityLtx=videoFamily==='ltx-2'&&isVideo;
+ const planOf=(ltx:boolean)=>moviePlan?.plan??(ltx?ltxPlan:userPlan);
+ const setPlanOf=(ltx:boolean,v:ContinuityPlan|((p:ContinuityPlan)=>ContinuityPlan))=>{if(moviePlan)setMoviePlan(m=>m&&{...m,plan:typeof v==='function'?v(m.plan):v});else if(ltx)setLtxPlan(v);else setUserPlan(v);};
+ const plan=planOf(continuityLtx);
+ const setPlan=(v:ContinuityPlan|((p:ContinuityPlan)=>ContinuityPlan))=>setPlanOf(continuityLtx,v);
  const continuityAvailable=continuityH3||continuityLtx;
  const continuityOn=continuityAvailable&&plan.enabled===true;
  const continuityReferences=pipeline==='v2v'||pipeline==='ref2v';
@@ -1338,7 +1344,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const job=await runWorkbenchJob(endpoint,Object.freeze(intent),ticket.admissionEpoch);
    if(activeRun(ticket)){
     setJobs(list=>[job,...list.filter(j=>j.id!==job.id)]);setBrowsed(null);setSelectedOutput(0);setSlider(false);setSelectedJob(job.id);setRecentSeeds(list=>[intent.seed,...list.filter(s=>s!==intent.seed)].slice(0,10));
-    if(cont&&step){planRun.current={jobId:job.id,...step,...(cont.continuity.sourceKind==='video'&&(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow')?{imported:{sourceId:cont.continuity.sourceId,width:intent.width,height:intent.height,modeFamily:intent.h3.mode==='REF2VA'?'ref2va' as const:'fl2va' as const}}:{})};setPlan({...plan,steps:plan.steps.map((x,i)=>i===cont.index?{...x,jobId:job.id}:x)});
+    if(cont&&step){planRun.current={jobId:job.id,...step,ltx:intent.family==='ltx-2',...(cont.continuity.sourceKind==='video'&&(intent.family==='minimax-h3'||intent.family==='minimax-h3-hyperflow')?{imported:{sourceId:cont.continuity.sourceId,width:intent.width,height:intent.height,modeFamily:intent.h3.mode==='REF2VA'?'ref2va' as const:'fl2va' as const}}:{})};setPlan({...plan,steps:plan.steps.map((x,i)=>i===cont.index?{...x,jobId:job.id}:x)});
      if(moviePlan&&moviePlan.shotIds[cont.index]){const info={n:moviePlan.n,index:cont.index,shotId:moviePlan.shotIds[cont.index],total:moviePlan.shotIds.length};if(job.state==='queued'||job.state==='running'){movieJobs.current.set(job.id,{...info,intent,last:job});onWizardApplied?.(info.n,undefined,{state:job.state,job,step:{index:info.index,shotId:info.shotId,total:info.total}});}else movieJobs.current.set(job.id,{...info,intent});}}
    }
    if(cont&&step&&activeRun(ticket)){
@@ -1357,11 +1363,13 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   planRun.current=null;
   setResolving(true);
   try{
-   const session=await (continuityLtx?readLtxSession:readH3Session)(job.baseUrl,plan.session);
-   const clipId=resolveClip(session.clips,continuitySource(plan,step.index),step.imported);
+   // The plan of the family that ran the job, even if the model changed meanwhile.
+   const owner=planOf(step.ltx);
+   const session=await (step.ltx?readLtxSession:readH3Session)(job.baseUrl,owner.session);
+   const clipId=resolveClip(session.clips,continuitySource(owner,step.index),step.imported);
    if(!live.current||generation!==preparationGeneration.current)return;
    if(!clipId)throw new Error(t('studio.run.cont.noClip'));
-   setPlan(pinStep(plan,step.index,clipId,job.id));
+   setPlanOf(step.ltx,pinStep(owner,step.index,clipId,job.id));
   }catch(e){if(live.current&&generation===preparationGeneration.current){const message=e instanceof Error?e.message:String(e);setError(message);setAutoPlan(false);if(activeChain&&step.index<activeChain.shotIds.length-1)abortMovieChain(activeChain.n,step.index+1,activeChain.shotIds,message);}}
   finally{if(live.current&&generation===preparationGeneration.current)setResolving(false);}
  }
@@ -2165,7 +2173,7 @@ const promptTools=forgeContext&&<>
  const musicSettingPreferenceKeys=['studio.run.music.planning','studio.run.music.maxDuration','studio.run.music.audioEncoder','studio.run.music.abc','studio.run.music.generation','studio.run.music.ace','studio.run.music.ace.duration','studio.run.music.aceProfile'];
  const editMusic=<T,>(index:number,set:(value:T)=>void)=>(value:T)=>{if(beginner)beginnerMusicEdited.current.add(musicSettingPreferenceKeys[index]);set(value);};
  const previousBeginner=useRef(false),advancedSettings=useRef<Record<string,unknown>|null>(null);
- const advancedReferences=useRef<{imageRefs:typeof imageRefs;refs:typeof refs;refmods:typeof refmods;lastFrame:typeof lastFrame;lastOnlySrc:typeof lastOnlySrc;sourceVideo:typeof sourceVideo;framePeople:typeof framePeople;plan:typeof plan}|null>(null);
+ const advancedReferences=useRef<{imageRefs:typeof imageRefs;refs:typeof refs;refmods:typeof refmods;lastFrame:typeof lastFrame;lastOnlySrc:typeof lastOnlySrc;sourceVideo:typeof sourceVideo;framePeople:typeof framePeople;plan:ContinuityPlan;ltxPlan:ContinuityPlan;moviePlan?:ContinuityPlan}|null>(null);
  useEffect(()=>{
   if(beginner===previousBeginner.current)return;previousBeginner.current=beginner;
   if(beginner){
@@ -2173,8 +2181,8 @@ const promptTools=forgeContext&&<>
    const modeSharedPreferenceKeys=['studio.run.positive','studio.run.checkpoint','studio.run.pipeline','studio.run.aspect','studio.run.resolution',...musicPromptPreferenceKeys];// canvas size is authored intent, like prompt and model
    for(const key of modeSharedPreferenceKeys)delete saved[key];
    advancedSettings.current=saved;beginnerSamplingEdited.current=false;beginnerMusicEdited.current.clear();
-   advancedReferences.current={imageRefs,refs,refmods,lastFrame,lastOnlySrc,sourceVideo,framePeople,plan};
-   setSourceVideo(null);setImageRefs([]);setRefs([]);setRefmods([]);setFramePeople({});setLastFrame(null);setLastOnlySrc(null);setPlan(p=>({...p,enabled:false}));
+   advancedReferences.current={imageRefs,refs,refmods,lastFrame,lastOnlySrc,sourceVideo,framePeople,plan:userPlan,ltxPlan,moviePlan:moviePlan?.plan};
+   setSourceVideo(null);setImageRefs([]);setRefs([]);setRefmods([]);setFramePeople({});setLastFrame(null);setLastOnlySrc(null);setUserPlan(p=>({...p,enabled:false}));setLtxPlan(p=>({...p,enabled:false}));if(moviePlan)setPlan(p=>({...p,enabled:false}));
    setLoras(model&&beginnerLoraDraft.current?.model===identity(model)?beginnerLoraDraft.current.loras:[]);setNegative('');setPost(false);setTve(defaultTve);setDerope(defaultDerope);setDialRows([]);setH3Latent(defaultLatent);setLtxLatent(defaultLatent);setWildcardEnabled(false);setOptions(defaultOptions);setLyingSigma({...defaultLyingSigma});setSeedMode('random');setEdit('resample');setTextEncoder('');setVae('');setComponentOverrides(defaultComponentOverrides);
    // Entering Beginner keeps the user's Steps/CFG; only a model change resets them to family starting values.
    if(model&&!isMusic){startingSettings(model);setSteps(steps);setCfg(cfg);}beginnerModelKey.current=model?identity(model):'';
@@ -2184,7 +2192,7 @@ const promptTools=forgeContext&&<>
    const authored=captureStudioSettings();
    if(beginnerMusicEdited.current.size&&aceProfile)beginnerMusicEdited.current.add(musicSettingPreferenceKeys[7]);
    for(const key of beginnerMusicEdited.current)advancedSettings.current[key]=authored[key];
-   applyStudioSettings(advancedSettings.current);advancedSettings.current=null;const saved=advancedReferences.current;if(saved){setImageRefs(saved.imageRefs);setRefs(saved.refs);setRefmods(saved.refmods);setLastFrame(saved.lastFrame);setLastOnlySrc(saved.lastOnlySrc);setFramePeople(saved.framePeople);setSourceVideo(saved.sourceVideo);setPlan(saved.plan);advancedReferences.current=null;}}
+   applyStudioSettings(advancedSettings.current);advancedSettings.current=null;const saved=advancedReferences.current;if(saved){setImageRefs(saved.imageRefs);setRefs(saved.refs);setRefmods(saved.refmods);setLastFrame(saved.lastFrame);setLastOnlySrc(saved.lastOnlySrc);setFramePeople(saved.framePeople);setSourceVideo(saved.sourceVideo);setUserPlan(saved.plan);setLtxPlan(saved.ltxPlan);if(saved.moviePlan&&moviePlan)setPlan(saved.moviePlan);advancedReferences.current=null;}}
  },[beginner]);
  useEffect(()=>{if(!beginner||!model)return;const sameModel=beginnerModelKey.current===identity(model);beginnerModelKey.current=identity(model);const draft=beginnerLoraDraft.current;const allowed=new Set(beginnerLoraModels.map(m=>m.name));setLoras(!isGguf(model.name)&&draft?.model===identity(model)?draft.loras.filter(l=>allowed.has(l.name)):[]);if(!isMusic){startingSettings(model);if(sameModel){setSteps(steps);setCfg(cfg);}}const fromWizard=wizardBeginnerSize.current;if(fromWizard?.model===identity(model)){wizardBeginnerSize.current=null;if(fromWizard.size){setWidth(fromWizard.size.width);setHeight(fromWizard.size.height);setResolution('fixed');}if(fromWizard.cfg!==undefined)setCfg(fromWizard.cfg);if(fromWizard.sampling)applySampling(fromWizard.sampling);if(fromWizard.resolution&&(fromWizard.resolution==='model'||Object.hasOwn(resolutions,fromWizard.resolution)))setResolution(fromWizard.resolution);}const wizardSeconds=fromWizard?.model===identity(model)?fromWizard.seconds:undefined;const videoDefaults=familyOf(model)?.video;setVideo({...defaultVideo,...(videoDefaults?{seconds:videoDefaults.seconds,fps:videoDefaults.fps}:{}),...(wizardSeconds?{seconds:wizardSeconds}:{})});},[beginner,model?.path,model?.name,model?.family]);
  // Only authored intent is shared across restarts. Automatic beginner settings must

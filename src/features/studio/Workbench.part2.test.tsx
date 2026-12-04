@@ -93,7 +93,7 @@ test('issue #80: with Continuity active a plain Run captures its checkpoint as a
 
 test('LTX Continuity: a plain Run captures a new take, a planner step pins the checkpoint tail and sends overlap + new frames',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
- localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'ltx-test',outputMode:'full',ltxOverlapFrames:25,steps:[]}));
+ localStorage.setItem('deas.pref.studio.run.continuity.ltx',JSON.stringify({enabled:true,session:'ltx-test',outputMode:'full',ltxOverlapFrames:25,steps:[]}));
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
  vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
  vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('ltx','failed'),error:'fixture'});
@@ -106,7 +106,7 @@ test('LTX Continuity: a plain Run captures a new take, a planner step pins the c
  expect(take.ltx.continuity).not.toHaveProperty('overlapFrames');
  cleanup();
  vi.mocked(runWorkbenchJob).mockClear();
- localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'ltx-test',outputMode:'full',ltxOverlapFrames:25,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[{id:'one',seconds:4,action:'she turns around'}]}));
+ localStorage.setItem('deas.pref.studio.run.continuity.ltx',JSON.stringify({enabled:true,session:'ltx-test',outputMode:'full',ltxOverlapFrames:25,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[{id:'one',seconds:4,action:'she turns around'}]}));
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
  await waitFor(()=>expect(screen.getByRole('button',{name:'Storyboard'})).toBeTruthy());
  fireEvent.click(screen.getByRole('button',{name:'Storyboard'}));
@@ -120,6 +120,26 @@ test('LTX Continuity: a plain Run captures a new take, a planner step pins the c
  expect(next).toMatchObject({frames:121,positivePrompt:'she turns around',ltx:{continuity:{session:'ltx-test',sourceId:'clip_1',capture:true,overlapFrames:25}}});
  expect(next.firstFrame).toBeUndefined();
  expect(readH3Session).not.toHaveBeenCalled();
+});
+
+test('LTX storyboard and MiniMax H3 Continuity keep separate plans; an old shared LTX plan moves to the LTX key once',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ // A pre-0.3.87 shared plan: an H3 step plus an LTX generation with segments.
+ localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'shared',outputMode:'full',ltxEpsilon:0.5,source:{clipId:'ltx_clip',endpoint:evidence.baseUrl,frames:73},
+  steps:[{id:'h3',seconds:5,action:'h3 action'},{id:'ltx',seconds:4,action:'',segments:[{id:'a',seconds:2,prompt:'one'},{id:'b',seconds:2,prompt:'two'}]}]}));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
+ vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Storyboard'})).toBeTruthy());
+ const h3=JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!),ltx=JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity.ltx')!);
+ expect(ltx.steps.map((s:{id:string})=>s.id)).toEqual(['h3','ltx']);
+ expect(h3).toMatchObject({session:'shared',steps:[{id:'h3',action:'h3 action'}]});
+ expect(h3).not.toHaveProperty('source');expect(h3).not.toHaveProperty('ltxEpsilon');
+ // Editing the storyboard never touches the H3 plan.
+ fireEvent.click(screen.getByRole('button',{name:'Storyboard'}));
+ fireEvent.click(screen.getByRole('dialog',{name:'Storyboard'}).querySelector('[data-story-add]')!);
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity.ltx')!).steps.length).toBe(3);
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!)).toEqual(h3);
 });
 
 test('LTX 2.5 runs as the ltx-2 intent with one Gemma 4 file and no projection',async()=>{
@@ -144,7 +164,7 @@ test('LTX 2.5 runs as the ltx-2 intent with one Gemma 4 file and no projection',
 test('LTX storyboard: generations hold segments; two or more compile to the relay timeline, one stays a plain prompt',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  const step=(id:string,segments:{id:string;seconds:number;prompt:string}[])=>({id,seconds:segments.reduce((n,s)=>n+s.seconds,0),action:segments.length===1?segments[0].prompt:'',segments});
- localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'story-test',outputMode:'full',ltxOverlapFrames:25,ltxEpsilon:0.5,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},
+ localStorage.setItem('deas.pref.studio.run.continuity.ltx',JSON.stringify({enabled:true,session:'story-test',outputMode:'full',ltxOverlapFrames:25,ltxEpsilon:0.5,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},
   steps:[step('one',[{id:'a',seconds:2,prompt:'she walks | fast'},{id:'b',seconds:2,prompt:'she stops'}]),step('two',[{id:'c',seconds:3,prompt:'she smiles'}])]}));
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
  vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
@@ -165,7 +185,7 @@ test('LTX storyboard: generations hold segments; two or more compile to the rela
  cleanup();
  vi.mocked(runWorkbenchJob).mockClear();
  const one=step('one',[{id:'a',seconds:3,prompt:'she smiles'}]);
- localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'story-test',outputMode:'full',source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[one]}));
+ localStorage.setItem('deas.pref.studio.run.continuity.ltx',JSON.stringify({enabled:true,session:'story-test',outputMode:'full',source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[one]}));
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
  await waitFor(()=>expect(screen.getByRole('button',{name:'Storyboard'})).toBeTruthy());
  fireEvent.click(screen.getByRole('button',{name:'Storyboard'}));
@@ -180,7 +200,7 @@ test('LTX storyboard: a segment pins a Reference image at its start/end frame an
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  const seg=(id:string,seconds:number,guide?:object)=>({id,seconds,prompt:'',...(guide?{guide}:{})});
  const segments=[seg('a',2,{path:'/env/ComfyUI/input/ref.png',at:'start'}),seg('b',2,{path:'/env/ComfyUI/input/ref.png',at:'end'})];
- localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'story-guide',outputMode:'segment',ltxOverlapFrames:25,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[{id:'one',seconds:4,action:'',segments}]}));
+ localStorage.setItem('deas.pref.studio.run.continuity.ltx',JSON.stringify({enabled:true,session:'story-guide',outputMode:'segment',ltxOverlapFrames:25,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[{id:'one',seconds:4,action:'',segments}]}));
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
  vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
  vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('story-guide','failed'),error:'fixture'});
@@ -201,7 +221,7 @@ test('LTX storyboard: a segment pins a Reference image at its start/end frame an
 
 test('LTX storyboard editing keeps seconds and the single-segment action in step',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
- localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'story-edit',outputMode:'full',steps:[{id:'one',seconds:5,action:'start'}]}));
+ localStorage.setItem('deas.pref.studio.run.continuity.ltx',JSON.stringify({enabled:true,session:'story-edit',outputMode:'full',steps:[{id:'one',seconds:5,action:'start'}]}));
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
  vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
@@ -209,20 +229,20 @@ test('LTX storyboard editing keeps seconds and the single-segment action in step
  fireEvent.click(screen.getByRole('button',{name:'Storyboard'}));
  const dialog=screen.getByRole('dialog',{name:'Storyboard'});
  fireEvent.click(dialog.querySelector('[data-story-add-segment]')!);
- const stored=()=>JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!).steps[0];
+ const stored=()=>JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity.ltx')!).steps[0];
  expect(stored()).toMatchObject({seconds:7,action:''});
  expect(stored().segments.map((x:{prompt:string})=>x.prompt)).toEqual(['start','']);
  fireEvent.click(within(dialog).getAllByRole('button',{name:'Remove segment'})[1]);
  expect(stored()).toMatchObject({seconds:5,action:'start'});
  fireEvent.click(dialog.querySelector('[data-story-add]')!);
- expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!).steps.length).toBe(2);
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity.ltx')!).steps.length).toBe(2);
 });
 
 test('LTX storyboard: generation 1 inherits the main prompt, references are edited in place and an unpinned one counts from the first new frame',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  localStorage.setItem('deas.pref.studio.run.positive','"red coat, café"');
  vi.stubGlobal('Image',class{naturalWidth=1280;naturalHeight=704;onload=()=>{};set src(_:string){queueMicrotask(()=>this.onload());}});
- localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'story-main',outputMode:'full',ltxOverlapFrames:25,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[{id:'one',seconds:4,action:'she turns',segments:[{id:'a',seconds:4,prompt:'she turns'}]}]}));
+ localStorage.setItem('deas.pref.studio.run.continuity.ltx',JSON.stringify({enabled:true,session:'story-main',outputMode:'full',ltxOverlapFrames:25,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[{id:'one',seconds:4,action:'she turns',segments:[{id:'a',seconds:4,prompt:'she turns'}]}]}));
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
  vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
  vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('story-main','failed'),error:'fixture'});

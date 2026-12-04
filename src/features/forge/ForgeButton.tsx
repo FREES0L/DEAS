@@ -232,7 +232,13 @@ export function ForgeButton({ endpoint, root, dialect, value, image, onApply, on
   };
   const cancel = () => { const current = request.current; if (!current) return; current.cancelled = true; changeBusy(false); (current.id ? cancelForge(current.endpoint, current.root, current.id) : nativeForgeCancel()).catch(e => { if (request.current === current) setError(forgeError(e)); }); };
   const stale = !!h3 && !!result && draftFit !== fit;
-  const level = (key: string, v: number, set: (n: number) => void) => <label className="forge-field"><span>{t(key)} {v}</span><input type="range" min={1} max={10} value={v} onChange={e => set(Number(e.target.value))}/></label>;
+  // The writer's own names for the ten steps (H3 Forge: `detail_levels` and the creativity presets); a bare number without them.
+  const named = (key: string, n: number) => { const s = key === 'forge.detail' ? forge.list?.detail_levels?.[String(n)] : forge.list?.creativity[n - 1]; return s ? s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, ' ') : ''; };
+  const level = (key: string, v: number, set: (n: number) => void) => <label className="forge-ladder" data-forge-level={key.slice(6)}>
+    <span className="forge-ladder-head"><span>{t(key)}</span><span className="forge-ladder-readout" aria-hidden="true">{named(key, v) ? `${v} · ${named(key, v)}` : v}</span></span>
+    <input type="range" aria-label={`${t(key)} ${v}`} aria-valuetext={named(key, v) || String(v)} min={1} max={10} value={v} onChange={e => set(Number(e.target.value))}/>
+    {named(key, 1) && named(key, 10) && <span className="forge-ladder-ends"><i>{named(key, 1)}</i><i>{named(key, 10)}</i></span>}
+  </label>;
   return <div className={inline ? 'forge-controls' : 'forge-anchor'}>
     {!inline && <button ref={opener} type="button" className="forge-hammer" data-forge-open aria-expanded={open} disabled={disabled && !onWildcards} aria-label={t('forge.button')} title={t(onWildcards ? 'wildcards.choose' : !root ? 'forge.noBackend' : !dialect ? 'forge.noDialect' : 'forge.button')} onClick={toggle}>
       <HammerIcon/>

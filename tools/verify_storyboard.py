@@ -19,7 +19,7 @@ PLAN = {'enabled': True, 'session': 'story-fixture', 'outputMode': 'full', 'step
 INIT = r"""
 localStorage.clear(); localStorage.setItem('deas.locale.v1', LOCALE);
 localStorage.setItem('deas.pref.studio.run.pipeline', JSON.stringify('t2v'));
-localStorage.setItem('deas.pref.studio.run.continuity', JSON.stringify(PLAN));
+localStorage.setItem('deas.pref.studio.run.continuity.ltx', JSON.stringify(PLAN));
 localStorage.setItem('deas.pref.studio.run.positive', JSON.stringify('A woman in a red coat stands in a dim café, cinematic, 35mm film grain.'));
 window.isTauri=true; window.__calls=[]; window.__unexpected=[];
 let callback=0;
@@ -94,10 +94,10 @@ def main():
                     box = handle.bounding_box(); bar = dialog.locator('.story-segbar').nth(1).bounding_box()
                     page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2); page.mouse.down()
                     page.mouse.move(box['x'] + bar['width'] / 6, box['y'] + box['height'] / 2, steps=5); page.mouse.up()
-                    segs = page.evaluate('JSON.parse(localStorage.getItem("deas.pref.studio.run.continuity")).steps[1].segments.map(s=>s.seconds)')
+                    segs = page.evaluate('JSON.parse(localStorage.getItem("deas.pref.studio.run.continuity.ltx")).steps[1].segments.map(s=>s.seconds)')
                     assert segs[0] > 3 and abs(sum(segs) - 6) < 1e-6, segs
                     handle.focus(); page.keyboard.press('ArrowLeft')
-                    segs2 = page.evaluate('JSON.parse(localStorage.getItem("deas.pref.studio.run.continuity")).steps[1].segments.map(s=>s.seconds)')
+                    segs2 = page.evaluate('JSON.parse(localStorage.getItem("deas.pref.studio.run.continuity.ltx")).steps[1].segments.map(s=>s.seconds)')
                     assert abs(segs2[0] - (segs[0] - 0.25)) < 1e-6, (segs, segs2)
                     # Edit References opens the References overlay ON TOP of the storyboard; a picked image becomes a reference.
                     dialog.locator('[data-story-open-references]').click()

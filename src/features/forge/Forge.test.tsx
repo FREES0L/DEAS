@@ -19,7 +19,7 @@ it('routes the MOSS generation family to the existing MOSS prompt writer', () =>
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn(() => true), convertFileSrc: (p: string) => p }));
 vi.mock('@tauri-apps/api/webview', () => ({ getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }) }));
-const models = { models: [{ id: 'ollama:qwen', label: 'qwen' }], errors: {}, creativity: ['literal', 'precise', 'faithful', 'measured', 'balanced', 'loose', 'inventive', 'creative', 'daring', 'wild'], shot_counts: ['Auto', 1, 2], default_shots: 'Auto', durations: [5, 8] };
+const models = { models: [{ id: 'ollama:qwen', label: 'qwen' }], errors: {}, detail_levels: { 1: 'Bare', 5: 'Standard', 7: 'Rich', 10: 'Exhaustive' } as Record<string, string>, creativity: ['literal', 'precise', 'faithful', 'measured', 'balanced', 'loose', 'inventive', 'creative', 'daring', 'wild'], shot_counts: ['Auto', 1, 2], default_shots: 'Auto', durations: [5, 8] };
 const nativeTargets = { source: { commit: 'test' }, creativity: models.creativity, targets: ['illustrious', 'anima', 'krea2', 'moss'].map(key => ({ key, label: key, modes: [], defaultMode: null, optional: ['Reasoning', 'Negative prompt'], qualityPresets: [], styles: [], aspectRatios: null, hasNegative: key !== 'krea2', tools: true, guidance: [] })) };
 const nativeCalls = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === 'native_forge_write').map(([, a]) => a as { root: string; request: Record<string, unknown> });
 const forgeCalls = () => vi.mocked(invoke).mock.calls.filter(([c]) => c === 'native_forge').map(([, a]) => a as { route: string; body: Record<string, unknown> });
@@ -53,7 +53,12 @@ it('retained inline H3 editor waits for its tab and keeps shots, cards, drafts a
   fireEvent.change(screen.getByRole('combobox',{name:'Shots'}),{target:{value:'2'}});
   fireEvent.change(document.querySelector('[data-forge-shot="2"]')!,{target:{value:'turn left'}});
   fireEvent.change(screen.getByRole('textbox',{name:'Card of Character 2'}),{target:{value:'blue coat'}});
+  // Each step carries the writer's name for it (issue #83): readout, value text and the two ends.
+  expect(document.querySelector('[data-forge-level="detail"] .forge-ladder-readout')?.textContent).toBe('5 · Standard');
+  expect(document.querySelector('[data-forge-level="creativity"] .forge-ladder-readout')?.textContent).toBe('5 · Balanced');
+  expect(document.querySelector('[data-forge-level="creativity"] .forge-ladder-ends')?.textContent).toBe('LiteralWild');
   fireEvent.change(screen.getByRole('slider',{name:'Detail 5'}),{target:{value:'7'}});
+  expect(screen.getByRole('slider',{name:'Detail 7'}).getAttribute('aria-valuetext')).toBe('Rich');
   fireEvent.click(screen.getByRole('button',{name:'Write'}));
   await screen.findByRole('button',{name:'Apply'});
   expect(forgeCalls().find(c=>c.route==='h3')!.body).toMatchObject({detail:7,shots:2,shot_briefs:['','turn left'],cast:{2:'blue coat'}});

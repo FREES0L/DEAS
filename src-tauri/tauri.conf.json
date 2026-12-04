@@ -1,6 +1,6 @@
 {
   "productName": "DEAS",
-  "version": "0.3.86",
+  "version": "0.3.87",
   "identifier": "com.dasiwa.deas",
   "build": {
     "frontendDist": "../dist",

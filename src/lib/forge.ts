@@ -4,7 +4,7 @@ import type { Size } from './resolution';
 
 /** Prompt Forge runs in the DaSiWa node pack on the backend; `native_forge` forwards one call and adds DEAS's saved LLM endpoint. */
 export interface ForgeModel { id: string; label: string; disabled?: boolean }
-export interface ForgeModels { models: ForgeModel[]; errors: Record<string, string>; creativity: string[]; shot_counts: (string | number)[]; default_shots: string | number; durations?: number[] }
+export interface ForgeModels { models: ForgeModel[]; errors: Record<string, string>; /** H3 Forge: the name of each Detail step ("1"…"10"). */ detail_levels?: Record<string, string>; creativity: string[]; shot_counts: (string | number)[]; default_shots: string | number; durations?: number[] }
 export interface WriteRequest { model: string; write_for: string; idea: string; detail?: number; creativity?: number; /** ComfyUI LoadImage names: input-folder relative, or `name [output]`. */ images?: string[] }
 /** One Director Forge reference (`js/minimax_h3_forge_state.js::forgeReferences`): `path` uses ComfyUI LoadImage names: input-relative or `name [output]`. */
 export interface PeopleBox { n:number; box:[number,number,number,number] }
