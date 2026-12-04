@@ -122,6 +122,31 @@ test('LTX Continuity: a plain Run captures a new take, a planner step pins the c
  expect(readH3Session).not.toHaveBeenCalled();
 });
 
+test('LTX prompt timeline: opens from its own dock button and reaches the intent only when active',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
+ vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
+ vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('ltx-tl','failed'),error:'fixture'});
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ expect((vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {ltx:object}).ltx).not.toHaveProperty('timeline');
+ fireEvent.click(screen.getByRole('button',{name:'Timeline · off'}));
+ const dialog=screen.getByRole('dialog',{name:'Prompt timeline'});
+ expect(dialog.querySelectorAll('[data-ltx-segment]').length).toBe(2);
+ fireEvent.click(within(dialog).getByRole('checkbox',{name:'Prompt timeline active'}));
+ fireEvent.change(within(dialog).getByRole('textbox',{name:'Segment 1: Prompt'}),{target:{value:'she walks | fast'}});
+ fireEvent.change(within(dialog).getByRole('textbox',{name:'Segment 2: Prompt'}),{target:{value:'she stops'}});
+ fireEvent.change(within(dialog).getByRole('spinbutton',{name:'Segment 2: Seconds'}),{target:{value:'3'}});
+ fireEvent.click(within(dialog).getByRole('button',{name:'Close'}));
+ expect(screen.getByRole('button',{name:'Timeline'})).toBeTruthy();
+ vi.mocked(runWorkbenchJob).mockClear();
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ expect((vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {ltx:{timeline:object}}).ltx.timeline).toEqual({segments:[{seconds:2,prompt:'she walks , fast'},{seconds:3,prompt:'she stops'}]});
+});
+
 test('late latent capability replies from an old endpoint cannot enable the new backend',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  localStorage.setItem('deas.pref.studio.run.latent.ltx',JSON.stringify({enabled:true,model:'ltx-post.safetensors',scale:2,steps:1,denoise:0.2}));

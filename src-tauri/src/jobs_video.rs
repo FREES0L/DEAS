@@ -145,6 +145,8 @@ pub(crate) const LTX_CONTINUITY_NODES: [&str; 3] = [
     "DaSiWaLTXContinuityAppend",
     "DaSiWaLTXContinuityPublish",
 ];
+/// Prompt Relay timeline: the DaSiWa LTX Director node (renamed fork, `nodes/ltx_director`) supplies the relay-patched model and conditioning.
+pub(crate) const LTX_DIRECTOR_NODES: [&str; 1] = ["DaSiWaLTXDirector"];
 pub(crate) const H3_CONTINUITY_NODES: [&str; 6] = [
     "DaSiWaH3ContinuitySegmentPrepare",
     "DaSiWaH3ContinuitySegmentDecode",
@@ -938,6 +940,35 @@ fn validate_ltx_continuity(i: &Value, frames: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// `ltx.timeline`: Prompt Relay segments (2-32, each with its seconds and prompt) over the sampled window; one sampling pass,
+/// because the relay mask is built for the first pass's token grid.
+fn validate_ltx_timeline(i: &Value) -> Result<(), String> {
+    let Some(t) = i["ltx"].get("timeline") else {
+        return Ok(());
+    };
+    let ok = keys_in(t, &["globalPrompt", "segments", "epsilon"])
+        && t.get("globalPrompt")
+            .is_none_or(|g| g.as_str().is_some_and(|g| g.len() <= 4000))
+        && t.get("epsilon").is_none_or(|e| finite(e, 0.0001, 0.99))
+        && t["segments"].as_array().is_some_and(|a| {
+            (2..=32).contains(&a.len())
+                && a.iter().all(|s| {
+                    keys_in(s, &["seconds", "prompt"])
+                        && finite(&s["seconds"], 0.1, 60.0)
+                        && s["prompt"]
+                            .as_str()
+                            .is_some_and(|p| p.len() <= 4000 && !p.contains('|'))
+                })
+        });
+    if !ok {
+        return Err("Invalid ltx.timeline: {globalPrompt?, epsilon 0.0001-0.99?, segments: 2-32 x {seconds 0.1-60, prompt without '|'}}".into());
+    }
+    if i["ltx"]["passes"] != 1 {
+        return Err("ltx.timeline needs one sampling pass".into());
+    }
+    Ok(())
+}
+
 fn validate_ltx(l: &Value, frames: u64, source: bool) -> Result<(), String> {
     let passes = l["passes"].as_u64().unwrap_or(0);
     // Keyframes (multi-reference): an image at a pixel frame (-1 = last) with its guide strength.
@@ -976,6 +1007,7 @@ fn validate_ltx(l: &Value, frames: u64, source: bool) -> Result<(), String> {
             "keyframes",
             "sourceStrength",
             "continuity",
+            "timeline",
         ],
     ) && ["textProjection", "audioVae"]
         .iter()
@@ -1756,6 +1788,7 @@ pub(crate) fn validate(i: &Value) -> Result<&str, String> {
         "ltx-2" => {
             validate_ltx(&i["ltx"], frames, i.get("sourceVideo").is_some())?;
             validate_ltx_continuity(i, frames)?;
+            validate_ltx_timeline(i)?;
         }
         "wan" => validate_wan(&i["wan"], steps)?,
         _ => validate_h3(&i["h3"])?,
@@ -2199,7 +2232,7 @@ fn ltx(i: &Value) -> Value {
         "EA":{"class_type":"LTXVEmptyLatentAudio","inputs":{"frames_number":i["frames"],"frame_rate":i["frameRate"],"batch_size":1,"audio_vae":["AV",0]}},
     });
     let mut clip = json!(["C", 0]);
-    let model = model_chain(
+    let mut model = model_chain(
         &mut g,
         "",
         json!(["1", 0]),
@@ -2208,11 +2241,46 @@ fn ltx(i: &Value) -> Value {
         "LTXVChunkFeedForward",
         "dim_threshold",
     );
-    g["2"] =
-        json!({"class_type":"CLIPTextEncode","inputs":{"text":i["positivePrompt"],"clip":clip}});
+    let mut positive = json!(["2", 0]);
+    if let Some(t) = l.get("timeline") {
+        // Prompt Relay through the DaSiWa LTX Director node (only its model patch and relay conditioning are used; the
+        // latents, guides and audio stay DEAS's own). A continuation's pinned overlap belongs to the first segment.
+        let fps = i["frameRate"].as_f64().unwrap_or(24.0);
+        let overlap = l["continuity"]["overlapFrames"].as_u64().unwrap_or(0)
+            * u64::from(l["continuity"]["sourceId"] != "");
+        let segments = t["segments"].as_array().cloned().unwrap_or_default();
+        let lengths: Vec<String> = segments
+            .iter()
+            .enumerate()
+            .map(|(n, s)| {
+                let frames = (s["seconds"].as_f64().unwrap_or(1.0) * fps).round() as u64;
+                (frames.max(1) + if n == 0 { overlap } else { 0 }).to_string()
+            })
+            .collect();
+        let prompts: Vec<&str> = segments
+            .iter()
+            .map(|s| s["prompt"].as_str().unwrap_or(""))
+            .collect();
+        let global = t["globalPrompt"]
+            .as_str()
+            .filter(|g| !g.trim().is_empty())
+            .unwrap_or(i["positivePrompt"].as_str().unwrap_or(""));
+        let frames = i["frames"].as_u64().unwrap_or(1);
+        g["TD"] = json!({"class_type":"DaSiWaLTXDirector","inputs":{
+            "model":model,"clip":clip,"optional_latent":["EL",0],"global_prompt":global,
+            "start_second":0.0,"end_second":frames as f64 / fps,"duration_seconds":frames as f64 / fps,
+            "start_frame":0,"end_frame":frames,"duration_frames":frames,"timeline_data":"","guide_strength":"",
+            "local_prompts":prompts.join("|"),"segment_lengths":lengths.join(","),
+            "epsilon":t.get("epsilon").cloned().unwrap_or(json!(0.001))}});
+        model = json!(["TD", 0]);
+        positive = json!(["TD", 1]);
+    }
+    if l.get("timeline").is_none() {
+        g["2"] = json!({"class_type":"CLIPTextEncode","inputs":{"text":i["positivePrompt"],"clip":clip}});
+    }
     g["3"] =
         json!({"class_type":"CLIPTextEncode","inputs":{"text":i["negativePrompt"],"clip":clip}});
-    g["CN"] = json!({"class_type":"LTXVConditioning","inputs":{"positive":["2",0],"negative":["3",0],"frame_rate":i["frameRate"]}});
+    g["CN"] = json!({"class_type":"LTXVConditioning","inputs":{"positive":positive,"negative":["3",0],"frame_rate":i["frameRate"]}});
     // Guides the way the Director adds them, after LTXVPreprocess(img_compression 18): a source video as one
     // multi-frame guide at 0 (video-to-video), first frame at 0, keyframe images at their frame, last frame at -1.
     let mut sources: Vec<(String, Value, i64, f64)> = vec![];

@@ -294,7 +294,7 @@ Unless an item says otherwise, these stay open product-wide: Windows/WebView2 ru
 - [ ] LTX 2.5 real run (FP8 downloaded to `models/unet/LTX2`, Gemma 4 single-file text encoder, 2.5 VAEs): same seam/audio measurement; confirm the 2.5 latent layout is 8k+1 with 128 channels, and the audio latent shape matches the audio VAE.
 - [ ] Multi-pass (half-resolution pass 1 + latent upsample) and latent-upscale continuity: the pinned tail must exist at the pass-1 canvas; today the validator refuses them. Decide between storing the pass-1 latent as the checkpoint or scaling the tail.
 - [ ] Segment-only output (decode just the new window) for long chains, and Join clips for LTX session segments.
-- [ ] DaSiWa LTX Director in DEAS: a native timeline panel (per-segment prompts, guide images with strengths, optional IC-LoRA/motion/audio segments) that compiles to the existing core nodes; then wire the forked Director node behind Continuity in the pack workflow.
+- [ ] DaSiWa LTX Director in DEAS — **prompt timeline landed in 0.3.80** (Timeline overlay → `ltx.timeline` → Director node, Prompt Relay only; CPU/fixture + one LTX 2.3 GPU run). Remaining: timeline-placed guide images with strengths (today References keyframes), IC-LoRA/motion video and audio segments, retake mode, multi-pass compatibility of the relay mask, a drag-resize bar, LTX 2.5 run, native/Windows click-through.
 - [ ] Native Linux and Windows click-through of the LTX Continuity panel; tail-guide quality (latent tail versus re-encoded frames) on more than one clip and prompt.
 
 #### V-10 · Later recipe features (W6)

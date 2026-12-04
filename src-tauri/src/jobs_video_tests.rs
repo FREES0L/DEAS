@@ -1134,6 +1134,51 @@ fn wildcard_seed_is_accepted_and_bounded_in_video_intents() {
 }
 
 #[test]
+fn ltx_timeline_routes_the_model_and_positive_through_the_director_node() {
+    let mut i = ltx();
+    i["ltx"]["timeline"] = json!({"epsilon":0.5,"segments":[
+        {"seconds":2.0,"prompt":"she walks"},{"seconds":3.0,"prompt":""}]});
+    let g = compile(&i).unwrap();
+    let td = &g["TD"]["inputs"];
+    assert_eq!(td["local_prompts"], json!("she walks|"));
+    assert_eq!(td["segment_lengths"], json!("48,72"));
+    assert_eq!(td["global_prompt"], json!("a fox"));
+    assert_eq!(td["optional_latent"], json!(["EL", 0]));
+    assert_eq!(td["epsilon"], json!(0.5));
+    assert_eq!(g["CN"]["inputs"]["positive"], json!(["TD", 1]));
+    assert_eq!(g["GU"]["inputs"]["model"], json!(["TD", 0]));
+    assert!(
+        g.get("2").is_none(),
+        "the relay conditioning replaces the plain encode"
+    );
+
+    // A continuation spends its pinned overlap in the first segment.
+    let mut next = i.clone();
+    next["ltx"]["continuity"] =
+        json!({"session":"deas-ab12cd34","sourceId":"clip_1","capture":true,"overlapFrames":25});
+    assert_eq!(
+        compile(&next).unwrap()["TD"]["inputs"]["segment_lengths"],
+        json!("73,72")
+    );
+
+    for bad in [
+        json!({"segments":[{"seconds":2.0,"prompt":"only one"}]}),
+        json!({"segments":[{"seconds":2.0,"prompt":"a|b"},{"seconds":2.0,"prompt":"c"}]}),
+        json!({"segments":[{"seconds":0.0,"prompt":"a"},{"seconds":2.0,"prompt":"c"}]}),
+        json!({"epsilon":2.0,"segments":[{"seconds":1.0,"prompt":"a"},{"seconds":2.0,"prompt":"c"}]}),
+        json!({"segments":[{"seconds":1.0,"prompt":"a"},{"seconds":2.0,"prompt":"c"}],"x":1}),
+    ] {
+        let mut b = ltx();
+        b["ltx"]["timeline"] = bad;
+        assert!(compile(&b).is_err());
+    }
+    let mut multi = i.clone();
+    multi["ltx"]["passes"] = json!(2);
+    multi["ltx"]["spatialUpscaler"] = json!("u.safetensors");
+    assert!(compile(&multi).is_err());
+}
+
+#[test]
 fn ltx_continuity_pins_the_checkpoint_tail_and_publishes_the_export() {
     // New take: the window is plain sampled, appended and staged; the exporter's file publishes the ticket.
     let mut take = ltx();

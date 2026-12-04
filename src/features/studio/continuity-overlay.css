@@ -40,3 +40,16 @@
   .continuity-overlay .wb-cont-action { grid-column: 1 / -1; grid-row: 2; }
   .continuity-overlay .wb-cont-state { grid-column: 1 / -1; }
 }
+
+/* LTX prompt timeline: proportional segment bar; each segment index keeps one of six hues. */
+.continuity-overlay .wb-ltx-timeline-bar { display: flex; height: 1.4rem; border-radius: 4px; overflow: hidden; margin: .5rem 0; }
+.continuity-overlay .wb-ltx-timeline-bar > span { min-width: 4px; }
+.continuity-overlay [data-ltx-hue="0"] { --ltx-hue: 215; }
+.continuity-overlay [data-ltx-hue="1"] { --ltx-hue: 25; }
+.continuity-overlay [data-ltx-hue="2"] { --ltx-hue: 150; }
+.continuity-overlay [data-ltx-hue="3"] { --ltx-hue: 290; }
+.continuity-overlay [data-ltx-hue="4"] { --ltx-hue: 52; }
+.continuity-overlay [data-ltx-hue="5"] { --ltx-hue: 185; }
+.continuity-overlay .wb-ltx-timeline-bar > span[data-ltx-hue] { background: hsl(var(--ltx-hue) 60% 55%); }
+.continuity-overlay .wb-cont-index[data-ltx-hue] { color: hsl(var(--ltx-hue) 60% 62%); font-weight: 600; }
+.continuity-overlay [data-ltx-segment] textarea { min-height: 3.2rem; }
