@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.81
+
+- **LTX Continuity now works with multiple passes and the final latent upscale.** Every sampling pass pins the source tail at its own canvas: the checkpoint keeps the cumulative latent at the last sampled size plus the first (half-size) pass's tail, and a final latent upscale runs after the checkpoint is staged, so the checkpoint never holds upscaled data. Keep the same pass count along a chain: a single-pass checkpoint cannot seed a multi-pass step (clear error), the reverse works. Needs the node pack update (Backend → Upgrade). Verified on the graph/CPU level only so far; the real-model seam check is open (PLAN V-19).
+
 ## 0.3.80
 
 - **New: LTX prompt timeline.** With an LTX 2.x video model the dock gains a **Timeline** button (own overlay, switch default OFF): optional global prompt, 2–32 consecutive segments with their own seconds and prompt, a proportional bar and a transition-softness value. Active, it compiles to Prompt Relay through the node pack's **DaSiWa LTX Director** node (`ltx.timeline` intent; only the relay-patched model and conditioning come from the node, latents, guides, audio and Continuity stay DEAS's own). A continuation spends its pinned overlap in the first segment. One sampling pass is required (the relay mask is built for the first pass's token grid); image guides stay in References. Measured on LTX 2.3: new take and a 73→145-frame continuation both ran with two relay segments (latent segments [5,5] and [8,5]); seam difference stayed within the clip's motion range, no cut. Needs the pack's `nodes/ltx_director` (Backend → Upgrade).

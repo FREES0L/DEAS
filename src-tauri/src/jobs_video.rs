@@ -924,15 +924,11 @@ fn validate_ltx_continuity(i: &Value, frames: u64) -> Result<(), String> {
     if !ok {
         return Err("Invalid ltx.continuity: {session, sourceId ('' = new take), capture, overlapFrames 8k+1 (9-241, shorter than frames; required with a sourceId)}".into());
     }
-    if i["ltx"]["passes"] != 1
-        || ["latentUpscale", "videoPost", "faceRefine"]
-            .iter()
-            .any(|k| i.get(*k).is_some())
+    if ["videoPost", "faceRefine"]
+        .iter()
+        .any(|k| i.get(*k).is_some())
     {
-        return Err(
-            "ltx.continuity needs one sampling pass and no latent upscale or post-processing"
-                .into(),
-        );
+        return Err("ltx.continuity cannot be combined with post-processing".into());
     }
     if !source.is_empty() && (i.get("firstFrame").is_some() || i.get("sourceVideo").is_some()) {
         return Err("A continuation carries no first frame or source video: its first frames are the checkpoint's tail".into());
@@ -2175,17 +2171,24 @@ fn ltx_pass(
     }
     let (mut pos, mut neg) = (json!([cond[0].clone(), 0]), json!([cond[0].clone(), 1]));
     let mut audio = audio;
-    let continuity = i["ltx"].get("continuity").filter(|_| suffix.is_empty());
+    // Every sampling pass pins the tail at its own canvas: the first pass of a multi-pass run the checkpoint's half-size tail.
+    let continuity = i["ltx"].get("continuity");
     if let Some(c) = continuity {
-        g["CP"] = json!({"class_type":"DaSiWaLTXContinuityPrepare","inputs":{
+        let stream = if suffix.is_empty() && i["ltx"]["passes"] != 1 {
+            "first_pass"
+        } else {
+            "final"
+        };
+        let prepare = format!("CP{suffix}");
+        g[&prepare] = json!({"class_type":"DaSiWaLTXContinuityPrepare","inputs":{
             "positive":pos,"negative":neg,"vae":["V",0],"video_latent":latent,"audio_latent":audio,
             "session":c["session"],"source_id":c["sourceId"],"overlap_frames":c.get("overlapFrames").cloned().unwrap_or(json!(25)),
-            "strength":1.0,"fps":i["frameRate"],"capture":c["capture"]}});
+            "strength":1.0,"fps":i["frameRate"],"capture":c["capture"],"stream":stream}});
         (pos, neg, latent, audio) = (
-            json!(["CP", 0]),
-            json!(["CP", 1]),
-            json!(["CP", 2]),
-            json!(["CP", 3]),
+            json!([prepare.clone(), 0]),
+            json!([prepare.clone(), 1]),
+            json!([prepare.clone(), 2]),
+            json!([prepare, 3]),
         );
     }
     let guided = !guides.is_empty() || continuity.is_some_and(|c| c["sourceId"] != "");
@@ -2202,15 +2205,11 @@ fn ltx_pass(
     g[&gu] = json!({"class_type":"CFGGuider","inputs":{"model":model,"positive":pos,"negative":neg,"cfg":i["cfg"]}});
     g[&s] = json!({"class_type":"SamplerCustomAdvanced","inputs":{"noise":["N",0],"guider":[gu,0],"sampler":["Q",0],"sigmas":[z,0],"latent_image":[cat,0]}});
     g[&sep] = json!({"class_type":"LTXVSeparateAVLatent","inputs":{"av_latent":[s,0]}});
-    let mut audio_out = json!([sep.clone(), 1]);
+    let audio_out = json!([sep.clone(), 1]);
     let mut video_out = json!([sep.clone(), 0]);
     if guided {
         g[&cr] = json!({"class_type":"LTXVCropGuides","inputs":{"positive":pos,"negative":neg,"latent":[sep,0]}});
         video_out = json!([cr, 2]);
-    }
-    if continuity.is_some() {
-        g["CA"] = json!({"class_type":"DaSiWaLTXContinuityAppend","inputs":{"video_latent":video_out,"audio_latent":audio_out,"context":["CP",4],"prompt":i["positivePrompt"]}});
-        (video_out, audio_out) = (json!(["CA", 0]), json!(["CA", 1]));
     }
     (video_out, audio_out)
 }
@@ -2336,6 +2335,7 @@ fn ltx(i: &Value) -> Value {
         1.0,
         i,
     );
+    let first_pass = video.clone();
     if passes > 1 {
         g["UL"] = json!({"class_type":"LatentUpscaleModelLoader","inputs":{"model_name":l["spatialUpscaler"]}});
         g["UP"] = json!({"class_type":"LTXVLatentUpsampler","inputs":{"samples":video,"upscale_model":["UL",0],"vae":["V",0]}});
@@ -2354,6 +2354,15 @@ fn ltx(i: &Value) -> Value {
         if passes == 3 {
             (video, audio) = ltx_pass(&mut g, "c", video, audio, &model, &full, json!(2), 0.2, i);
         }
+    }
+    if l.get("continuity").is_some() {
+        // The checkpoint is the cumulative latent at the last sampled canvas (before any final latent upscale), plus the
+        // first pass's half-size tail on a multi-pass run.
+        g["CA"] = json!({"class_type":"DaSiWaLTXContinuityAppend","inputs":{"video_latent":video,"audio_latent":audio,"context":["CP",4],"prompt":i["positivePrompt"]}});
+        if passes > 1 {
+            g["CA"]["inputs"]["first_pass_latent"] = first_pass;
+        }
+        (video, audio) = (json!(["CA", 0]), json!(["CA", 1]));
     }
     if let Some(u) = i.get("latentUpscale") {
         decode(&mut g, "B6", video.clone(), json!(["V", 0]), i);

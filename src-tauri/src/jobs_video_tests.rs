@@ -1220,15 +1220,8 @@ fn ltx_continuity_pins_the_checkpoint_tail_and_publishes_the_export() {
     assert_eq!(g["CP"]["inputs"]["video_latent"], json!(["G1", 2]));
 
     for (label, edit) in [
-        (
-            "passes",
-            json!({"ltx":{"passes":2,"spatialUpscaler":"u.safetensors"}}),
-        ),
+        ("post-processing", json!({"videoPost":{"stages":[]}})),
         ("first frame", json!({"firstFrame":"deas-inputs/a.png"})),
-        (
-            "latent upscale",
-            json!({"latentUpscale":{"model":"u.safetensors","scale":2}}),
-        ),
         ("odd frames", json!({"frames":120})),
     ] {
         let mut bad = next.clone();
@@ -1243,6 +1236,23 @@ fn ltx_continuity_pins_the_checkpoint_tail_and_publishes_the_export() {
         }
         assert!(compile(&bad).is_err(), "{label} must be refused");
     }
+    // Multi-pass: each pass pins its own canvas's tail (the first from the checkpoint's half-size tail); one Append at the end
+    // stores the final latent and the first pass's latent; a final latent upscale runs after the checkpoint.
+    let mut multi = next.clone();
+    multi["ltx"]["passes"] = json!(3);
+    multi["ltx"]["spatialUpscaler"] = json!("ltx-spatial-upscaler.safetensors");
+    multi["latentUpscale"] = json!({"model":"ltx-spatial-upscaler.safetensors","scale":2});
+    let g = compile(&multi).unwrap();
+    assert_eq!(g["CP"]["inputs"]["stream"], json!("first_pass"));
+    assert_eq!(g["CPb"]["inputs"]["stream"], json!("final"));
+    assert_eq!(g["CPc"]["inputs"]["stream"], json!("final"));
+    assert_eq!(g["CPb"]["inputs"]["video_latent"], json!(["UP", 0]));
+    assert_eq!(g["CA"]["inputs"]["video_latent"], json!(["CRc", 2]));
+    assert_eq!(g["CA"]["inputs"]["first_pass_latent"], json!(["CR", 2]));
+    assert_eq!(g["CA"]["inputs"]["context"], json!(["CP", 4]));
+    assert_eq!(g["U"]["inputs"]["samples"], json!(["CA", 0]));
+    assert_eq!(g["B6"]["inputs"]["samples"], json!(["CA", 0]));
+    assert_eq!(g["PB"]["inputs"]["ticket"], json!(["CA", 2]));
     for continuity in [
         json!({"session":"deas-ab12cd34","sourceId":"clip_1","capture":true}),
         json!({"session":"deas-ab12cd34","sourceId":"clip_1","capture":true,"overlapFrames":24}),

@@ -944,7 +944,7 @@
   "studio.run.cont.overlap": "Örtüşme (kare)",
   "studio.run.cont.overlapHint": "Sonraki adımlar için önceki klipten 24 FPS hızında gizli bağlam; varsayılan 22 kare. Backend, kısa kaynak veya model penceresi için bunu azaltabilir. İlk çekim değişmez.",
   "studio.run.cont.overlapHintLtx": "Önceki klibin sonundaki, sonraki adımın başlangıcı olarak sabitlenen kareler (video FPS'inde 8k+1 kare; varsayılan 25). Daha uzun örtüşme daha yumuşak bir geçiş verir.",
-  "studio.run.cont.ltxNote": "LTX sürekliliği tek bir örnekleme geçişi kullanır ve tüm zaman çizgisini dışa aktarır. Devam adımları ilk kare veya kaynak video almaz; gizli (latent) büyütme, birden çok geçiş ve video son işleme kullanılamaz. İlk çekim kontrol noktasını kaydeder.",
+  "studio.run.cont.ltxNote": "LTX sürekliliği tüm zaman çizelgesini dışa aktarır. Devam adımları ilk kare veya kaynak video almaz ve video son işleme kullanılamaz. Birden çok geçiş ve gizli (latent) büyütme çalışır; bir zincir boyunca aynı geçiş sayısını koruyun (tek geçişli bir kontrol noktası çok geçişli bir adımı başlatamaz). İlk çekim kontrol noktasını kaydeder.",
   "studio.run.cont.ltxNoVideoSource": "İçe aktarılan bir video LTX devamını başlatamaz. Süreklilik'te seçili video kaynağını kaldırın.",
   "studio.run.cont.output": "Çıktı",
   "studio.run.cont.output.full": "Tam zaman çizelgesi",

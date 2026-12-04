@@ -944,7 +944,7 @@
   "studio.run.cont.overlap": "Überlappung (Frames)",
   "studio.run.cont.overlapHint": "Verdeckter Kontext aus dem vorherigen Clip für Folgeschritte bei 24 FPS; Standard: 22 Frames. Das Backend kann ihn bei kurzer Quelle oder begrenztem Modellfenster kürzen. Die erste Aufnahme bleibt unverändert.",
   "studio.run.cont.overlapHintLtx": "Frames vom Ende des vorherigen Clips, die als Beginn des nächsten Schritts festgehalten werden (8k+1 Frames bei der Video-FPS; Standard: 25). Ein längerer Überlapp ergibt einen weicheren Übergang.",
-  "studio.run.cont.ltxNote": "LTX-Kontinuität nutzt einen Sampling-Durchlauf und exportiert die gesamte Zeitleiste. Folgeschritte nehmen kein erstes Bild und kein Quellvideo; Latent-Upscale, mehrere Durchläufe und Video-Nachbearbeitung sind damit nicht verfügbar. Die erste Aufnahme speichert ihren Checkpoint.",
+  "studio.run.cont.ltxNote": "LTX-Kontinuität exportiert die gesamte Zeitleiste. Folgeschritte nehmen kein erstes Bild und kein Quellvideo; Video-Nachbearbeitung ist nicht verfügbar. Mehrere Durchläufe und Latent-Upscale funktionieren; behalte die Durchlaufzahl entlang einer Kette bei (ein Checkpoint aus einem Durchlauf kann keinen mehrstufigen Schritt starten). Die erste Aufnahme speichert ihren Checkpoint.",
   "studio.run.cont.ltxNoVideoSource": "Ein importiertes Video kann keine LTX-Fortsetzung starten. Entferne die gewählte Videoquelle unter Kontinuität.",
   "studio.run.cont.output": "Ausgabe",
   "studio.run.cont.output.full": "Gesamte Timeline",

@@ -944,7 +944,7 @@
   "studio.run.cont.overlap": "重叠（帧）",
   "studio.run.cont.overlapHint": "后续步骤使用上一片段末尾作为隐藏上下文，帧率为24 FPS，默认22帧。后端可能根据源长度或模型窗口缩短上下文。首个片段保持不变。",
   "studio.run.cont.overlapHintLtx": "上一段片段末尾被固定为下一步开头的帧数（按视频帧率的 8k+1 帧，默认 25）。重叠越长，衔接越平滑。",
-  "studio.run.cont.ltxNote": "LTX 连续性只做一次采样并导出完整时间线。续接步骤不使用首帧或源视频；不支持潜空间放大、多次采样和视频后处理。第一个镜头会保存其检查点。",
+  "studio.run.cont.ltxNote": "LTX 连续性导出完整时间线。续接步骤不使用首帧或源视频，也不支持视频后处理。支持多次采样和潜空间放大；同一链条中请保持相同的采样次数（单次采样的检查点无法启动多次采样的步骤）。第一个镜头会保存其检查点。",
   "studio.run.cont.ltxNoVideoSource": "导入的视频无法开始 LTX 续接。请在连续性中清除所选视频源。",
   "studio.run.cont.output": "输出",
   "studio.run.cont.output.full": "完整时间线",
