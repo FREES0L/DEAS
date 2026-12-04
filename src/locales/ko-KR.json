@@ -1,0 +1,18 @@
+{
+  "app.home": "DEAS 홈",
+  "app.confirm": "확인",
+  "app.cancel": "취소",
+  "app.brand": "DEAS",
+  "app.brandCaption": "Dark Engine AI Studio",
+  "app.language": "언어",
+  "app.eyebrow": "로컬에서 펼치는 창작",
+  "app.creative": "나만의 창작",
+  "app.engine": "엔진",
+  "app.start": "창작 엔진을 시작하세요.",
+  "app.follow": "연결된 기능을 둘러보고 아이디어를 펼쳐 보세요.",
+  "app.noRun": "사용자가 요청한 작업만 실행합니다.",
+  "app.instrument": "로컬에서 사용하는 창작 도구",
+  "app.update": "업데이트 가능: {list}",
+  "app.updateNodes": "DaSiWa 노드",
+  "app.dismiss": "닫기"
+}

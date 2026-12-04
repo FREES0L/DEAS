@@ -2,6 +2,7 @@
 
 ## 0.3.83
 
+- **New: Korean (ko-KR) UI language** (community translation, PR #82, issue #81). Korean joins the language selector as 한국어 (ko-KR); a Korean system language (`ko` or `ko-KR`) selects it automatically, explicit choices are kept. All dictionaries have full key and placeholder parity, including the 0.3.79–0.3.83 Storyboard/LTX Continuity strings added on merge; some strings are machine-translated and would benefit from native-speaker review.
 - **Storyboard: guide images on the timeline and "New segment only" output for LTX.** A segment can pin a Reference image at its first or last frame (they compile to the existing `ltx.keyframes`; unpinned References keep their own second). With Output = *New segment only* a continuation decodes and exports just the window it sampled, cut after the pinned overlap (`ImageFromBatch`), with the matching audio; the checkpoint stays the cumulative latent and the pack's Publish accepts a segment-length export. Needs the node pack update. CPU/graph-verified only. IC-LoRA/motion/audio segments are not part of the Storyboard yet.
 
 ## 0.3.82

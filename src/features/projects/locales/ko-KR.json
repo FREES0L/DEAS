@@ -1,0 +1,22 @@
+{
+  "projects.menu": "프로젝트 활동",
+  "projects.saveAs": "프로젝트로 저장…",
+  "projects.packageImport": "프로젝트 ZIP 가져오기…",
+  "projects.packageExport": "초안 ZIP 내보내기…",
+  "projects.new": "새 프로젝트",
+  "projects.open": "프로젝트 열기",
+  "projects.close": "프로젝트 닫기",
+  "projects.import": "PNG 가져오기",
+  "projects.closeUnsaved": "저장하지 않고 닫기",
+  "projects.retry": "저장 다시 시도",
+  "projects.saved": "저장됨",
+  "projects.saving": "저장 중…",
+  "projects.unsaved": "저장되지 않은 변경사항",
+  "projects.working": "프로젝트 운영 진행 중…",
+  "projects.error": "프로젝트 작업이 실패했습니다. 설정은 변경되지 않습니다.",
+  "projects.limitation": "이미지 설정 및 PNG 입력만 해당. 작업/결과가 복원되지 않음",
+  "projects.none": "프로젝트 없음",
+  "projects.missingCheckpoint": "프로젝트 Checkpoint를 사용할 수 없거나 호환되지 않음: {name}. 호환되는 모델을 명시적으로 선택하세요.",
+  "projects.closeBlocked": "이 창을 닫기 전에 프로젝트를 저장하거나 저장하지 않고 명시적으로 닫으세요.",
+  "projects.closeGuardFailed": "창 닫기 보호를 사용할 수 없습니다. 종료하기 전에 저장될 때까지 기다렸다가 프로젝트를 닫으세요."
+}

@@ -34,11 +34,18 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 
 /** First system language (e.g. `de-DE` → `de`) that is bundled; English when none matches. */
 function systemLocale(catalog: TranslationCatalog): string {
-  const has = (id: string) => catalog.languages.some((language) => language.id === id);
+  const ids = catalog.languages.map(({ id }) => id);
+  const has = (id: string) => ids.includes(id);
   const wanted = typeof navigator === 'undefined' ? [] : navigator.languages?.length ? navigator.languages : [navigator.language];
   for (const tag of wanted) {
-    const base = tag?.toLowerCase().split(/[-_]/)[0];
-    if (base && has(base)) return base;
+    const normalized = tag?.toLowerCase().replaceAll('_', '-');
+    if (!normalized) continue;
+    const exact = ids.find((id) => id.toLowerCase() === normalized);
+    if (exact) return exact;
+    const base = normalized.split('-')[0];
+    if (has(base)) return base;
+    const regional = ids.find((id) => id.toLowerCase().startsWith(base + '-'));
+    if (regional) return regional;
   }
   return has('en') ? 'en' : catalog.languages[0]?.id ?? 'en';
 }

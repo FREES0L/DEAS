@@ -1,0 +1,23 @@
+{
+  "settings.prompt.spellcheck": "프롬프트 맞춤법 검사",
+  "settings.prompt.language": "맞춤법 검사 언어",
+  "settings.prompt.autocomplete": "태그 자동완성",
+  "settings.prompt.spellcheckHelp": "인터페이스와 별도로 맞춤법 검사 언어를 고를 수 있습니다. DEAS는 내려받은 Hunspell 사전으로 이 PC에서 프롬프트를 검사합니다.",
+  "settings.prompt.autocompleteHelp": "기본값은 꺼짐입니다. 프롬프트 포지의 로컬 태그 데이터베이스와 설정된 환경이 필요합니다. 두 글자 이상 입력한 뒤 방향키로 이동하고 Enter 또는 Tab으로 선택하세요. Escape를 누르면 닫힙니다.",
+  "settings.prompt.dictionaryMissing": "선택한 언어에 대해 사전이 설치되어 있지 않습니다.",
+  "settings.prompt.failed": "맞춤법 검사를 구성할 수 없습니다. 자세한 내용은 로그를 참조하세요.",
+  "settings.spellcheck.install": "사전 설치",
+  "settings.spellcheck.installBusy": "사전 다운로드 중…",
+  "settings.spellcheck.installed": "사전이 설치되었습니다. 이제 프롬프트 필드가 확인됩니다.",
+  "settings.spellcheck.installHelp": "{language}({size} MB, {license})에 대한 Hunspell 쌍을 DEAS 데이터 폴더에 다운로드합니다. 관리자 권한은 없으며 Linux 및 Windows에서 작동합니다.",
+  "settings.spellcheck.unavailable": "이 언어에 대해서는 Hunspell 사전이 출판되지 않았습니다.",
+  "settings.spellcheck.failed": "사전 다운로드에 실패했습니다. 자세한 내용은 로그를 참조하세요.",
+  "settings.window.title": "시작 창",
+  "settings.window.reading": "읽는 중…",
+  "settings.window.windowed": "창 모드",
+  "settings.window.maximized": "최대화",
+  "settings.window.fullscreen": "전체 화면",
+  "settings.window.help": "다음 실행 시 창 모드를 지정합니다. 최대화는 창 테두리를 유지한 채 화면을 채웁니다. 전체 화면은 테두리도 숨기며 F11로 해제할 수 있습니다. 이 설정은 현재 창에 바로 적용되지 않습니다.",
+  "settings.window.saved": "저장되었습니다. DEAS가 다시 시작될 때 적용됩니다.",
+  "settings.window.error": "DEAS가 시작 창을 저장할 수 없습니다."
+}

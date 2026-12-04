@@ -1,0 +1,10 @@
+{
+  "theme.ui.someThemePacksCouldNotBeLoadedBuilt": "일부 테마 팩을 로드할 수 없습니다. 기본값은 복구에 사용할 수 있는 상태로 유지됩니다. 로그를 참조하세요.",
+  "theme.ui.theSavedThemeIsUnavailableDefaultIsShown": "저장된 테마를 사용할 수 없습니다. 팩을 복원하거나 다른 테마를 선택할 때까지 기본값이 표시됩니다.",
+  "theme.ui.chooseEnvironment": "테마 팩을 로드하려면 백엔드에서 DEAS 환경을 선택하세요.",
+  "theme.ui.loading": "테마 로드 중…",
+  "theme.ui.refresh": "테마 새로 고침",
+  "theme.ui.folderFailed": "테마 편집기를 열 수 없습니다. 로그를 참조하세요.",
+  "theme.ui.editThemes": "테마 편집",
+  "theme.ui.closeEditor": "테마 편집기 닫기"
+}
