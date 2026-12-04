@@ -77,6 +77,20 @@ test('Continuity is off by default: planner runs are blocked, ordinary Run stays
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!)).toEqual({...stored,enabled:false});
 });
 
+test('issue #80: with Continuity active a plain Run captures its checkpoint as a new take',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ const stored={enabled:true,session:'test',outputMode:'segment',steps:[]};
+ localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify(stored));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
+ vi.mocked(scanModels).mockResolvedValue([{category:'diffusion_models',name:'h3.safetensors',family:'minimax-h3'},{category:'text_encoders',name:'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors'},{category:'vae',name:'minimax_h3_video_vae_fp16.safetensors'},{category:'vae',name:'minimax_h3_audio_vae_fp32.safetensors'}].map(m=>({...m,path:'/m/'+m.name,size:1,info:null})));
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('plain','failed'),error:'fixture'});
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ expect((vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {h3:{continuity?:object}}).h3.continuity).toEqual({session:'test',sourceId:'',capture:true,action:'',outputMode:'segment'});
+});
+
 test('late latent capability replies from an old endpoint cannot enable the new backend',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  localStorage.setItem('deas.pref.studio.run.latent.ltx',JSON.stringify({enabled:true,model:'ltx-post.safetensors',scale:2,steps:1,denoise:0.2}));

@@ -21,6 +21,9 @@
 .continuity-overlay-body { min-height: 0; min-width: 0; overflow: auto; padding: 1rem; overflow-wrap: anywhere; }
 .continuity-overlay .wb-options { grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); }
 .continuity-overlay .wb-option-row, .continuity-overlay .wb-cont-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* Join clips: the two checkbox rows keep one fixed box/text alignment whichever source (segments or files) is listed above them (issue #80). */
+.continuity-overlay .wb-cont-check { flex-wrap: nowrap; align-items: flex-start; justify-content: flex-start; }
+.continuity-overlay .wb-cont-check input[type="checkbox"] { appearance: auto; flex: none; width: 1.1rem; height: 1.1rem; margin: .1rem 0 0; padding: 0; border: 0; background: transparent; }
 .continuity-overlay [data-cont-session-form], .continuity-overlay [data-cont-session-form] label { display: grid; gap: .35rem; min-width: 0; }
 .continuity-overlay [data-cont-video-filename] { box-sizing: border-box; width: 100%; min-width: 0; }
 .continuity-overlay [data-cont-session] { box-sizing: border-box; width: 100%; min-width: 0; }

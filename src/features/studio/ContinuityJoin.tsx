@@ -226,8 +226,8 @@ export function ContinuityJoin({ endpoint, session, running, disabled, captureTr
         {!validTransition && <p role="alert">{t('studio.run.cont.join.grid')}</p>}
       </fieldset>
     </fieldset>}
-    <label className="wb-option-row"><input type="checkbox" data-cont-join-copy checked={copy} disabled={locked} onChange={e => { setCopy(e.target.checked); setPreflight(null); }} />{t('studio.run.cont.join.copyVideo')}</label>
-    <label className="wb-option-row"><input type="checkbox" name="smoothAudioSeams" data-cont-join-smooth-audio checked={smoothAudioSeams} disabled={locked} onChange={e => { setSmoothAudioSeams(e.target.checked); preflightRequest.current++; setPreflight(null); setResult(null); }} />{t('studio.run.cont.join.smoothAudioSeams')}</label>
+    <label className="wb-option-row wb-cont-check"><input type="checkbox" data-cont-join-copy checked={copy} disabled={locked} onChange={e => { setCopy(e.target.checked); setPreflight(null); }} />{t('studio.run.cont.join.copyVideo')}</label>
+    <label className="wb-option-row wb-cont-check"><input type="checkbox" name="smoothAudioSeams" data-cont-join-smooth-audio checked={smoothAudioSeams} disabled={locked} onChange={e => { setSmoothAudioSeams(e.target.checked); preflightRequest.current++; setPreflight(null); setResult(null); }} />{t('studio.run.cont.join.smoothAudioSeams')}</label>
     <p className="media-help">{t('studio.run.cont.join.smoothAudioSeamsHint')}</p>
     <button type="button" className="wb-dock-action" data-cont-join-preflight disabled={locked || !ready} onClick={() => void runPreflight()}>{t('studio.run.cont.join.preflight')}</button>
     {preflight && <p data-cont-join-preflight-result role={preflight.ok ? 'status' : 'alert'}>{preflight.ok
