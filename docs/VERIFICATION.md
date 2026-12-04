@@ -1,5 +1,17 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.3.87 (published)
+
+- Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.87>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built source commit `ffcd09bc3b5a565c454101be2a16db7da05d4661`; tag `v0.3.87` resolves to that commit on both remotes. Local unsigned build (`build-linux.sh --release`). Still requires node pack 0.5.67.
+- Assets (hashes from `sha256sum` over the re-downloaded release, `sha256sum -c SHA256SUMS` OK, `SHA256SUMS` byte-identical to the staged copy):
+  - `deas-linux-amd64` `2a95f54baaf5286538f560336f796e3df41fcaa5c635c10c641ca821677c0c9b` (identical to the loose `artifacts/deas-linux-amd64` and to the build the owner tested)
+  - `deas.exe` `8303273cd96682829d9cd6f354c59413cc6064774e8289f7a92583e7976bb0a0` (cross-built with cargo-xwin; benign `LNK4099`; not launched on Windows)
+  - `BUILD-MANIFEST.json` `48a6b86f07fb0ca397530bbdb00c5e73606a13455e8bcc14a71c9d9bb7f160d7`
+  - `SHA256SUMS` `35cd58f907e37fd35c0c49d127ebebe8f251146d9d592b7a2ae25aed9d8c9e67`
+- glibc floor `GLIBC_2.39`; `ldd` zero `not found`; both binaries embed the current frontend bundle.
+- Gates: on the release commit `cargo clippy --all-targets --locked -- -D warnings` OK and `npm run test:layout` OK; on the same code before the commit `npm run typecheck` OK, `npm run test:core` **300/300**, full `npm run test:ui` **2647/2647** (before a pure function move into `src/lib/continuityPlans.ts`, after which typecheck, core and Workbench part2/part3/wizard **272/272** re-passed), `tools/verify_storyboard.py` en/de × 4 widths clean. Chromium checks of the H3 Forge ladders (readout *10 · Exhaustive* / *10 · Wild*, range padding 0) and the H3 Continuity toggle (checkbox–text gap 8 px). Rust sources unchanged apart from the version.
+- Issue #83 closed by `Fixes #83`, reporter answered on the issue.
+
 ## Release 0.3.86 (published)
 
 - Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.86>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built source commit `1aded48d01a294a662c4767fba2dfff4aaefbb03`; tag `v0.3.86` resolves to that commit on both remotes. Local unsigned build (`build-linux.sh --release`; hosted workflows disabled). Requires node pack 0.5.67 (`350f433`, pushed to both remotes the same day; fast-forwarded into the DEAS-owned environment, where a separate CPU-only `--quick-test-for-ci` start loaded 43 DaSiWa nodes, 37 + the 6 LTX Continuity/Director nodes, without import errors; the running owned backend was not restarted).
