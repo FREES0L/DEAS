@@ -2,6 +2,7 @@
 
 ## 0.3.86
 
+- **LTX Continuity / Storyboard works out of the box now:** the needed nodes are in node pack 0.5.67. If you saw *Diagnostic nodes are not available on this backend: DaSiWaLTXContinuityAppend*, run **Backend → Upgrade** and restart the backend.
 - **A usable LTX Storyboard.** The overlay is rebuilt with a main prompt, a whole-story timeline, clear generation cards with room for prompts, segments you resize by dragging, and your reference images (with strength, second and where they are pinned) right beside the cards — **Edit References…** opens the References overlay on top. Generation 1 now uses the main prompt, and a single-segment generation adds its text after the main prompt instead of replacing it.
 
 ## 0.3.85
