@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.79
+
+- **New: Continuity for LTX 2.x.** The Continuity panel (checkpoints, planner steps, Run next/Run all, **Load checkpoints**) now also opens on LTX 2.3/2.5 video. The first take (a plain **Run** with Continuity active, or planner step 0) captures a checkpoint; every later step pins the **tail of the source checkpoint's latent** (8k+1 **Overlap** frames, default 25, plus the audio tail) as the start of a new window, samples only what follows, and appends it to the untouched source, so the exported file is the whole timeline. It needs the node pack's new `DaSiWaLTXContinuityPrepare/Append/Publish` nodes (Backend → Upgrade). A continuation step's action text becomes that step's prompt; its duration is the new time. Limits (enforced by the native validator): one sampling pass, full timeline only, no latent upscale or post-processing, and a continuation carries no first frame, source video or imported-video source; Join clips and H3 transitions stay H3-only. Measured on LTX 2.3 (INT8, 768×512): a 73-frame take continued to 145 frames; mean frame difference across the seam equals the clip baseline and the audio shows no step at the seam. LTX 2.5 and the Windows/native click-through are still open (PLAN V-19).
+- Internal: `native_ltx_session` lists LTX checkpoints; `ltx.continuity` joins the closed `ltx` intent keys; the LTX graph inserts Prepare before the AV concat, Append after Crop Guides and Publish after the exporter.
+
 ## 0.3.78
 
 - **Fixed: with Continuity active, the first plain Run never produced a checkpoint (issue #80).** A plain **Run** sent no `h3.continuity` block, so nothing was captured and **Load checkpoints** said *No eligible checkpoints* until a video was imported by hand. With Continuity active, no picked source and no finished step, a plain Run is now a new take that captures its checkpoint exactly like planner step 0 (duration comes from the Video controls).

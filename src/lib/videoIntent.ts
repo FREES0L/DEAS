@@ -28,6 +28,12 @@ export type H3Scaling=typeof h3Scalings[number];
 export const h3OverlapFrames=[73,56,39,22,5] as const;
 export type H3OverlapFrames=typeof h3OverlapFrames[number];
 export const isH3OverlapFrames=(v:unknown):v is H3OverlapFrames=>h3OverlapFrames.some(n=>n===v);
+/** LTX 2.x pins the source checkpoint's tail: 8k+1 pixel frames (k+1 latent frames); the native validator takes 9–241. */
+export const ltxOverlapFrames=[9,17,25,33,41,49,57,65,73] as const;
+export type LtxOverlapFrames=typeof ltxOverlapFrames[number];
+export const isLtxOverlapFrames=(v:unknown):v is LtxOverlapFrames=>ltxOverlapFrames.some(n=>n===v);
+/** `sourceId` '' = a new take; a continuation sends its overlap, and its `frames` are overlap + the new frames. */
+export interface LtxContinuity { session:string; sourceId:string; capture:boolean; overlapFrames?:LtxOverlapFrames }
 export interface H3Continuity { sourceKind?:'video'; session:string; sourceId:string; capture:boolean; action:string; outputMode:'full'|'segment'; overlapFrames?:H3OverlapFrames; useReferences?:boolean; durationSeconds?:number; /** The pinned checkpoint clip's cumulative frame count as Studio read it (17k + 5). Sent only with a dial time curve; native reads the session list again and refuses a difference. */ sourceFrames?:number }
 /** TVE post-processing on the decoded frames (native `jobs_video_post.rs`): model upscale → RTX refine → frame generation. */
 export const rtxQualities=['Low','Medium','High','Ultra'] as const;
@@ -112,7 +118,7 @@ export interface H3DialRow { dial:string; strength:number; on?:boolean; time?:H3
 /** What both MiniMax H3 video families share (the HyperFlow Flash GGUF variant uses the same Director block). */
 interface H3VideoFields { readonly latentUpscale?:H3LatentUpscale|H3RegenerateUpscale; readonly h3:{transition?:H3Transition;mode:'T2VA'|'I2VA'|'L2VA'|'FL2VA'|'REF2VA';audioVae:string;shiftVideo:number;shiftAudio:number;references:{slot:0|1;image:string}[];media?:H3Media[];continuity?:H3Continuity;inputScaling?:H3Scaling;refmods?:{slot:number;name:string;strength:number;description?:string}[]} }
 export type VideoIntentV1=VideoBase&(
- |{readonly family:'ltx-2';readonly latentUpscale?:LtxLatentUpscale;readonly ltx:{textProjection:string;audioVae:string;passes:1|2|3;spatialUpscaler?:string;keyframes?:{image:string;frame:number;strength:number}[];sourceStrength?:number}}
+ |{readonly family:'ltx-2';readonly latentUpscale?:LtxLatentUpscale;readonly ltx:{textProjection:string;audioVae:string;passes:1|2|3;spatialUpscaler?:string;keyframes?:{image:string;frame:number;strength:number}[];sourceStrength?:number;continuity?:LtxContinuity}}
  |{readonly family:'wan';readonly latentUpscale?:never;readonly wan:{lowModel:string;shiftHigh:number;shiftLow:number;refinerStep:number}}
  // Dials are on the MiniMax H3 families only (HyperFlow Flash included): native `validate_dials` refuses them for every other family.
  |(H3VideoFields&{readonly family:'minimax-h3'|'minimax-h3-hyperflow';readonly dials?:readonly H3DialRow[]}));

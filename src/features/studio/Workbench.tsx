@@ -21,7 +21,7 @@ import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useI18n } from '../../i18n/I18nProvider';
 import { isGguf, clipLoaderName, nativeImageReferenceEncoders, nativeImageReferenceLimit, maxRunLoras, safeComfyModel, animaLoraNode, type DiagnosticImageIntentV1, type RecipeAllowlist } from '../../lib/execution';
-import { autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob, stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readCurrentWorkbench, pollWorkbench, uploadMask, uploadInput, checkMusicSource, readH3Session, readRefMods, isImageIntent, type JobStatus, type H3ImportedVideo } from '../../lib/jobs';
+import { autoRefine, loadDiagnosticJobOutput, waitForWorkbenchJob, stopWorkbench, stopWorkbenchJob, runWorkbenchJob, readCurrentWorkbench, readLtxSession, pollWorkbench, uploadMask, uploadInput, checkMusicSource, readH3Session, readRefMods, isImageIntent, type JobStatus, type H3ImportedVideo } from '../../lib/jobs';
 import { chunkCount, defaultVideoOutput, h3LatentChanged, h3LatentDefaults, h3RegenerateTargets, h3Scalings, isH3Video, isVideoEnhanceIntent, isVideoIntent, latentUpscaleSize, regenerateSize, regenerateSteps, videoFrames, type H3LatentAdvanced, type H3RegenerateTarget, type H3Scaling, type VideoFamily, type VideoIntentV1, type VideoOutput } from '../../lib/videoIntent';
 import { defaultAbc, defaultMusicGeneration, isMusicIntent, isMusicPipeline, musicBounds, musicMaxDuration, type AbcSettings, type MusicGenerationSettings, type MusicIntentV1, type MusicPlanning } from '../../lib/musicIntent';
 import { MusicPrompts, type MusicField } from './MusicPrompts';
@@ -687,10 +687,13 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  useEffect(()=>{if((dockTab==='post'||dockTab==='options')&&native&&endpoint.trim())void refreshChoices(false);},[dockTab,native,endpoint,refreshChoices]);
  // Before the capability probe answers, `latentChoices` is empty: that is "backend pending", not a missing model.
  const latentProblems=!latentEnabled?[]:[...(!choices?[]:[...latentNodes.filter(n=>!choices.nodes.includes(n)),...(!latentChoices.includes(latentModel)?[t('studio.run.latent.missing',{name:latentModel||t('studio.run.latent.model')})]:[])]),...(!(videoFamily==='ltx-2'?latentPref.scale===2:latentPref.scale>=1&&latentPref.scale<=8&&Number.isInteger(latentPref.steps)&&latentPref.steps>=1&&latentPref.steps<=100&&latentPref.denoise>=0&&latentPref.denoise<=1)?[t('studio.run.latent.invalid')]:[])];
- const continuityAvailable=isH3Video(videoFamily)&&isVideo;
+ // H3 keeps its Director continuity; LTX 2.x pins the source checkpoint's latent tail (DaSiWa LTX Continuity nodes, one pass, full timeline).
+ const continuityH3=isH3Video(videoFamily)&&isVideo;
+ const continuityLtx=videoFamily==='ltx-2'&&isVideo;
+ const continuityAvailable=continuityH3||continuityLtx;
  const continuityOn=continuityAvailable&&plan.enabled===true;
  const continuityReferences=pipeline==='v2v'||pipeline==='ref2v';
- const continuationWithoutReferences=continuityAvailable&&continuityReferences&&!!nextStep(plan)?.continuity.sourceId&&!plan.useReferences;
+ const continuationWithoutReferences=continuityH3&&continuityReferences&&!!nextStep(plan)?.continuity.sourceId&&!plan.useReferences;
  useEffect(()=>{if(!continuityAvailable||planVisible)setContinuityOpen(false);},[continuityAvailable,planVisible]);
  const lastOnly=isVideo&&!!media&&lastOnlySrc===media.src&&lastFrame?.src===media.src;
  const firstFrame=isVideo&&!lastOnly&&media?.media==='image'?media:null;
@@ -1252,10 +1255,12 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  function buildVideoIntent(vf:VideoFamily,naming:string,out:VideoOutput,nameOf:(item:MediaItem,force?:boolean)=>string,cont:ReturnType<typeof nextStep>=null):VideoIntentV1{
   const seconds=cont&&plan.steps[cont.index]?plan.steps[cont.index].seconds:video.seconds;
   const count=videoFrames(vf,seconds,fps);
+  // An LTX continuation samples its pinned tail plus the new frames (both 8k+1 grids, so the sum is 8k+1 again).
+  const ltxOverlap=plan.ltxOverlapFrames??25,ltxContinues=vf==='ltx-2'&&!!cont?.continuity.sourceId,windowFrames=ltxContinues?count-1+ltxOverlap:count;
   const enhancedPreview=family?choices?.videoPreviews?.[family.id]:undefined;
-  const chunks=optionsPref.chunkHeadroom?chunkCount(count,outputSize.width,outputSize.height,optionsPref.chunkHeadroom):undefined;
+  const chunks=optionsPref.chunkHeadroom?chunkCount(windowFrames,outputSize.width,outputSize.height,optionsPref.chunkHeadroom):undefined;
   const {imageFormat,imageCompression,...output}=out;void imageFormat;void imageCompression;
-  const base={recipeId:'video-generation',version:1,...(Object.values(componentOverrides).some(Boolean)?{componentOverrides:{...componentOverrides}}:{}),positivePrompt:submittedPrompts.positive,negativePrompt:submittedPrompts.negative,...(wildcardPacks.preview?{wildcardSeed:wildcardPackSeed}:{}),model:checkpoint,textEncoder,vae,seed,width:outputSize.width,height:outputSize.height,frames:count,frameRate:fps,steps,cfg,sampler,scheduler,outputPrefix:naming,output,
+  const base={recipeId:'video-generation',version:1,...(Object.values(componentOverrides).some(Boolean)?{componentOverrides:{...componentOverrides}}:{}),positivePrompt:submittedPrompts.positive,negativePrompt:submittedPrompts.negative,...(wildcardPacks.preview?{wildcardSeed:wildcardPackSeed}:{}),model:checkpoint,textEncoder,vae,seed,width:outputSize.width,height:outputSize.height,frames:windowFrames,frameRate:fps,steps,cfg,sampler,scheduler,outputPrefix:naming,output,
    ...(activeLoras.length?{loras:activeLoras}:{}),...(options?{options}:{}),...(chunks?{chunks}:{}),...(enhancedPreview&&optionsPref.enhancedPreview!==false?{enhancedPreview}:{}),...(videoPost?{videoPost}:{}),...(vf!=='wan'&&audioEnhance.intent?{audioEnhance:audioEnhance.intent}:{})} as const;
    let intent:VideoIntentV1;
    // The Director's default canvas fit for DEAS stays implicit, so unchanged intents stay byte-identical.
@@ -1263,10 +1268,11 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    const last=frameVideo&&lastFrame?.path?{lastFrame:nameOf(lastFrame)}:{};
    // Dock files outside the ComfyUI input/output folders (and every video, which core LoadVideo reads from the input root) are copied there.
    if(vf==='ltx-2'){
-    const source=videoSource?.path?{sourceVideo:nameOf(videoSource,true)}:{};
-    const keyframes=refs.map(r=>({image:nameOf(r.item),frame:Math.min(count-1,Math.round(r.second*fps)),strength:r.strength}));
-    intent={...base,...(firstFrame?.path?{firstFrame:nameOf(firstFrame)}:{}),...last,...source,family:'ltx-2',...(latentEnabled?{latentUpscale:{model:latentModel,scale:2 as const}}:{}),ltx:{textProjection,audioVae,passes:video.passes,...(video.passes>1?{spatialUpscaler:video.upscaler}:{}),
-     ...(keyframes.length?{keyframes}:{}),...('sourceVideo' in source?{sourceStrength}:{})}};
+    const source=videoSource?.path&&!ltxContinues?{sourceVideo:nameOf(videoSource,true)}:{};
+    const keyframes=refs.map(r=>({image:nameOf(r.item),frame:Math.min(windowFrames-1,Math.round(r.second*fps)),strength:r.strength}));
+    const action=cont&&plan.steps[cont.index]?.action.trim();
+    intent={...base,...(action?{positivePrompt:action}:{}),...(firstFrame?.path&&!ltxContinues?{firstFrame:nameOf(firstFrame)}:{}),...last,...source,family:'ltx-2',...(latentEnabled?{latentUpscale:{model:latentModel,scale:2 as const}}:{}),ltx:{textProjection,audioVae,passes:video.passes,...(video.passes>1?{spatialUpscaler:video.upscaler}:{}),
+     ...(keyframes.length?{keyframes}:{}),...('sourceVideo' in source?{sourceStrength}:{}),...(cont?{continuity:{session:cont.continuity.session,sourceId:cont.continuity.sourceId,capture:true,...(ltxContinues?{overlapFrames:ltxOverlap}:{})}}:{})}};
    }
    else if(vf==='wan')intent={...base,firstFrame:firstFrame?.path?nameOf(firstFrame):'',...last,family:'wan',wan:{lowModel,shiftHigh:video.shiftHigh,shiftLow:video.shiftLow,refinerStep:video.refinerStep}};
    else if(pipeline==='v2v'||pipeline==='ref2v'){
@@ -1302,6 +1308,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   if(!videoFamily||!family||!split||!model)return;
   if(step&&plan.source&&plan.source.endpoint!==endpoint){setError(t('studio.run.cont.sourceEndpointChanged'));setAutoPlan(false);return;}
   // Issue #80: a plain Run with Continuity active and no picked source is a new take. It must capture its checkpoint like planner step 0 does.
+  if(continuityLtx&&plan.source?.kind==='video'){setError(t('studio.run.cont.ltxNoVideoSource'));setAutoPlan(false);return;}
   const freshTake:ReturnType<typeof nextStep>=!step&&continuityOn&&!plan.source&&!plan.steps.some(s=>s.clipId)?{index:0,continuity:{session:plan.session,sourceId:'',capture:true,action:'',outputMode:plan.outputMode}}:null;
   const next=step?nextStep(plan):freshTake;
   const cont=next?{...next,continuity:{...next.continuity}}:null;
@@ -1340,7 +1347,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   planRun.current=null;
   setResolving(true);
   try{
-   const session=await readH3Session(job.baseUrl,plan.session);
+   const session=await (continuityLtx?readLtxSession:readH3Session)(job.baseUrl,plan.session);
    const clipId=resolveClip(session.clips,continuitySource(plan,step.index),step.imported);
    if(!live.current||generation!==preparationGeneration.current)return;
    if(!clipId)throw new Error(t('studio.run.cont.noClip'));
@@ -1685,7 +1692,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const videoRoleState=()=>({first:!!firstFrame,last:!!lastFrame,source:!!videoSource&&!!family?.video?.roles.includes('source'),references:refs.length+refmods.length+(pipeline==='v2v'&&!sourceVideo&&!family?.video?.roles.includes('source')&&!!videoSource?1:0)});
  const videoModeBlocked=(changes:Partial<ReturnType<typeof videoRoleState>>)=>{
   const state={...videoRoleState(),...changes};
-  return continuityAvailable&&(plan.source||plan.steps.some(s=>s.clipId))&&((state.references>0)!==(pipeline==='ref2v'||pipeline==='v2v'))?'studio.run.video.roles.continuity':'';
+  return continuityH3&&(plan.source||plan.steps.some(s=>s.clipId))&&((state.references>0)!==(pipeline==='ref2v'||pipeline==='v2v'))?'studio.run.video.roles.continuity':'';
  };
  const updateVideoMode=(changes:Partial<ReturnType<typeof videoRoleState>>,edit:()=>void)=>{
   const reason=videoModeBlocked(changes);if(reason){setError(t(reason));return false;}
@@ -1695,7 +1702,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  };
  const roleBlocked=(role:VideoRole,item:MediaItem|null,count=videoRoleState().references)=>{
   const state={...videoRoleState(),references:count};
-  if(continuityAvailable&&(plan.source||plan.steps.some(s=>s.clipId))&&((role==='reference')!==(pipeline==='ref2v'||pipeline==='v2v')))return 'studio.run.video.roles.continuity';
+  if(continuityH3&&(plan.source||plan.steps.some(s=>s.clipId))&&((role==='reference')!==(pipeline==='ref2v'||pipeline==='v2v')))return 'studio.run.video.roles.continuity';
   return videoRoleBlock(family?.video,role,item,state);
  };
  const assignVideoRole=(role:VideoRole,item:MediaItem)=>{
@@ -2955,6 +2962,6 @@ const promptTools=forgeContext&&<>
       const names=new Map(await Promise.all([...uploads].map(async path=>[path,await uploadInput(capturedEndpoint,path)] as const)));
       return JSON.parse(JSON.stringify(intent),(key,value:unknown)=>['image','file','sourceVideo','firstFrame','lastFrame'].includes(key)&&typeof value==='string'&&names.has(value)?names.get(value):value) as VideoIntentV1;
     }};
-  }:undefined} endpoint={endpoint} root={root} forgeContext={forgeContext} allowReferences={continuityReferences} plan={plan} onChange={setPlan} onRun={runPlan} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
+  }:undefined} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runPlan} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
  </div></>;
 }

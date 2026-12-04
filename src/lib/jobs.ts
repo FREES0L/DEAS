@@ -157,6 +157,7 @@ export type RefModExportState = { state: 'queued' | 'running' | 'cancelled' | 'm
 export const submitRefMod = (baseUrl: string, request: RefModCreateRequest, modelsDir?: string): Promise<{ promptId: string }> => native('native_h3_refmod_submit', { baseUrl, request, modelsDir });
 export const refModStatus = (baseUrl: string, promptId: string): Promise<RefModExportState> => native('native_h3_refmod_status', { baseUrl, promptId });
 export const cancelRefMod = (baseUrl: string, promptId: string): Promise<{ cancelled: 'queued' | 'running' | 'none' }> => native('native_h3_refmod_cancel', { baseUrl, promptId });
+export const readLtxSession = (baseUrl: string, session: string): Promise<{ latestId: string | null; clips: H3Clip[] }> => native('native_ltx_session', { baseUrl, session });
 export const readH3Session = (baseUrl: string, session: string): Promise<{ latestId: string | null; clips: H3Clip[] }> => native('native_h3_session', { baseUrl, session });
 export const submitDiagnosticJob = (planId: string): Promise<JobStatus> => native('native_job_submit', { planId, confirmed: true });
 export const readDiagnosticJobStatus = (jobId: string): Promise<JobStatus> => native('native_job_status', { jobId });

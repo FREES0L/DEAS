@@ -5,18 +5,19 @@ import { ForgeButton, type H3Context } from '../forge/ForgeButton';
 import { H3 } from '../../lib/forge';
 import { ContinuityVideoSource } from './ContinuityVideoSource';
 import { ContinuitySources } from './ContinuitySources';
-import { h3OverlapFrames, isH3OverlapFrames } from '../../lib/videoIntent';
+import { h3OverlapFrames, isH3OverlapFrames, isLtxOverlapFrames, ltxOverlapFrames } from '../../lib/videoIntent';
 import { ContinuityJoin, type ContinuityJoinProps } from './ContinuityJoin';
 
-export interface ContinuityPlannerProps { onJoinBusyChange?:ContinuityJoinProps['onBusyChange']; captureTransition?:ContinuityJoinProps['captureTransition']; endpoint?:string; root?:string; forgeContext?:H3Context; allowReferences?:boolean; plan:ContinuityPlan; onChange:(plan:ContinuityPlan)=>void; /** Run the next planned step (or every remaining one in sequence). */ onRun:(all:boolean)=>void; running:boolean; disabled:boolean }
+export interface ContinuityPlannerProps { onJoinBusyChange?:ContinuityJoinProps['onBusyChange']; captureTransition?:ContinuityJoinProps['captureTransition']; endpoint?:string; root?:string; forgeContext?:H3Context; /** `ltx` = LTX 2.x tail-pinning continuity (8k+1 overlap grid, full timeline only, no references/video import/Forge/Join); default MiniMax H3. */ family?:'h3'|'ltx'; allowReferences?:boolean; plan:ContinuityPlan; onChange:(plan:ContinuityPlan)=>void; /** Run the next planned step (or every remaining one in sequence). */ onRun:(all:boolean)=>void; running:boolean; disabled:boolean }
 /** MiniMax H3 continuity planner: planned segments with their own seconds and next action, run one or all; finished steps show the checkpoint clip they produced. */
-export function ContinuityPlanner({endpoint,root,forgeContext,captureTransition,onJoinBusyChange,allowReferences=false,plan,onChange,onRun,running,disabled}:ContinuityPlannerProps){
+export function ContinuityPlanner({endpoint,root,forgeContext,captureTransition,onJoinBusyChange,family='h3',allowReferences=false,plan,onChange,onRun,running,disabled}:ContinuityPlannerProps){
  const {t}=useI18n();
  const [sessionDraft,setSessionDraft]=useState(plan.session);const sessionHintId=useId();
  useEffect(()=>setSessionDraft(plan.session),[plan.session]);
  const validSession=isContinuitySession(sessionDraft);
  const [forging,setForging]=useState(false);const locked=running||forging;
  const enabled=plan.enabled===true;
+ const ltx=family==='ltx';
  const useReferences=allowReferences&&plan.useReferences===true;
  const sourceChanged=!!plan.source&&plan.source.endpoint!==endpoint;
  const next=nextStep(plan);
@@ -32,15 +33,15 @@ export function ContinuityPlanner({endpoint,root,forgeContext,captureTransition,
     </form>
     <small id={sessionHintId}>{t(validSession?'studio.run.cont.sessionNameHint':'studio.run.cont.invalidSession')}</small><small>{t('studio.run.cont.sessionHint')}</small>
    </div>
-   <label className="wb-option"><span>{t('studio.run.cont.overlap')}</span><select data-cont-overlap aria-label={t('studio.run.cont.overlap')} title={t('studio.run.cont.overlapHint')} disabled={locked} value={plan.overlapFrames??22} onChange={e=>{const value=Number(e.target.value);if(isH3OverlapFrames(value))onChange({...plan,overlapFrames:value});}}>{h3OverlapFrames.map(n=><option key={n} value={n}>{n}</option>)}</select><small>{t('studio.run.cont.overlapHint')}</small></label>
+   <label className="wb-option"><span>{t('studio.run.cont.overlap')}</span><select data-cont-overlap aria-label={t('studio.run.cont.overlap')} title={t(ltx?'studio.run.cont.overlapHintLtx':'studio.run.cont.overlapHint')} disabled={locked} value={ltx?plan.ltxOverlapFrames??25:plan.overlapFrames??22} onChange={e=>{const value=Number(e.target.value);if(ltx){if(isLtxOverlapFrames(value))onChange({...plan,ltxOverlapFrames:value});}else if(isH3OverlapFrames(value))onChange({...plan,overlapFrames:value});}}>{(ltx?ltxOverlapFrames:h3OverlapFrames).map(n=><option key={n} value={n}>{n}</option>)}</select><small>{t(ltx?'studio.run.cont.overlapHintLtx':'studio.run.cont.overlapHint')}</small></label>
    {allowReferences&&<label className="wb-option"><span className="wb-option-row"><input type="checkbox" data-cont-references aria-label={t('studio.run.cont.useReferences')} checked={useReferences} disabled={locked} onChange={e=>{if(!locked)onChange({...plan,useReferences:e.target.checked});}}/>{t('studio.run.cont.useReferences')}</span><small>{t('studio.run.cont.useReferencesHint')}</small></label>}
-   <label className="wb-option"><span>{t('studio.run.cont.output')}</span><select value={plan.outputMode} disabled={locked} onChange={e=>onChange({...plan,outputMode:e.target.value as ContinuityPlan['outputMode']})}><option value="full">{t('studio.run.cont.output.full')}</option><option value="segment">{t('studio.run.cont.output.segment')}</option></select></label>
+   {!ltx&&<label className="wb-option"><span>{t('studio.run.cont.output')}</span><select value={plan.outputMode} disabled={locked} onChange={e=>onChange({...plan,outputMode:e.target.value as ContinuityPlan['outputMode']})}><option value="full">{t('studio.run.cont.output.full')}</option><option value="segment">{t('studio.run.cont.output.segment')}</option></select></label>}
   </div>
-  <ContinuitySources endpoint={endpoint} session={plan.session} sourceId={plan.source?.kind==='video'?undefined:plan.source?.clipId} sourceFrames={plan.source?.kind==='video'?undefined:plan.source?.frames} running={locked}
+  <ContinuitySources family={family} endpoint={endpoint} session={plan.session} sourceId={plan.source?.kind==='video'?undefined:plan.source?.clipId} sourceFrames={plan.source?.kind==='video'?undefined:plan.source?.frames} running={locked}
    onSelect={(clipId,frames)=>{if(locked)return;const next=defaultPlanKeep(plan);if(clipId&&endpoint)next.source={clipId,endpoint,...(frames===undefined?{}:{frames})};onChange(next);}}
    // The same clip read again: only its frame count is kept, the steps and their clips stay.
    onFrames={(clipId,frames)=>{if(!locked&&plan.source&&plan.source.kind===undefined&&plan.source.clipId===clipId&&plan.source.endpoint===endpoint)onChange({...plan,source:{...plan.source,frames}});}}/>
-  <ContinuityVideoSource endpoint={endpoint} session={plan.session} running={locked} onSelect={clipId=>{if(locked||!endpoint||plan.source?.kind==='video'&&plan.source.clipId===clipId&&plan.source.endpoint===endpoint)return;const next=defaultPlanKeep(plan);next.source={clipId,endpoint,kind:'video'};onChange(next);}}/>
+  {!ltx&&<ContinuityVideoSource endpoint={endpoint} session={plan.session} running={locked} onSelect={clipId=>{if(locked||!endpoint||plan.source?.kind==='video'&&plan.source.clipId===clipId&&plan.source.endpoint===endpoint)return;const next=defaultPlanKeep(plan);next.source={clipId,endpoint,kind:'video'};onChange(next);}}/>}
   {plan.source?.kind==='video'&&<p className="media-help" data-cont-selected-video>{t('studio.run.cont.videoSource')}: <code>{plan.source.clipId}</code> <button type="button" disabled={locked} onClick={()=>{if(!locked)onChange(defaultPlanKeep(plan));}}>{t('studio.run.cont.clearVideoSource')}</button></p>}
   {sourceChanged&&<p role="alert" className="media-help">{t('studio.run.cont.sourceEndpointChanged')}</p>}
   <ol className="wb-cont-steps">{plan.steps.map((s,i)=><li key={s.id} data-step={i} data-done={!!s.clipId}>
@@ -58,7 +59,8 @@ export function ContinuityPlanner({endpoint,root,forgeContext,captureTransition,
    <button type="button" className="wb-dock-action" data-cont-run-all disabled={!enabled||disabled||locked||sourceChanged||!next} onClick={()=>onRun(true)}>{t('studio.run.cont.runAll')}</button>
    <button type="button" className="wb-dock-action" disabled={locked||!plan.steps.some(s=>s.clipId)} onClick={()=>onChange({...plan,steps:plan.steps.map(s=>({id:s.id,seconds:s.seconds,action:s.action}))})}>{t('studio.run.cont.reset')}</button>
   </div>
-  {enabled&&<ContinuityJoin onBusyChange={onJoinBusyChange} captureTransition={captureTransition} endpoint={endpoint} session={plan.session} running={locked} disabled={disabled}/>}
+  {enabled&&!ltx&&<ContinuityJoin onBusyChange={onJoinBusyChange} captureTransition={captureTransition} endpoint={endpoint} session={plan.session} running={locked} disabled={disabled}/>}
+  {ltx&&<p className="media-help" data-cont-ltx-note>{t('studio.run.cont.ltxNote')}</p>}
   <p className="media-help">{t('studio.run.cont.hint')}</p>
  </div>;
 }

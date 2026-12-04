@@ -8,7 +8,7 @@ import { captureStudioSettings } from '../../lib/preferences';
 import { I18nProvider } from '../../i18n/I18nProvider';
 import { checkRecipePrerequisites } from '../../lib/recipePrerequisites';
 import { scanModels } from '../../lib/models';
-import { runWorkbenchJob, readCurrentWorkbench, pollWorkbench, uploadInput, readH3Session, loadDiagnosticJobOutput, exportDiagnosticJobOutput, type JobStatus } from '../../lib/jobs';
+import { runWorkbenchJob, readCurrentWorkbench, pollWorkbench, uploadInput, readH3Session, readLtxSession, loadDiagnosticJobOutput, exportDiagnosticJobOutput, type JobStatus } from '../../lib/jobs';
 import { readImageMetadata } from '../../lib/imageMetadata';
 
 test('latent family preferences persist independently and never replace an explicit missing model',async()=>{
@@ -89,6 +89,37 @@ test('issue #80: with Continuity active a plain Run captures its checkpoint as a
  fireEvent.click(screen.getByRole('button',{name:'Run'}));
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
  expect((vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {h3:{continuity?:object}}).h3.continuity).toEqual({session:'test',sourceId:'',capture:true,action:'',outputMode:'segment'});
+});
+
+test('LTX Continuity: a plain Run captures a new take, a planner step pins the checkpoint tail and sends overlap + new frames',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'ltx-test',outputMode:'full',ltxOverlapFrames:25,steps:[]}));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
+ vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
+ vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('ltx','failed'),error:'fixture'});
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ const take=vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {frames:number;ltx:{continuity?:object}};
+ expect(take).toMatchObject({frames:121,ltx:{continuity:{session:'ltx-test',sourceId:'',capture:true}}});
+ expect(take.ltx.continuity).not.toHaveProperty('overlapFrames');
+ cleanup();
+ vi.mocked(runWorkbenchJob).mockClear();
+ localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'ltx-test',outputMode:'full',ltxOverlapFrames:25,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[{id:'one',seconds:4,action:'she turns around'}]}));
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Continuity'})).toBeTruthy());
+ fireEvent.click(screen.getByRole('button',{name:'Continuity'}));
+ const dialog=screen.getByRole('dialog',{name:'Continuity'});
+ expect(dialog.querySelector('[data-cont-ltx-note]')).toBeTruthy();
+ expect([...dialog.querySelector('[data-cont-overlap]')!.querySelectorAll('option')].map(o=>o.value)).toEqual(['9','17','25','33','41','49','57','65','73']);
+ expect(dialog.querySelector('[data-cont-join-mode]')).toBeNull();
+ fireEvent.click(dialog.querySelector('[data-cont-run]')!);
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ const next=vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {frames:number;positivePrompt:string;firstFrame?:string;ltx:{continuity:object}};
+ expect(next).toMatchObject({frames:121,positivePrompt:'she turns around',ltx:{continuity:{session:'ltx-test',sourceId:'clip_1',capture:true,overlapFrames:25}}});
+ expect(next.firstFrame).toBeUndefined();
+ expect(readH3Session).not.toHaveBeenCalled();
 });
 
 test('late latent capability replies from an old endpoint cannot enable the new backend',async()=>{

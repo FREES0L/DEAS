@@ -1,5 +1,5 @@
 import type { H3Clip, H3ImportedVideo } from './jobs';
-import { isH3OverlapFrames, type H3Continuity, type H3OverlapFrames } from './videoIntent.ts';
+import { isH3OverlapFrames, isLtxOverlapFrames, type H3Continuity, type H3OverlapFrames, type LtxContinuity, type LtxOverlapFrames } from './videoIntent.ts';
 /** DEAS-owned MiniMax H3 continuity plan: step 0 is a captured first take, later steps extend the clip the previous step produced. */
 export interface ContinuityStep { id:string; seconds:number; action:string; clipId?:string; jobId?:string }
 /** Continuity is off unless `enabled:true`; switching it never touches session, source, steps or clips. */
@@ -10,8 +10,10 @@ export interface ContinuityStep { id:string; seconds:number; action:string; clip
  * pinned clip's count again when it prepares the job and refuses a curve when it differs from the one the lanes were laid out with
  * (`jobs_video.rs::confirm_source_frames`).
  */
-export interface ContinuityPlan { enabled?:boolean; session:string; outputMode:'full'|'segment'; overlapFrames?:H3OverlapFrames; useReferences?:boolean; source?:{clipId:string;endpoint:string;kind?:'video';frames?:number}; steps:ContinuityStep[] }
+export interface ContinuityPlan { enabled?:boolean; session:string; outputMode:'full'|'segment'; overlapFrames?:H3OverlapFrames; /** LTX 2.x tail overlap (8k+1); kept apart from the H3 grid so switching family never invalidates the plan. */ ltxOverlapFrames?:LtxOverlapFrames; useReferences?:boolean; source?:{clipId:string;endpoint:string;kind?:'video';frames?:number}; steps:ContinuityStep[] }
 /** A session clip's cumulative frame count as native accepts `h3.continuity.sourceFrames`: 17k + 5. */
+/** LTX clip lengths are 8k+1 pixel frames (a continuation needs at least the 9-frame minimum overlap). */
+export const isLtxClipFrames=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=9&&(n-1)%8===0;
 export const isClipFrames=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=5&&(n-5)%17===0;
 const idOk=(s:unknown)=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(s);
 export const isContinuitySession=(s:unknown):s is string=>idOk(s)&&s!=='_imports';
@@ -22,9 +24,10 @@ export const isContinuityPlan=(v:unknown):v is ContinuityPlan=>{
  const p=v as ContinuityPlan;
  return !!p&&typeof p==='object'&&isContinuitySession(p.session)&&(p.outputMode==='full'||p.outputMode==='segment')&&Array.isArray(p.steps)&&p.steps.length<=50
   &&(p.overlapFrames===undefined||isH3OverlapFrames(p.overlapFrames))
+  &&(p.ltxOverlapFrames===undefined||isLtxOverlapFrames(p.ltxOverlapFrames))
   &&(p.enabled===undefined||typeof p.enabled==='boolean')
   &&(p.useReferences===undefined||typeof p.useReferences==='boolean')
-  &&(p.source===undefined||!!p.source&&typeof p.source==='object'&&idOk(p.source.clipId)&&(p.source.kind===undefined||p.source.kind==='video'&&/^[a-f0-9]{64}$/.test(p.source.clipId))&&typeof p.source.endpoint==='string'&&p.source.endpoint.length>0&&p.source.endpoint.length<=2048&&(p.source.frames===undefined||p.source.kind===undefined&&isClipFrames(p.source.frames)))
+  &&(p.source===undefined||!!p.source&&typeof p.source==='object'&&idOk(p.source.clipId)&&(p.source.kind===undefined||p.source.kind==='video'&&/^[a-f0-9]{64}$/.test(p.source.clipId))&&typeof p.source.endpoint==='string'&&p.source.endpoint.length>0&&p.source.endpoint.length<=2048&&(p.source.frames===undefined||p.source.kind===undefined&&(isClipFrames(p.source.frames)||isLtxClipFrames(p.source.frames))))
   &&p.steps.every(s=>!!s&&typeof s.id==='string'&&typeof s.seconds==='number'&&s.seconds>0&&s.seconds<=15&&typeof s.action==='string'&&(s.clipId===undefined||idOk(s.clipId))&&(s.jobId===undefined||typeof s.jobId==='string'));
 };
 export const continuitySource=(plan:ContinuityPlan,index:number):string|undefined=>index>0?plan.steps[index-1]?.clipId:plan.source?.clipId;
@@ -35,6 +38,14 @@ export function nextStep(plan:ContinuityPlan):{index:number;continuity:H3Continu
  const sourceId=continuitySource(plan,index);
  if(index>0&&!sourceId)return null;
  return {index,continuity:{session:plan.session,sourceId:sourceId??'',...(index===0&&plan.source?.kind==='video'?{sourceKind:'video' as const}:{}),capture:true,action:plan.steps[index].action,outputMode:plan.outputMode,...(sourceId&&plan.overlapFrames!==undefined?{overlapFrames:plan.overlapFrames}:{}),...(sourceId&&plan.useReferences!==undefined?{useReferences:plan.useReferences}:{})}};
+}
+/** The LTX counterpart of `nextStep`: the same step order, but the intent's `ltx.continuity` block (no action, output mode or references). A picked imported video cannot seed LTX. */
+export function nextLtxStep(plan:ContinuityPlan):{index:number;continuity:LtxContinuity}|null{
+ if(plan.source?.kind==='video')return null;
+ const next=nextStep(plan);
+ if(!next)return null;
+ const {sourceId}=next.continuity;
+ return {index:next.index,continuity:{session:plan.session,sourceId,capture:true,...(sourceId?{overlapFrames:plan.ltxOverlapFrames??25}:{})}};
 }
 /** After a step's job succeeded: the newest clip whose parent is the previous step's clip (roots for step 0). */
 export function resolveClip(clips:readonly H3Clip[],previous:string|undefined,imported?:H3ImportedVideo):string|undefined{

@@ -1133,6 +1133,84 @@ fn wildcard_seed_is_accepted_and_bounded_in_video_intents() {
     }
 }
 
+#[test]
+fn ltx_continuity_pins_the_checkpoint_tail_and_publishes_the_export() {
+    // New take: the window is plain sampled, appended and staged; the exporter's file publishes the ticket.
+    let mut take = ltx();
+    take["ltx"]["continuity"] = json!({"session":"deas-ab12cd34","sourceId":"","capture":true});
+    let g = compile(&take).unwrap();
+    assert_eq!(g["CP"]["inputs"]["source_id"], json!(""));
+    assert_eq!(g["CAT"]["inputs"]["video_latent"], json!(["CP", 2]));
+    assert_eq!(g["CAT"]["inputs"]["audio_latent"], json!(["CP", 3]));
+    assert_eq!(g["GU"]["inputs"]["positive"], json!(["CP", 0]));
+    assert!(
+        g.get("CR").is_none(),
+        "a new take has no guide frames to crop"
+    );
+    assert_eq!(g["CA"]["inputs"]["video_latent"], json!(["SEP", 0]));
+    assert_eq!(g["CA"]["inputs"]["context"], json!(["CP", 4]));
+    assert_eq!(g["6"]["inputs"]["samples"], json!(["CA", 0]));
+    assert_eq!(g["AD"]["inputs"]["samples"], json!(["CA", 1]));
+    assert_eq!(g["PB"]["inputs"]["filename"], json!(["7", 1]));
+    assert_eq!(g["PB"]["inputs"]["ticket"], json!(["CA", 2]));
+
+    // Continuation: 25 pinned + 96 new frames; the pinned tail's guide frames are cropped before the append.
+    let mut next = ltx();
+    next["frames"] = json!(121);
+    next["ltx"]["continuity"] =
+        json!({"session":"deas-ab12cd34","sourceId":"clip_1","capture":true,"overlapFrames":25});
+    let g = compile(&next).unwrap();
+    assert_eq!(g["CP"]["inputs"]["source_id"], json!("clip_1"));
+    assert_eq!(g["CP"]["inputs"]["overlap_frames"], json!(25));
+    assert_eq!(g["CP"]["inputs"]["fps"], json!(24));
+    assert_eq!(g["CR"]["inputs"]["positive"], json!(["CP", 0]));
+    assert_eq!(g["CA"]["inputs"]["video_latent"], json!(["CR", 2]));
+    assert_eq!(g["EL"]["inputs"]["length"], json!(121));
+
+    // Keyframes still ride the first pass before the tail guide.
+    let mut keyed = next.clone();
+    keyed["ltx"]["keyframes"] = json!([{"image":"deas-inputs/k.png","frame":-1,"strength":1.0}]);
+    let g = compile(&keyed).unwrap();
+    assert_eq!(g["CP"]["inputs"]["positive"], json!(["G1", 0]));
+    assert_eq!(g["CP"]["inputs"]["video_latent"], json!(["G1", 2]));
+
+    for (label, edit) in [
+        (
+            "passes",
+            json!({"ltx":{"passes":2,"spatialUpscaler":"u.safetensors"}}),
+        ),
+        ("first frame", json!({"firstFrame":"deas-inputs/a.png"})),
+        (
+            "latent upscale",
+            json!({"latentUpscale":{"model":"u.safetensors","scale":2}}),
+        ),
+        ("odd frames", json!({"frames":120})),
+    ] {
+        let mut bad = next.clone();
+        for (k, v) in edit.as_object().unwrap() {
+            if k == "ltx" {
+                for (lk, lv) in v.as_object().unwrap() {
+                    bad["ltx"][lk] = lv.clone();
+                }
+            } else {
+                bad[k] = v.clone();
+            }
+        }
+        assert!(compile(&bad).is_err(), "{label} must be refused");
+    }
+    for continuity in [
+        json!({"session":"deas-ab12cd34","sourceId":"clip_1","capture":true}),
+        json!({"session":"deas-ab12cd34","sourceId":"clip_1","capture":true,"overlapFrames":24}),
+        json!({"session":"deas-ab12cd34","sourceId":"clip_1","capture":true,"overlapFrames":121}),
+        json!({"session":"a/b","sourceId":"","capture":true}),
+        json!({"session":"deas-ab12cd34","sourceId":"","capture":true,"extra":1}),
+    ] {
+        let mut bad = next.clone();
+        bad["ltx"]["continuity"] = continuity;
+        assert!(compile(&bad).is_err());
+    }
+}
+
 pub(crate) fn ltx() -> Value {
     json!({
         "recipeId":"video-generation","version":1,"family":"ltx-2",
@@ -2451,6 +2529,14 @@ fn dump_replace_video_candidates() {
         out[format!("replace_{name}")] = compile(&i).unwrap();
     }
     println!("{out}");
+}
+
+/// `DEAS_INTENT=<json> cargo test --lib dump_ltx_continuity_graph -- --ignored --nocapture | grep '^{'` prints the compiled graph.
+#[test]
+#[ignore]
+fn dump_ltx_continuity_graph() {
+    let intent: Value = serde_json::from_str(&std::env::var("DEAS_INTENT").unwrap()).unwrap();
+    println!("{}", compile(&intent).unwrap());
 }
 
 /// `execution.validate_prompt` run against the real ComfyUI checkout (see the deas-development skill).

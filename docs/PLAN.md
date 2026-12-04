@@ -78,6 +78,7 @@ An item is only as accepted as its strongest evidence. Keep the levels separate.
 | [V-07](#v-07--create-refmod-remaining-acceptance-w2e3) | Create RefMod remaining acceptance (W2e3) | ACCEPT | GPU, NATIVE, WIN | §4.1 |
 | [V-08](#v-08--refmod-content-preview-and-media-recovery) | RefMod content preview and media recovery | FEATURE | PRIORITY, GPU, NATIVE, WIN | §4.1 |
 | [V-09](#v-09--join-clips-and-h3-transitions-in-continuity) | Join clips and H3 transitions in Continuity | ACCEPT | GPU, NATIVE, WIN, OWNER | §4.1 |
+| [V-19](#v-19--ltx-continuity-and-the-dasiwa-ltx-director) | LTX Continuity and the DaSiWa LTX Director | SLICE | CPU, GPU, NATIVE, WIN | §4.1 |
 | [V-10](#v-10--later-recipe-features-w6) | Later recipe features (W6) | FEATURE | PRIORITY | §4.1 |
 | [V-11](#v-11--seamless-loop) | Seamless loop | ACCEPT | GPU, NATIVE | §4.1 |
 | [V-12](#v-12--real-gpu-acceptance-of-video-recipes-w5) | Real GPU acceptance of video recipes (W5) | ACCEPT | GPU | §4.1 |
@@ -284,6 +285,17 @@ Unless an item says otherwise, these stay open product-wide: Windows/WebView2 ru
 - [ ] **Native acceptance remaining.** Done: Windows WebView2 UI/IPC and real 10-second playback ([bounded](VERIFICATION.md#h3-join-and-dungeon-playback-bounded-native-windows-acceptance--2026-11-15)); Linux native-owned backend start/stop, input upload, real join, unconfirmed-cancel refusal, pending→running reconciliation, running interrupt with backend `execution_interrupted`, libmpv playback ([continuation](VERIFICATION.md#h3-join-continuation-native-linux-owned-backend-audio-seams-and-ram-reclaim--2026-11-15)). Open: a real H3 bridge sequence started from the dialog (progress, busy Close/Escape lock, follow-up suppression and bridge retention on real jobs — GPU), native export through the OS chooser (manual), Windows owned-backend execution (test environment lacks the node pack and FFmpeg), real-path Windows history (OS448 junction), audible A/V sync.
 
 - [ ] Owner listening judgement for the dungeon case: exact German dialogue wording, lip sync and perceived audio continuity (visual review was accepted; see the moved case evidence in VERIFICATION.md).
+
+#### V-19 · LTX Continuity and the DaSiWa LTX Director
+
+**Type:** SLICE · **Needs:** CPU, GPU, NATIVE, WIN
+
+**Status (0.3.79).** Node pack: `nodes/ltx_continuity` (Prepare / Append & Stage / Publish, immutable latent checkpoints in `output/df_ltx_continuity`, `GET /df_ltx_continuity/session/{session}`) and `nodes/ltx_director` (renamed GPL-3 fork of WhatDreamsCost's `LTXDirector`, `LTXDirectorGuide`, `LTXDirectorCropGuides`; routes renamed so both packs coexist). DEAS: `ltx.continuity` intent, graph insertion, native session list, Continuity panel for LTX (see [Studio](STUDIO.md#ltx-continuity)). Real run on LTX 2.3 INT8 (768×512, euler, 8 steps, throwaway backend): take 73 frames → continuation 145 frames; seam frame difference at baseline, audio without a step; a prompt that asks for a camera turn caused a visible cut mid-window in one run (prompt-driven, not seam-related; a continuing prompt did not).
+- [ ] LTX 2.5 real run (FP8 downloaded to `models/unet/LTX2`, Gemma 4 single-file text encoder, 2.5 VAEs): same seam/audio measurement; confirm the 2.5 latent layout is 8k+1 with 128 channels, and the audio latent shape matches the audio VAE.
+- [ ] Multi-pass (half-resolution pass 1 + latent upsample) and latent-upscale continuity: the pinned tail must exist at the pass-1 canvas; today the validator refuses them. Decide between storing the pass-1 latent as the checkpoint or scaling the tail.
+- [ ] Segment-only output (decode just the new window) for long chains, and Join clips for LTX session segments.
+- [ ] DaSiWa LTX Director in DEAS: a native timeline panel (per-segment prompts, guide images with strengths, optional IC-LoRA/motion/audio segments) that compiles to the existing core nodes; then wire the forked Director node behind Continuity in the pack workflow.
+- [ ] Native Linux and Windows click-through of the LTX Continuity panel; tail-guide quality (latent tail versus re-encoded frames) on more than one clip and prompt.
 
 #### V-10 · Later recipe features (W6)
 

@@ -3629,6 +3629,20 @@ fn h3_session_failure(session: &str, cause: H3SessionFailure) {
 /// so the continuity planner can pin the clip a finished step produced.
 #[tauri::command]
 pub async fn native_h3_session(base_url: String, session: String) -> Result<Value, String> {
+    read_continuity_session(base_url, session, "df_h3_continuity").await
+}
+
+/// The LTX counterpart of `native_h3_session` (`df_ltx_continuity`, same listing shape; no imported-video sources).
+#[tauri::command]
+pub async fn native_ltx_session(base_url: String, session: String) -> Result<Value, String> {
+    read_continuity_session(base_url, session, "df_ltx_continuity").await
+}
+
+async fn read_continuity_session(
+    base_url: String,
+    session: String,
+    route: &str,
+) -> Result<Value, String> {
     if !crate::jobs_video::continuity_id(&session) {
         h3_session_failure(&session, H3SessionFailure::InvalidSession);
         return Err("Invalid continuity session".into());
@@ -3638,7 +3652,7 @@ pub async fn native_h3_session(base_url: String, session: String) -> Result<Valu
     let value = get(
         &client().inspect_err(|_| h3_session_failure(&session, H3SessionFailure::Request))?,
         &base,
-        &format!("df_h3_continuity/session/{session}"),
+        &format!("{route}/session/{session}"),
     )
     .await
     .inspect_err(|_| h3_session_failure(&session, H3SessionFailure::Request))?;
