@@ -1,7 +1,9 @@
 import type { H3Clip, H3ImportedVideo } from './jobs';
+import { isSegments } from './ltxTimeline.ts';
 import { isH3OverlapFrames, isLtxOverlapFrames, type H3Continuity, type H3OverlapFrames, type LtxContinuity, type LtxOverlapFrames } from './videoIntent.ts';
 /** DEAS-owned MiniMax H3 continuity plan: step 0 is a captured first take, later steps extend the clip the previous step produced. */
-export interface ContinuityStep { id:string; seconds:number; action:string; clipId?:string; jobId?:string }
+/** `segments` (LTX storyboard): consecutive prompt segments of this generation; `seconds` is their total and `action` the single segment's prompt. */
+export interface ContinuityStep { id:string; seconds:number; action:string; segments?:{id:string;seconds:number;prompt:string}[]; clipId?:string; jobId?:string }
 /** Continuity is off unless `enabled:true`; switching it never touches session, source, steps or clips. */
 /**
  * `source.frames` is the picked checkpoint clip's cumulative frame count as the session list gave it when the clip was picked (or when the
@@ -10,7 +12,7 @@ export interface ContinuityStep { id:string; seconds:number; action:string; clip
  * pinned clip's count again when it prepares the job and refuses a curve when it differs from the one the lanes were laid out with
  * (`jobs_video.rs::confirm_source_frames`).
  */
-export interface ContinuityPlan { enabled?:boolean; session:string; outputMode:'full'|'segment'; overlapFrames?:H3OverlapFrames; /** LTX 2.x tail overlap (8k+1); kept apart from the H3 grid so switching family never invalidates the plan. */ ltxOverlapFrames?:LtxOverlapFrames; useReferences?:boolean; source?:{clipId:string;endpoint:string;kind?:'video';frames?:number}; steps:ContinuityStep[] }
+export interface ContinuityPlan { enabled?:boolean; session:string; outputMode:'full'|'segment'; overlapFrames?:H3OverlapFrames; /** LTX 2.x tail overlap (8k+1); kept apart from the H3 grid so switching family never invalidates the plan. */ ltxOverlapFrames?:LtxOverlapFrames; /** LTX storyboard Prompt Relay transition softness (default 0.001). */ ltxEpsilon?:number; useReferences?:boolean; source?:{clipId:string;endpoint:string;kind?:'video';frames?:number}; steps:ContinuityStep[] }
 /** A session clip's cumulative frame count as native accepts `h3.continuity.sourceFrames`: 17k + 5. */
 /** LTX clip lengths are 8k+1 pixel frames (a continuation needs at least the 9-frame minimum overlap). */
 export const isLtxClipFrames=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=9&&(n-1)%8===0;
@@ -25,10 +27,11 @@ export const isContinuityPlan=(v:unknown):v is ContinuityPlan=>{
  return !!p&&typeof p==='object'&&isContinuitySession(p.session)&&(p.outputMode==='full'||p.outputMode==='segment')&&Array.isArray(p.steps)&&p.steps.length<=50
   &&(p.overlapFrames===undefined||isH3OverlapFrames(p.overlapFrames))
   &&(p.ltxOverlapFrames===undefined||isLtxOverlapFrames(p.ltxOverlapFrames))
+  &&(p.ltxEpsilon===undefined||typeof p.ltxEpsilon==='number'&&p.ltxEpsilon>=0.0001&&p.ltxEpsilon<=0.99)
   &&(p.enabled===undefined||typeof p.enabled==='boolean')
   &&(p.useReferences===undefined||typeof p.useReferences==='boolean')
   &&(p.source===undefined||!!p.source&&typeof p.source==='object'&&idOk(p.source.clipId)&&(p.source.kind===undefined||p.source.kind==='video'&&/^[a-f0-9]{64}$/.test(p.source.clipId))&&typeof p.source.endpoint==='string'&&p.source.endpoint.length>0&&p.source.endpoint.length<=2048&&(p.source.frames===undefined||p.source.kind===undefined&&(isClipFrames(p.source.frames)||isLtxClipFrames(p.source.frames))))
-  &&p.steps.every(s=>!!s&&typeof s.id==='string'&&typeof s.seconds==='number'&&s.seconds>0&&s.seconds<=15&&typeof s.action==='string'&&(s.clipId===undefined||idOk(s.clipId))&&(s.jobId===undefined||typeof s.jobId==='string'));
+  &&p.steps.every(s=>!!s&&typeof s.id==='string'&&typeof s.seconds==='number'&&s.seconds>0&&s.seconds<=(s.segments?60:15)&&typeof s.action==='string'&&(s.segments===undefined||isSegments(s.segments))&&(s.clipId===undefined||idOk(s.clipId))&&(s.jobId===undefined||typeof s.jobId==='string'));
 };
 export const continuitySource=(plan:ContinuityPlan,index:number):string|undefined=>index>0?plan.steps[index-1]?.clipId:plan.source?.clipId;
 /** The first step without a clip, with the intent's continuity block: step 0 captures a new take; later steps pin the previous clip and send their action. Null when done or when the previous step has no clip yet. */

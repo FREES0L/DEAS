@@ -108,9 +108,9 @@ test('LTX Continuity: a plain Run captures a new take, a planner step pins the c
  vi.mocked(runWorkbenchJob).mockClear();
  localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'ltx-test',outputMode:'full',ltxOverlapFrames:25,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[{id:'one',seconds:4,action:'she turns around'}]}));
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
- await waitFor(()=>expect(screen.getByRole('button',{name:'Continuity'})).toBeTruthy());
- fireEvent.click(screen.getByRole('button',{name:'Continuity'}));
- const dialog=screen.getByRole('dialog',{name:'Continuity'});
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Storyboard'})).toBeTruthy());
+ fireEvent.click(screen.getByRole('button',{name:'Storyboard'}));
+ const dialog=screen.getByRole('dialog',{name:'Storyboard'});
  expect(dialog.querySelector('[data-cont-ltx-note]')).toBeTruthy();
  expect([...dialog.querySelector('[data-cont-overlap]')!.querySelectorAll('option')].map(o=>o.value)).toEqual(['9','17','25','33','41','49','57','65','73']);
  expect(dialog.querySelector('[data-cont-join-mode]')).toBeNull();
@@ -122,29 +122,58 @@ test('LTX Continuity: a plain Run captures a new take, a planner step pins the c
  expect(readH3Session).not.toHaveBeenCalled();
 });
 
-test('LTX prompt timeline: opens from its own dock button and reaches the intent only when active',async()=>{
+test('LTX storyboard: generations hold segments; two or more compile to the relay timeline, one stays a plain prompt',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ const step=(id:string,segments:{id:string;seconds:number;prompt:string}[])=>({id,seconds:segments.reduce((n,s)=>n+s.seconds,0),action:segments.length===1?segments[0].prompt:'',segments});
+ localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'story-test',outputMode:'full',ltxOverlapFrames:25,ltxEpsilon:0.5,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},
+  steps:[step('one',[{id:'a',seconds:2,prompt:'she walks | fast'},{id:'b',seconds:2,prompt:'she stops'}]),step('two',[{id:'c',seconds:3,prompt:'she smiles'}])]}));
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
  vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
- vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('ltx-tl','failed'),error:'fixture'});
+ vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('story','failed'),error:'fixture'});
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
- await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
- fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Storyboard'})).toBeTruthy());
+ expect(screen.queryByRole('button',{name:/^Timeline/})).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'Storyboard'}));
+ const dialog=screen.getByRole('dialog',{name:'Storyboard'});
+ expect(dialog.querySelectorAll('[data-story-card]').length).toBe(2);
+ expect(dialog.querySelectorAll('[data-story-segment]').length).toBe(3);
+ fireEvent.click(dialog.querySelector('[data-cont-run]')!);
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
- expect((vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {ltx:object}).ltx).not.toHaveProperty('timeline');
- fireEvent.click(screen.getByRole('button',{name:'Timeline · off'}));
- const dialog=screen.getByRole('dialog',{name:'Prompt timeline'});
- expect(dialog.querySelectorAll('[data-ltx-segment]').length).toBe(2);
- fireEvent.click(within(dialog).getByRole('checkbox',{name:'Prompt timeline active'}));
- fireEvent.change(within(dialog).getByRole('textbox',{name:'Segment 1: Prompt'}),{target:{value:'she walks | fast'}});
- fireEvent.change(within(dialog).getByRole('textbox',{name:'Segment 2: Prompt'}),{target:{value:'she stops'}});
- fireEvent.change(within(dialog).getByRole('spinbutton',{name:'Segment 2: Seconds'}),{target:{value:'3'}});
- fireEvent.click(within(dialog).getByRole('button',{name:'Close'}));
- expect(screen.getByRole('button',{name:'Timeline'})).toBeTruthy();
+ const first=vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {frames:number;positivePrompt:string;ltx:{timeline?:object;continuity:{sourceId:string}}};
+ // 4 s of new video + the 25 pinned frames; the relay segments carry the prompts, the dock prompt stays global.
+ expect(first).toMatchObject({frames:121,ltx:{continuity:{sourceId:'clip_1'},timeline:{epsilon:0.5,segments:[{seconds:2,prompt:'she walks , fast'},{seconds:2,prompt:'she stops'}]}}});
+ expect(first.positivePrompt).not.toBe('she stops');
+ cleanup();
  vi.mocked(runWorkbenchJob).mockClear();
- fireEvent.click(screen.getByRole('button',{name:'Run'}));
+ const one=step('one',[{id:'a',seconds:3,prompt:'she smiles'}]);
+ localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'story-test',outputMode:'full',source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[one]}));
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Storyboard'})).toBeTruthy());
+ fireEvent.click(screen.getByRole('button',{name:'Storyboard'}));
+ fireEvent.click(screen.getByRole('dialog',{name:'Storyboard'}).querySelector('[data-cont-run]')!);
  await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
- expect((vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {ltx:{timeline:object}}).ltx.timeline).toEqual({segments:[{seconds:2,prompt:'she walks , fast'},{seconds:3,prompt:'she stops'}]});
+ const plain=vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {positivePrompt:string;ltx:object};
+ expect(plain.positivePrompt).toBe('she smiles');
+ expect(plain.ltx).not.toHaveProperty('timeline');
+});
+
+test('LTX storyboard editing keeps seconds and the single-segment action in step',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'story-edit',outputMode:'full',steps:[{id:'one',seconds:5,action:'start'}]}));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
+ vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Storyboard'})).toBeTruthy());
+ fireEvent.click(screen.getByRole('button',{name:'Storyboard'}));
+ const dialog=screen.getByRole('dialog',{name:'Storyboard'});
+ fireEvent.click(dialog.querySelector('[data-story-add-segment]')!);
+ const stored=()=>JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!).steps[0];
+ expect(stored()).toMatchObject({seconds:7,action:''});
+ expect(stored().segments.map((x:{prompt:string})=>x.prompt)).toEqual(['start','']);
+ fireEvent.click(within(dialog).getAllByRole('button',{name:'Remove segment'})[1]);
+ expect(stored()).toMatchObject({seconds:5,action:'start'});
+ fireEvent.click(dialog.querySelector('[data-story-add]')!);
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!).steps.length).toBe(2);
 });
 
 test('late latent capability replies from an old endpoint cannot enable the new backend',async()=>{

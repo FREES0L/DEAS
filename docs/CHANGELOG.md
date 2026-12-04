@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.82
+
+- **Changed: LTX Continuity and the prompt timeline are now one Storyboard.** The separate **Timeline** button (0.3.80) is gone; the LTX Continuity button is the **Storyboard**. Each Continuity step is a **generation card** whose **segments** (seconds + prompt) are the former timeline: one segment is a plain prompt, two or more run as Prompt Relay (one pass). The dock prompt is the global prompt; transition softness is one storyboard setting; session, overlap and checkpoint source sit under *Chunks and checkpoints*. Plans gain optional `steps[].segments` and `ltxEpsilon`; H3 Continuity is unchanged. The old `studio.run.ltxTimeline` preference (never released) is dropped.
+
 ## 0.3.81
 
 - **LTX Continuity now works with multiple passes and the final latent upscale.** Every sampling pass pins the source tail at its own canvas: the checkpoint keeps the cumulative latent at the last sampled size plus the first (half-size) pass's tail, and a final latent upscale runs after the checkpoint is staged, so the checkpoint never holds upscaled data. Keep the same pass count along a chain: a single-pass checkpoint cannot seed a multi-pass step (clear error), the reverse works. Needs the node pack update (Backend → Upgrade). Verified on the graph/CPU level only so far; the real-model seam check is open (PLAN V-19).

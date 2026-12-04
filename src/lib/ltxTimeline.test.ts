@@ -1,21 +1,28 @@
 import { expect, test } from 'vitest';
-import { cleanTimelinePrompt, defaultLtxTimeline, isLtxTimeline, timelineBlock, timelineSeconds } from './ltxTimeline';
+import { isContinuityPlan, defaultPlan } from './continuity';
+import { cleanSegmentPrompt, newGeneration, newSegment, segmentsOf, storyTimelineBlock, withSegments } from './ltxTimeline';
 
-test('the timeline is off by default and only an active one with two segments reaches the intent', () => {
-  const t = defaultLtxTimeline();
-  expect(t.enabled).toBe(false);
-  expect(isLtxTimeline(t)).toBe(true);
-  expect(timelineBlock(t)).toBeUndefined();
-  const on = { ...t, enabled: true, segments: [{ id: 'a', seconds: 2, prompt: ' walks | runs ' }, { id: 'b', seconds: 3, prompt: 'stops' }] };
-  expect(timelineBlock(on)).toEqual({ segments: [{ seconds: 2, prompt: 'walks , runs' }, { seconds: 3, prompt: 'stops' }] });
-  expect(timelineSeconds(on)).toBe(5);
-  expect(timelineBlock({ ...on, epsilon: 0.5, globalPrompt: ' night ' })).toMatchObject({ globalPrompt: 'night', epsilon: 0.5 });
-  expect(timelineBlock({ ...on, segments: on.segments.slice(0, 1) })).toBeUndefined();
-  expect(cleanTimelinePrompt('a|b')).toBe('a,b');
+test('a generation keeps seconds and the single-segment action in step with its segments', () => {
+  const g = newGeneration(5);
+  expect(g).toMatchObject({ seconds: 5, action: '' });
+  const two = withSegments(g, [newSegment(2, 'walks'), newSegment(3, 'stops')]);
+  expect(two).toMatchObject({ seconds: 5, action: '' });
+  expect(withSegments(two, [two.segments![0]])).toMatchObject({ seconds: 2, action: 'walks' });
+  expect(segmentsOf({ id: 'x', seconds: 4, action: 'old' })).toEqual([{ id: 'x-0', seconds: 4, prompt: 'old' }]);
 });
-test('stored timelines are validated', () => {
-  const ok = defaultLtxTimeline();
-  expect(isLtxTimeline({ ...ok, epsilon: 5 })).toBe(false);
-  expect(isLtxTimeline({ ...ok, segments: [{ id: 'a', seconds: 0, prompt: '' }] })).toBe(false);
-  expect(isLtxTimeline({ ...ok, enabled: 'yes' })).toBe(false);
+test('only two or more segments become the relay block, with the plan epsilon and no pipe characters', () => {
+  const two = withSegments(newGeneration(), [newSegment(2, ' a | b '), newSegment(3, 'c')]);
+  expect(storyTimelineBlock(two)).toEqual({ segments: [{ seconds: 2, prompt: 'a , b' }, { seconds: 3, prompt: 'c' }] });
+  expect(storyTimelineBlock(two, 0.5)).toMatchObject({ epsilon: 0.5 });
+  expect(storyTimelineBlock(two, 0.001)).not.toHaveProperty('epsilon');
+  expect(storyTimelineBlock(withSegments(two, [two.segments![0]]))).toBeUndefined();
+  expect(storyTimelineBlock(undefined)).toBeUndefined();
+  expect(cleanSegmentPrompt('a|b')).toBe('a,b');
+});
+test('plans with segments (up to 60 s) and an epsilon validate; bad segments do not', () => {
+  const step = withSegments(newGeneration(), [newSegment(40, 'a'), newSegment(10, 'b')]);
+  expect(isContinuityPlan({ ...defaultPlan(), steps: [step], ltxEpsilon: 0.2 })).toBe(true);
+  expect(isContinuityPlan({ ...defaultPlan(), steps: [{ ...step, seconds: 61 }] })).toBe(false);
+  expect(isContinuityPlan({ ...defaultPlan(), steps: [{ ...step, segments: [{ id: 'a', seconds: 0, prompt: '' }] }] })).toBe(false);
+  expect(isContinuityPlan({ ...defaultPlan(), ltxEpsilon: 5 })).toBe(false);
 });

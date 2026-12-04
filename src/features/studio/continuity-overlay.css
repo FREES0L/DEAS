@@ -52,4 +52,17 @@
 .continuity-overlay [data-ltx-hue="5"] { --ltx-hue: 185; }
 .continuity-overlay .wb-ltx-timeline-bar > span[data-ltx-hue] { background: hsl(var(--ltx-hue) 60% 55%); }
 .continuity-overlay .wb-cont-index[data-ltx-hue] { color: hsl(var(--ltx-hue) 60% 62%); font-weight: 600; }
-.continuity-overlay [data-ltx-segment] textarea { min-height: 3.2rem; }
+
+/* LTX storyboard: one card per generation. */
+.continuity-overlay .wb-story-chunks { margin: .5rem 0; }
+.continuity-overlay .wb-story-chunks > summary { cursor: pointer; font-weight: 600; margin-bottom: .5rem; }
+.continuity-overlay .wb-story-cards { display: grid; gap: 1rem; list-style: none; padding: 0; }
+.continuity-overlay .wb-story-card { display: grid; gap: .5rem; padding: .75rem; border: 1px solid var(--line); border-radius: 8px; grid-template-columns: minmax(0, 1fr); }
+.continuity-overlay .wb-story-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.continuity-overlay .wb-story-card-head .wb-cont-state { margin-left: auto; }
+.continuity-overlay .wb-story-segments { display: grid; gap: .5rem; list-style: none; padding: 0; margin: 0; }
+.continuity-overlay .wb-story-segments li { display: grid; grid-template-columns: auto 5rem minmax(0, 1fr) auto; gap: .5rem; align-items: start; }
+.continuity-overlay .wb-story-segments label { display: grid; gap: .25rem; min-width: 0; }
+.continuity-overlay .wb-story-segments input, .continuity-overlay .wb-story-segments textarea { box-sizing: border-box; width: 100%; min-width: 0; }
+.continuity-overlay .wb-story-segments textarea { min-height: 3.2rem; resize: vertical; }
+.continuity-overlay .wb-story-segments .wb-cont-state { display: flex; gap: .25rem; }

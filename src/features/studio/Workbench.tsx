@@ -38,8 +38,7 @@ import { ReferenceThumbnail } from './ReferenceThumbnail';
 import { videoRoles, videoRoleBlock, videoRolePipeline, type VideoRole, type VideoRoles } from './videoRoles';
 import { isMaskBlur, isMaskGrow, isNumber, isUnit, clamp } from './studioGuards';
 import { wizardDraft } from './wizardDraft';
-import { LtxTimelineOverlay } from './LtxTimelineOverlay';
-import { defaultLtxTimeline, isLtxTimeline, timelineBlock } from '../../lib/ltxTimeline';
+import { storyTimelineBlock } from '../../lib/ltxTimeline';
 import { defaultPlan, isContinuityPlan, nextStep, resolveClip, continuitySource, pinStep, type ContinuityPlan } from '../../lib/continuity';
 import { defaultLyingSigma, isLyingSigma, lyingSigmaSamplingNodes, lyingSigmaScheduleIssue } from '../../lib/lyingSigma';
 import { LyingSigmaControls } from './LyingSigmaControls';
@@ -431,7 +430,6 @@ function WorkbenchContent({beginner=false,beginnerPage='generate',onBeginnerPage
  const [referencesOpen,setReferencesOpen]=useState(false);
  useEffect(()=>{if(!referencesOpen)setReferenceDrops([]);},[referencesOpen]);
 const referencesButton=useRef<HTMLButtonElement>(null);
- const [ltxTimeline,setLtxTimeline]=usePref('studio.run.ltxTimeline',defaultLtxTimeline(),isLtxTimeline);const [timelineOpen,setTimelineOpen]=useState(false);const timelineButton=useRef<HTMLButtonElement>(null);
  const [continuityOpen,setContinuityOpen]=useState(false);const continuityButton=useRef<HTMLButtonElement>(null);
  const [dialsOpen,setDialsOpen]=useState(false);
  const dialsButton=useRef<HTMLButtonElement>(null),dialsDialog=useRef<HTMLDialogElement>(null),dialsClose=useRef<HTMLButtonElement>(null);
@@ -698,7 +696,6 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
  const continuityReferences=pipeline==='v2v'||pipeline==='ref2v';
  const continuationWithoutReferences=continuityH3&&continuityReferences&&!!nextStep(plan)?.continuity.sourceId&&!plan.useReferences;
  useEffect(()=>{if(!continuityAvailable||planVisible)setContinuityOpen(false);},[continuityAvailable,planVisible]);
- useEffect(()=>{if(!continuityLtx||planVisible)setTimelineOpen(false);},[continuityLtx,planVisible]);
  const lastOnly=isVideo&&!!media&&lastOnlySrc===media.src&&lastFrame?.src===media.src;
  const firstFrame=isVideo&&!lastOnly&&media?.media==='image'?media:null;
  const videoModeName=isH3Video(videoFamily)?pipeline==='ref2v'||pipeline==='v2v'?'REF2VA':firstFrame&&lastFrame?'FL2VA':firstFrame?'I2VA':lastFrame?'L2VA':'T2VA':t(`studio.run.pipe.${pipeline}`);
@@ -1275,8 +1272,9 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
     const source=videoSource?.path&&!ltxContinues?{sourceVideo:nameOf(videoSource,true)}:{};
     const keyframes=refs.map(r=>({image:nameOf(r.item),frame:Math.min(windowFrames-1,Math.round(r.second*fps)),strength:r.strength}));
     const action=cont&&plan.steps[cont.index]?.action.trim();
+    const relay=storyTimelineBlock(cont?plan.steps[cont.index]:undefined,plan.ltxEpsilon);
     intent={...base,...(action?{positivePrompt:action}:{}),...(firstFrame?.path&&!ltxContinues?{firstFrame:nameOf(firstFrame)}:{}),...last,...source,family:'ltx-2',...(latentEnabled?{latentUpscale:{model:latentModel,scale:2 as const}}:{}),ltx:{textProjection,audioVae,passes:video.passes,...(video.passes>1?{spatialUpscaler:video.upscaler}:{}),
-     ...(keyframes.length?{keyframes}:{}),...('sourceVideo' in source?{sourceStrength}:{}),...(cont?{continuity:{session:cont.continuity.session,sourceId:cont.continuity.sourceId,capture:true,...(ltxContinues?{overlapFrames:ltxOverlap}:{})}}:{}),...(timelineBlock(ltxTimeline)?{timeline:timelineBlock(ltxTimeline)}:{})}};
+     ...(keyframes.length?{keyframes}:{}),...('sourceVideo' in source?{sourceStrength}:{}),...(cont?{continuity:{session:cont.continuity.session,sourceId:cont.continuity.sourceId,capture:true,...(ltxContinues?{overlapFrames:ltxOverlap}:{})}}:{}),...(relay?{timeline:relay}:{})}};
    }
    else if(vf==='wan')intent={...base,firstFrame:firstFrame?.path?nameOf(firstFrame):'',...last,family:'wan',wan:{lowModel,shiftHigh:video.shiftHigh,shiftLow:video.shiftLow,refinerStep:video.refinerStep}};
    else if(pipeline==='v2v'||pipeline==='ref2v'){
@@ -2690,8 +2688,7 @@ const promptTools=forgeContext&&<>
        {isH3Video(videoFamily)&&(pipeline==='v2v'||pipeline==='ref2v')&&!/ref2va/i.test(checkpoint)&&<p className="wb-resolution-hint wb-wide">{t('studio.run.video.ref2vaHint')}</p>}
        {forgeContext&&onOpenPromptForge&&<button type="button" className="wb-dock-action wb-wide" data-open-prompt-forge onClick={onOpenPromptForge}>{t('studio.tab.forge')}</button>}
        {dialsHere&&<button ref={dialsButton} type="button" className="wb-dock-action wb-wide" data-open-dials aria-haspopup="dialog" aria-expanded={showDials} onClick={()=>{setDialsOpen(true);if(native&&endpoint.trim())void refreshChoices(false);}}>{t('studio.run.dock.dials')}{dockBadge(activeDials(dials).length)}</button>}
-       {continuityAvailable&&<button ref={continuityButton} type="button" className="wb-dock-action wb-wide" data-continuity-open aria-haspopup="dialog" aria-expanded={continuityOpen} data-continuity-enabled={continuityOn} onClick={()=>setContinuityOpen(true)}>{t(continuityOn?'studio.run.dock.continuity':'studio.run.dock.continuityOff')}</button>}
-       {continuityLtx&&<button ref={timelineButton} type="button" className="wb-dock-action wb-wide" data-ltx-timeline-open aria-haspopup="dialog" aria-expanded={timelineOpen} data-ltx-timeline-enabled={!!timelineBlock(ltxTimeline)} onClick={()=>setTimelineOpen(true)}>{t(timelineBlock(ltxTimeline)?'studio.run.dock.ltxTimeline':'studio.run.dock.ltxTimelineOff')}</button>}
+       {continuityAvailable&&<button ref={continuityButton} type="button" className="wb-dock-action wb-wide" data-continuity-open aria-haspopup="dialog" aria-expanded={continuityOpen} data-continuity-enabled={continuityOn} onClick={()=>setContinuityOpen(true)}>{t(continuityLtx?(continuityOn?'studio.run.dock.story':'studio.run.dock.storyOff'):continuityOn?'studio.run.dock.continuity':'studio.run.dock.continuityOff')}</button>}
        {continuityAvailable&&moviePlan&&<p className="wb-resolution-hint wb-wide" data-movie-plan-notice>{t('studio.run.cont.movie',{count:String(moviePlan.plan.steps.length)})} <button type="button" className="wb-dock-action" data-movie-plan-release disabled={autoPlan||resolving||!!planRun.current||!!current} onClick={()=>{movieChain.current=null;moviePlanRef.current=null;setMoviePlan(null);}}>{t('studio.run.cont.movieRelease')}</button></p>}
        {frameVideo&&<p className="wb-resolution-hint wb-wide">{lastFrame?<>{t('studio.run.video.lastFrame')}: <strong>{lastFrame.name}</strong> <button type="button" aria-label={t('studio.run.cont.remove')} title={t('studio.run.cont.remove')} onClick={()=>removeVideoRole('last')}>✕</button></>:t('studio.run.video.lastFrameHint')}</p>}
       </>}
@@ -2959,7 +2956,6 @@ const promptTools=forgeContext&&<>
  </dialog>}
  {showDials&&rackOpen&&<DialRackDialog value={dialRows} onChange={setDialRows} files={dialFiles} listed={dialListed} gate={dialBlock} onRead={loadChoices} timeline={dialSpan} steps={steps} conflicts={dialConflicts} endpoint={endpoint} info={dialInfo.map} infoStatus={dialInfo.status} onRefreshInfo={dialBlock?undefined:dialInfo.refresh} pipeline={dialPipeline} onClose={()=>{setRackOpen(false);rackButton.current?.focus();}}/>}
  {showDials&&dialPresetsOpen&&!rackOpen&&<DialPresetsDialog endpoint={endpoint} rows={dialRows} seconds={dialSpan.seconds} onLoad={setDialRows} onClose={()=>setDialPresetsOpen(false)}/>}
- {timelineOpen&&continuityLtx&&!planVisible&&<LtxTimelineOverlay value={ltxTimeline} onChange={setLtxTimeline} onClose={()=>{setTimelineOpen(false);timelineButton.current?.focus();}} targetSeconds={video.seconds} passes={video.passes} disabled={!!current||autoPlan||resolving}/>}
  {continuityOpen&&continuityAvailable&&!planVisible&&<ContinuityOverlay blocker={dialTransitionBlock?t('studio.dials.conflict.transition'):undefined} captureTransition={continuityAvailable&&videoFamily&&model&&split&&naming!==null&&!dialTransitionBlock?()=>{
     const epoch=admissionEpoch.current,capturedEndpoint=endpoint,uploads=new Set<string>();
     const identify=(item:MediaItem,force=false)=>{const name=!force&&comfyName(item);if(name)return name;uploads.add(item.path!);return item.path!;};
@@ -2968,6 +2964,6 @@ const promptTools=forgeContext&&<>
       const names=new Map(await Promise.all([...uploads].map(async path=>[path,await uploadInput(capturedEndpoint,path)] as const)));
       return JSON.parse(JSON.stringify(intent),(key,value:unknown)=>['image','file','sourceVideo','firstFrame','lastFrame'].includes(key)&&typeof value==='string'&&names.has(value)?names.get(value):value) as VideoIntentV1;
     }};
-  }:undefined} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runPlan} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
+  }:undefined} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} passes={video.passes} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runPlan} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
  </div></>;
 }
