@@ -1,5 +1,9 @@
 # News
 
+## 0.3.86
+
+- **A usable LTX Storyboard.** The overlay is rebuilt with a main prompt, a whole-story timeline, clear generation cards with room for prompts, segments you resize by dragging, and your reference images (with strength, second and where they are pinned) right beside the cards — **Edit References…** opens the References overlay on top. Generation 1 now uses the main prompt, and a single-segment generation adds its text after the main prompt instead of replacing it.
+
 ## 0.3.85
 
 - **LTX 2.3 and LTX 2.5 now pick their own model files.** With both installed, LTX 2.3 could pick the LTX 2.5 Gemma 4 encoder as its text projection, and LTX 2.5 picked a Gemma 3 encoder and the LTX 2.3 video VAE. Each generation is now recognised by its file header, renamed files included. Press **Refresh models** once after updating and re-check an LTX text projection/VAE you picked by hand.

@@ -218,6 +218,36 @@ test('LTX storyboard editing keeps seconds and the single-segment action in step
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!).steps.length).toBe(2);
 });
 
+test('LTX storyboard: generation 1 inherits the main prompt, references are edited in place and an unpinned one counts from the first new frame',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ localStorage.setItem('deas.pref.studio.run.positive','"red coat, café"');
+ vi.stubGlobal('Image',class{naturalWidth=1280;naturalHeight=704;onload=()=>{};set src(_:string){queueMicrotask(()=>this.onload());}});
+ localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'story-main',outputMode:'full',ltxOverlapFrames:25,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[{id:'one',seconds:4,action:'she turns',segments:[{id:'a',seconds:4,prompt:'she turns'}]}]}));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
+ vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
+ vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('story-main','failed'),error:'fixture'});
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m',input:'/input'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ fireEvent.drop(document.querySelector('[data-open-references]')!,{dataTransfer:{types:['application/x-deas-media'],getData:()=>JSON.stringify({name:'look.png',media:'image',path:'/input/look.png',src:'asset://localhost/look.png'})}});
+ fireEvent.click(document.querySelector('[data-video-role="reference"]')!);
+ fireEvent.click(screen.getByRole('button',{name:'Storyboard'}));
+ const dialog=screen.getByRole('dialog',{name:'Storyboard'});
+ // The main prompt is the dock prompt, editable here.
+ expect(dialog.querySelector<HTMLTextAreaElement>('[data-story-main-prompt]')!.value).toBe('red coat, café');
+ // The References media is listed and edited in the storyboard.
+ expect(dialog.querySelector('[data-story-ref="look.png"]')?.textContent).toContain('Not pinned');
+ fireEvent.change(within(dialog).getByLabelText('Strength of look.png'),{target:{value:'0.4'}});
+ fireEvent.change(within(dialog).getByLabelText('Second of look.png'),{target:{value:'1'}});
+ expect([...dialog.querySelector('[data-story-guide-image]')!.querySelectorAll('option')].map(o=>o.textContent)).toContain('look.png');
+ await waitFor(()=>expect(dialog.querySelector<HTMLButtonElement>('[data-cont-run]')!.disabled).toBe(false));
+ fireEvent.click(dialog.querySelector('[data-cont-run]')!);
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ const run=vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {positivePrompt:string;ltx:{keyframes:{frame:number;strength:number}[]}};
+ // One segment: the main prompt first, then the segment; the reference second counts after the 25 pinned overlap frames.
+ expect(run.positivePrompt).toBe('red coat, café, she turns');
+ expect(run.ltx.keyframes).toEqual([expect.objectContaining({frame:25+24,strength:0.4})]);
+});
+
 test('late latent capability replies from an old endpoint cannot enable the new backend',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  localStorage.setItem('deas.pref.studio.run.latent.ltx',JSON.stringify({enabled:true,model:'ltx-post.safetensors',scale:2,steps:1,denoise:0.2}));

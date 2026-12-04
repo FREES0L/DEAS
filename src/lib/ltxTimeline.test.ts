@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { isContinuityPlan, defaultPlan } from './continuity';
-import { cleanSegmentPrompt, newGeneration, newSegment, segmentsOf, storyTimelineBlock, withSegments } from './ltxTimeline';
+import { cleanSegmentPrompt, joinedPrompt, moveBoundary, newGeneration, newSegment, segmentsOf, storyTimelineBlock, withSegments } from './ltxTimeline';
 
 test('a generation keeps seconds and the single-segment action in step with its segments', () => {
   const g = newGeneration(5);
@@ -36,4 +36,19 @@ test('pinned reference images take the first or last frame of their segment, aft
   expect(guidePlacements([seg(3, { path: '/z.png', at: 'end' })], 24, 0, 73)).toEqual([{ path: '/z.png', frame: -1 }]);
   expect(isContinuityPlan({ ...defaultPlan(), steps: [withSegments(newGeneration(), [seg(2, { path: '/a.png', at: 'start' })])] })).toBe(true);
   expect(isContinuityPlan({ ...defaultPlan(), steps: [withSegments(newGeneration(), [{ ...seg(2), guide: { path: '', at: 'start' } }])] })).toBe(false);
+});
+
+test('moveBoundary keeps the pair total, the floor and the snap', () => {
+  const s = [newSegment(2, 'a'), newSegment(3, 'b'), newSegment(1, 'c')];
+  const moved = moveBoundary(s, 0, 0.6);
+  expect(moved.map(x => x.seconds)).toEqual([2.5, 2.5, 1]);
+  expect(moveBoundary(s, 0, -10).map(x => x.seconds)).toEqual([0.5, 4.5, 1]);
+  expect(moveBoundary(s, 1, 10).map(x => x.seconds)).toEqual([2, 3.5, 0.5]);
+  expect(moveBoundary(s, 2, 1)).toEqual(s);
+});
+
+test('joinedPrompt puts the main prompt first; an empty side falls back to the other', () => {
+  expect(joinedPrompt('red coat, café', 'she turns')).toBe('red coat, café, she turns');
+  expect(joinedPrompt('red coat', '  ')).toBe('red coat');
+  expect(joinedPrompt('', 'she turns')).toBe('she turns');
 });

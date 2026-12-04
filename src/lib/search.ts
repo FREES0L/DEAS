@@ -121,6 +121,9 @@ export const searchIndex: readonly SearchEntry[] = [
   { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.viewer.open', label: 'studio.run.viewer.prev', target: '[data-viewer-prev]', aliases: ['previous image', 'back', 'left arrow'], reason: 'studio.run.viewer.closed' },
   { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.viewer.open', label: 'studio.run.viewer.next', target: '[data-viewer-next]', aliases: ['next image', 'forward', 'right arrow'], reason: 'studio.run.viewer.closed' },
   { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.dock.story', label: 'studio.run.dock.story', target: '[data-continuity-open]', aliases: ['storyboard', 'story', 'timeline', 'prompt relay', 'segments', 'generations', 'continuity', 'LTX Director', 'LTX 2.3', 'LTX 2.5'], reason: 'studio.run.story.reason' },
+  { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.story.title', label: 'studio.run.story.mainPrompt', target: '[data-story-main-prompt]', aliases: ['storyboard prompt', 'global prompt', 'main prompt', 'scene prompt', 'LTX'], reason: 'studio.run.story.reason' },
+  { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.story.title', label: 'studio.run.story.overview', target: '[data-story-overview]', aliases: ['storyboard timeline', 'segments', 'resize segment', 'drag segment', 'generations', 'LTX'], reason: 'studio.run.story.reason' },
+  { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.story.title', label: 'studio.run.story.editReferences', target: '[data-story-open-references]', aliases: ['storyboard references', 'guide image', 'reference media', 'pin image', 'keyframe', 'LTX'], reason: 'studio.run.story.reason' },
   { view: studio, studioTab: 'generate', tab: 'setup.tab.studio', section: 'studio.run.dock.dials', label: 'studio.run.dock.dials', target: '[data-open-dials]', aliases: ['dial', 'dials', 'MAIDialRack', 'steering', 'Dial Rack', 'curves', 'keyframes', 'dial presets', 'MiniMax H3'], reason: 'studio.dials.reason.h3VideoOnly' },
   { view: studio, studioTab: 'generate', dockTab: 'media', tab: 'setup.tab.studio', section: 'studio.run.dock.media', label: 'media.intake.label', target: '#studio-dock [data-media-intake]', aliases: ['paste', 'clipboard', 'copy into input', 'screenshot', 'import'] },
   { view: studio, studioTab: 'generate', dockTab: 'post', tab: 'setup.tab.studio', section: 'studio.run.post.group.latent', label: 'studio.run.latent.enabled', target: '.wb-post [data-latent-upscale-enabled]', aliases: ['latent', 'upscale', 'LTX-2', 'MiniMax H3'], reason: 'studio.run.post.reason.latentOnly' },
@@ -514,6 +517,10 @@ export function revealTarget(target: string): RevealOutcome {
     document.querySelector<HTMLButtonElement>('[data-continuity-open][aria-expanded="false"]')?.click();
   });
   if(target.startsWith('[data-cont-join-'))flushSync(()=>window.dispatchEvent(new Event('deas:reveal-join')));
+  if(target.startsWith('[data-story-'))flushSync(()=>{
+    document.querySelector<HTMLButtonElement>('[data-pane-toggle="settings"][aria-expanded="false"]')?.click();
+    document.querySelector<HTMLButtonElement>('[data-continuity-open][aria-expanded="false"]')?.click();
+  });
   if(target==='#beginner-mode'||target.startsWith('[data-music-')||target.startsWith('[data-ace-'))flushSync(()=>document.querySelector<HTMLButtonElement>('[data-pane-toggle="settings"][aria-expanded="false"]')?.click());
   if(target.startsWith('[data-music-prompt='))flushSync(()=>document.querySelector<HTMLButtonElement>('[data-pane-toggle="prompt"][aria-expanded="false"]')?.click());
   if(target.startsWith('[data-video-role')||target==='[data-video-refmods-clear]')flushSync(()=>document.querySelector<HTMLButtonElement>('[data-open-references]')?.click());

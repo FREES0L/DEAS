@@ -41,3 +41,24 @@ export function guidePlacements(segments: readonly StorySegment[], fps: number, 
   });
   return out;
 }
+/** Smallest segment the drag handles leave (the validator's floor is 0.1 s) and the drag snap. */
+export const segmentFloor = 0.5;
+export const segmentSnap = 0.25;
+/**
+ * Moves the boundary between segment `k` and `k + 1` by `delta` seconds: the pair keeps its total, each side keeps at
+ * least `segmentFloor`, and the moved boundary snaps to `segmentSnap` from the generation start.
+ */
+export function moveBoundary(segments: readonly StorySegment[], k: number, delta: number): StorySegment[] {
+  const a = segments[k], b = segments[k + 1];
+  if (!a || !b || !Number.isFinite(delta)) return [...segments];
+  const before = segments.slice(0, k).reduce((sum, s) => sum + s.seconds, 0), pair = a.seconds + b.seconds;
+  const lo = Math.min(segmentFloor, pair / 2), hi = pair - lo;
+  const snapped = Math.round((before + a.seconds + delta) / segmentSnap) * segmentSnap - before;
+  const left = Math.round(Math.min(hi, Math.max(lo, snapped)) * 100) / 100;
+  return segments.map((s, i) => i === k ? { ...s, seconds: left } : i === k + 1 ? { ...s, seconds: Math.round((pair - left) * 100) / 100 } : s);
+}
+/** The positive prompt of a plain (one-segment) LTX generation: the main prompt, then the segment's own text. */
+export function joinedPrompt(main: string, segment: string): string {
+  const m = main.trim(), s = segment.trim();
+  return m && s ? `${m}, ${s}` : s || m;
+}

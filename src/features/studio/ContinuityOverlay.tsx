@@ -23,7 +23,7 @@ export function ContinuityOverlay({ onClose, blocker, ...planner }: ContinuityOv
     onClose();
   };
   // Chromium can make repeated dialog-cancel gestures non-cancelable; block the busy key first.
-  return <dialog ref={dialogRef} className="continuity-overlay" aria-labelledby={titleId} onKeyDown={event=>{if(joinBusy&&event.key==='Escape'){event.preventDefault();event.stopPropagation();}}} onCancel={event => { event.preventDefault(); dismiss(); }}>
+  return <dialog ref={dialogRef} className={planner.family==='ltx'?'continuity-overlay story-overlay':'continuity-overlay'} aria-labelledby={titleId} onKeyDown={event=>{if(joinBusy&&event.key==='Escape'){event.preventDefault();event.stopPropagation();}}} onCancel={event => { event.preventDefault(); dismiss(); }}>
     <header className="continuity-overlay-header"><h2 id={titleId}>{t(planner.family==='ltx'?'studio.run.story.title':'studio.run.dock.continuity')}</h2>
       <button ref={closeRef} type="button" disabled={joinBusy} onClick={dismiss}>{t('studio.close')}</button>
     </header>
