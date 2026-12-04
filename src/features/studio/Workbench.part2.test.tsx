@@ -157,6 +157,29 @@ test('LTX storyboard: generations hold segments; two or more compile to the rela
  expect(plain.ltx).not.toHaveProperty('timeline');
 });
 
+test('LTX storyboard: a segment pins a Reference image at its start/end frame and "New segment only" reaches the intent',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ const seg=(id:string,seconds:number,guide?:object)=>({id,seconds,prompt:'',...(guide?{guide}:{})});
+ const segments=[seg('a',2,{path:'/env/ComfyUI/input/ref.png',at:'start'}),seg('b',2,{path:'/env/ComfyUI/input/ref.png',at:'end'})];
+ localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'story-guide',outputMode:'segment',ltxOverlapFrames:25,source:{clipId:'clip_1',endpoint:evidence.baseUrl,frames:73},steps:[{id:'one',seconds:4,action:'',segments}]}));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
+ vi.mocked(scanModels).mockResolvedValue([...ltxModels]);
+ vi.mocked(runWorkbenchJob).mockResolvedValue({...heldJob('story-guide','failed'),error:'fixture'});
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Storyboard'})).toBeTruthy());
+ fireEvent.click(screen.getByRole('button',{name:'Storyboard'}));
+ const dialog=screen.getByRole('dialog',{name:'Storyboard'});
+ expect(dialog.querySelectorAll('[data-story-guide-image]').length).toBe(2);
+ expect(dialog.textContent).toContain('no longer in References');
+ fireEvent.click(dialog.querySelector('[data-cont-run]')!);
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ const run=vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {frames:number;ltx:{keyframes?:object;continuity:object;timeline:{segments:object[]}}};
+ // 4 s of new video + the pinned overlap; the image is not in References, so no keyframe; segment-only output reaches the native intent.
+ expect(run).toMatchObject({frames:121,ltx:{continuity:{sourceId:'clip_1',overlapFrames:25,outputMode:'segment'}}});
+ expect(run.ltx.keyframes).toBeUndefined();
+ expect(run.ltx.timeline.segments.length).toBe(2);
+});
+
 test('LTX storyboard editing keeps seconds and the single-segment action in step',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'story-edit',outputMode:'full',steps:[{id:'one',seconds:5,action:'start'}]}));

@@ -26,3 +26,14 @@ test('plans with segments (up to 60 s) and an epsilon validate; bad segments do 
   expect(isContinuityPlan({ ...defaultPlan(), steps: [{ ...step, segments: [{ id: 'a', seconds: 0, prompt: '' }] }] })).toBe(false);
   expect(isContinuityPlan({ ...defaultPlan(), ltxEpsilon: 5 })).toBe(false);
 });
+
+import { guidePlacements } from './ltxTimeline';
+test('pinned reference images take the first or last frame of their segment, after the continuation overlap', () => {
+  const seg = (seconds: number, guide?: { path: string; at: 'start' | 'end' }) => ({ ...newSegment(seconds), ...(guide ? { guide } : {}) });
+  const segments = [seg(2, { path: '/a.png', at: 'start' }), seg(2, { path: '/b.png', at: 'end' }), seg(1, { path: '/c.png', at: 'end' }), seg(1)];
+  expect(guidePlacements(segments, 24, 0, 145)).toEqual([{ path: '/a.png', frame: 0 }, { path: '/b.png', frame: 95 }, { path: '/c.png', frame: 119 }]);
+  expect(guidePlacements(segments, 24, 25, 170)).toEqual([{ path: '/a.png', frame: 25 }, { path: '/b.png', frame: 120 }, { path: '/c.png', frame: 144 }]);
+  expect(guidePlacements([seg(3, { path: '/z.png', at: 'end' })], 24, 0, 73)).toEqual([{ path: '/z.png', frame: -1 }]);
+  expect(isContinuityPlan({ ...defaultPlan(), steps: [withSegments(newGeneration(), [seg(2, { path: '/a.png', at: 'start' })])] })).toBe(true);
+  expect(isContinuityPlan({ ...defaultPlan(), steps: [withSegments(newGeneration(), [{ ...seg(2), guide: { path: '', at: 'start' } }])] })).toBe(false);
+});

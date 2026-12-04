@@ -3,7 +3,7 @@ import { isSegments } from './ltxTimeline.ts';
 import { isH3OverlapFrames, isLtxOverlapFrames, type H3Continuity, type H3OverlapFrames, type LtxContinuity, type LtxOverlapFrames } from './videoIntent.ts';
 /** DEAS-owned MiniMax H3 continuity plan: step 0 is a captured first take, later steps extend the clip the previous step produced. */
 /** `segments` (LTX storyboard): consecutive prompt segments of this generation; `seconds` is their total and `action` the single segment's prompt. */
-export interface ContinuityStep { id:string; seconds:number; action:string; segments?:{id:string;seconds:number;prompt:string}[]; clipId?:string; jobId?:string }
+export interface ContinuityStep { id:string; seconds:number; action:string; segments?:{id:string;seconds:number;prompt:string;/** A Reference image (by path) pinned at this segment's first or last frame. */guide?:{path:string;at:'start'|'end'}}[]; clipId?:string; jobId?:string }
 /** Continuity is off unless `enabled:true`; switching it never touches session, source, steps or clips. */
 /**
  * `source.frames` is the picked checkpoint clip's cumulative frame count as the session list gave it when the clip was picked (or when the

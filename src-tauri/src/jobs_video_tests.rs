@@ -1236,6 +1236,25 @@ fn ltx_continuity_pins_the_checkpoint_tail_and_publishes_the_export() {
         }
         assert!(compile(&bad).is_err(), "{label} must be refused");
     }
+    // New segment only: decode the sampled window (not the cumulative latent), drop the pinned overlap from the pictures and
+    // use the audio without its pinned tail; the checkpoint is still the cumulative append.
+    let mut seg = next.clone();
+    seg["ltx"]["continuity"]["outputMode"] = json!("segment");
+    let g = compile(&seg).unwrap();
+    assert_eq!(g["6"]["inputs"]["samples"], json!(["CR", 2]));
+    assert_eq!(g["AD"]["inputs"]["samples"], json!(["CA", 3]));
+    assert_eq!(g["TR"]["inputs"]["batch_index"], json!(25));
+    assert_eq!(g["TR"]["inputs"]["length"], json!(96));
+    assert_eq!(g["7"]["inputs"]["images"], json!(["TR", 0]));
+    assert_eq!(g["PB"]["inputs"]["ticket"], json!(["CA", 2]));
+    // A new take has no overlap to drop: segment mode is the plain full output.
+    let mut take_seg = ltx();
+    take_seg["ltx"]["continuity"] =
+        json!({"session":"deas-ab12cd34","sourceId":"","capture":true,"outputMode":"segment"});
+    let g = compile(&take_seg).unwrap();
+    assert!(g.get("TR").is_none());
+    assert_eq!(g["6"]["inputs"]["samples"], json!(["CA", 0]));
+
     // Multi-pass: each pass pins its own canvas's tail (the first from the checkpoint's half-size tail); one Append at the end
     // stores the final latent and the first pass's latent; a final latent upscale runs after the checkpoint.
     let mut multi = next.clone();

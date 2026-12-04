@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.83
+
+- **Storyboard: guide images on the timeline and "New segment only" output for LTX.** A segment can pin a Reference image at its first or last frame (they compile to the existing `ltx.keyframes`; unpinned References keep their own second). With Output = *New segment only* a continuation decodes and exports just the window it sampled, cut after the pinned overlap (`ImageFromBatch`), with the matching audio; the checkpoint stays the cumulative latent and the pack's Publish accepts a segment-length export. Needs the node pack update. CPU/graph-verified only. IC-LoRA/motion/audio segments are not part of the Storyboard yet.
+
 ## 0.3.82
 
 - **Changed: LTX Continuity and the prompt timeline are now one Storyboard.** The separate **Timeline** button (0.3.80) is gone; the LTX Continuity button is the **Storyboard**. Each Continuity step is a **generation card** whose **segments** (seconds + prompt) are the former timeline: one segment is a plain prompt, two or more run as Prompt Relay (one pass). The dock prompt is the global prompt; transition softness is one storyboard setting; session, overlap and checkpoint source sit under *Chunks and checkpoints*. Plans gain optional `steps[].segments` and `ltxEpsilon`; H3 Continuity is unchanged. The old `studio.run.ltxTimeline` preference (never released) is dropped.

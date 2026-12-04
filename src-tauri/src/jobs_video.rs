@@ -913,7 +913,18 @@ fn validate_ltx_continuity(i: &Value, frames: u64) -> Result<(), String> {
     };
     let source = c["sourceId"].as_str().unwrap_or("!");
     let overlap = c.get("overlapFrames").and_then(Value::as_u64);
-    let ok = keys_in(c, &["session", "sourceId", "capture", "overlapFrames"])
+    let ok = keys_in(
+        c,
+        &[
+            "session",
+            "sourceId",
+            "capture",
+            "overlapFrames",
+            "outputMode",
+        ],
+    ) && c
+        .get("outputMode")
+        .is_none_or(|m| m == "full" || m == "segment")
         && c["session"].as_str().is_some_and(continuity_id)
         && (source.is_empty() || continuity_id(source))
         && c["capture"].is_boolean()
@@ -2336,6 +2347,21 @@ fn ltx(i: &Value) -> Value {
         i,
     );
     let first_pass = video.clone();
+    let segment_only =
+        l["continuity"]["outputMode"] == "segment" && l["continuity"]["sourceId"] != "";
+    let overlap = l["continuity"]["overlapFrames"].as_u64().unwrap_or(0);
+    let keep = i["frames"]
+        .as_u64()
+        .unwrap_or(1)
+        .saturating_sub(overlap)
+        .max(1);
+    let trim = |g: &mut Value, id: &str, from: &str| -> Value {
+        if !segment_only {
+            return json!([from, 0]);
+        }
+        g[id] = json!({"class_type":"ImageFromBatch","inputs":{"image":[from,0],"batch_index":overlap,"length":keep}});
+        json!([id, 0])
+    };
     if passes > 1 {
         g["UL"] = json!({"class_type":"LatentUpscaleModelLoader","inputs":{"model_name":l["spatialUpscaler"]}});
         g["UP"] = json!({"class_type":"LTXVLatentUpsampler","inputs":{"samples":video,"upscale_model":["UL",0],"vae":["V",0]}});
@@ -2362,7 +2388,13 @@ fn ltx(i: &Value) -> Value {
         if passes > 1 {
             g["CA"]["inputs"]["first_pass_latent"] = first_pass;
         }
-        (video, audio) = (json!(["CA", 0]), json!(["CA", 1]));
+        // "New segment only": the checkpoint is still the cumulative latent, but decode and export just this run's window and
+        // drop its pinned overlap from the pictures (the overlap is a whole latent-frame boundary, so the cut is clean).
+        if segment_only {
+            audio = json!(["CA", 3]);
+        } else {
+            (video, audio) = (json!(["CA", 0]), json!(["CA", 1]));
+        }
     }
     if let Some(u) = i.get("latentUpscale") {
         decode(&mut g, "B6", video.clone(), json!(["V", 0]), i);
@@ -2374,9 +2406,10 @@ fn ltx(i: &Value) -> Value {
     decode(&mut g, "6", video, json!(["V", 0]), i);
     g["AD"] =
         json!({"class_type":"LTXVAudioVAEDecode","inputs":{"samples":audio,"audio_vae":["AV",0]}});
+    let trimmed = trim(&mut g, "TR", "6");
     let (images, fps, audio) = post(
         &mut g,
-        json!(["6", 0]),
+        trimmed,
         i["frameRate"].clone(),
         Some(json!(["AD", 0])),
         i,
@@ -2386,9 +2419,10 @@ fn ltx(i: &Value) -> Value {
         g["PB"] = json!({"class_type":"DaSiWaLTXContinuityPublish","inputs":{"filename":["7",1],"ticket":["CA",2]}});
     }
     if i.get("latentUpscale").is_some() {
+        let baseline = trim(&mut g, "TRB", "B6");
         baseline_combine(
             &mut g,
-            json!(["B6", 0]),
+            baseline,
             Some(json!(["AD", 0])),
             i["frameRate"].clone(),
             i,

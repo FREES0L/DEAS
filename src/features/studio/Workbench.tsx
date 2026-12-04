@@ -38,7 +38,7 @@ import { ReferenceThumbnail } from './ReferenceThumbnail';
 import { videoRoles, videoRoleBlock, videoRolePipeline, type VideoRole, type VideoRoles } from './videoRoles';
 import { isMaskBlur, isMaskGrow, isNumber, isUnit, clamp } from './studioGuards';
 import { wizardDraft } from './wizardDraft';
-import { storyTimelineBlock } from '../../lib/ltxTimeline';
+import { guidePlacements, storyTimelineBlock } from '../../lib/ltxTimeline';
 import { defaultPlan, isContinuityPlan, nextStep, resolveClip, continuitySource, pinStep, type ContinuityPlan } from '../../lib/continuity';
 import { defaultLyingSigma, isLyingSigma, lyingSigmaSamplingNodes, lyingSigmaScheduleIssue } from '../../lib/lyingSigma';
 import { LyingSigmaControls } from './LyingSigmaControls';
@@ -1270,11 +1270,15 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    // Dock files outside the ComfyUI input/output folders (and every video, which core LoadVideo reads from the input root) are copied there.
    if(vf==='ltx-2'){
     const source=videoSource?.path&&!ltxContinues?{sourceVideo:nameOf(videoSource,true)}:{};
-    const keyframes=refs.map(r=>({image:nameOf(r.item),frame:Math.min(windowFrames-1,Math.round(r.second*fps)),strength:r.strength}));
+    // Reference images a storyboard segment pins take that segment's first/last frame; the others keep their own second.
+    const placed=guidePlacements(cont?plan.steps[cont.index]?.segments??[]:[],fps,ltxContinues?ltxOverlap:0,windowFrames);
+    const placedPaths=new Set(placed.map(p=>p.path));
+    const keyframes=[...refs.filter(r=>!placedPaths.has(r.item.path??'')).map(r=>({image:nameOf(r.item),frame:Math.min(windowFrames-1,Math.round(r.second*fps)),strength:r.strength})),
+     ...placed.flatMap(p=>{const r=refs.find(x=>x.item.path===p.path);return r?[{image:nameOf(r.item),frame:p.frame,strength:r.strength}]:[];})];
     const action=cont&&plan.steps[cont.index]?.action.trim();
     const relay=storyTimelineBlock(cont?plan.steps[cont.index]:undefined,plan.ltxEpsilon);
     intent={...base,...(action?{positivePrompt:action}:{}),...(firstFrame?.path&&!ltxContinues?{firstFrame:nameOf(firstFrame)}:{}),...last,...source,family:'ltx-2',...(latentEnabled?{latentUpscale:{model:latentModel,scale:2 as const}}:{}),ltx:{textProjection,audioVae,passes:video.passes,...(video.passes>1?{spatialUpscaler:video.upscaler}:{}),
-     ...(keyframes.length?{keyframes}:{}),...('sourceVideo' in source?{sourceStrength}:{}),...(cont?{continuity:{session:cont.continuity.session,sourceId:cont.continuity.sourceId,capture:true,...(ltxContinues?{overlapFrames:ltxOverlap}:{})}}:{}),...(relay?{timeline:relay}:{})}};
+     ...(keyframes.length?{keyframes}:{}),...('sourceVideo' in source?{sourceStrength}:{}),...(cont?{continuity:{session:cont.continuity.session,sourceId:cont.continuity.sourceId,capture:true,...(ltxContinues?{overlapFrames:ltxOverlap}:{}),...(ltxContinues&&plan.outputMode==='segment'?{outputMode:'segment' as const}:{})}}:{}),...(relay?{timeline:relay}:{})}};
    }
    else if(vf==='wan')intent={...base,firstFrame:firstFrame?.path?nameOf(firstFrame):'',...last,family:'wan',wan:{lowModel,shiftHigh:video.shiftHigh,shiftLow:video.shiftLow,refinerStep:video.refinerStep}};
    else if(pipeline==='v2v'||pipeline==='ref2v'){
@@ -2964,6 +2968,6 @@ const promptTools=forgeContext&&<>
       const names=new Map(await Promise.all([...uploads].map(async path=>[path,await uploadInput(capturedEndpoint,path)] as const)));
       return JSON.parse(JSON.stringify(intent),(key,value:unknown)=>['image','file','sourceVideo','firstFrame','lastFrame'].includes(key)&&typeof value==='string'&&names.has(value)?names.get(value):value) as VideoIntentV1;
     }};
-  }:undefined} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} passes={video.passes} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runPlan} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
+  }:undefined} endpoint={endpoint} root={root} forgeContext={continuityH3?forgeContext:undefined} family={continuityLtx?'ltx':'h3'} passes={video.passes} guideImages={refs.filter(r=>r.item.media==='image'&&r.item.path).map(r=>({path:r.item.path!,name:r.item.name}))} allowReferences={continuityReferences&&continuityH3} plan={plan} onChange={setPlan} onRun={runPlan} running={autoPlan||resolving||!!planRun.current||!!current} disabled={!native||busy||admissionBlocked||!isVideo||!!continuitySizeError||wildcardPacks.pending||unavailable.length>0} onClose={()=>{setContinuityOpen(false);continuityButton.current?.focus();}}/>}
  </div></>;
 }

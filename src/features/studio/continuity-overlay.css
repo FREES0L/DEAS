@@ -66,3 +66,5 @@
 .continuity-overlay .wb-story-segments input, .continuity-overlay .wb-story-segments textarea { box-sizing: border-box; width: 100%; min-width: 0; }
 .continuity-overlay .wb-story-segments textarea { min-height: 3.2rem; resize: vertical; }
 .continuity-overlay .wb-story-segments .wb-cont-state { display: flex; gap: .25rem; }
+.continuity-overlay .wb-story-segments .wb-story-guide { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
+.continuity-overlay .wb-story-guide label { display: grid; gap: .25rem; width: auto; }

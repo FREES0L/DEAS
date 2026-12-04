@@ -2,10 +2,10 @@ import { useI18n } from '../../i18n/I18nProvider';
 import type { ContinuityPlan, ContinuityStep } from '../../lib/continuity';
 import { cleanSegmentPrompt, newGeneration, newSegment, segmentsOf, segmentsSeconds, storyDefaultEpsilon, withSegments } from '../../lib/ltxTimeline';
 
-export interface LtxStoryCardsProps { plan: ContinuityPlan; onChange: (plan: ContinuityPlan) => void; locked: boolean; running: boolean; nextIndex?: number; passes: number }
+export interface LtxStoryCardsProps { plan: ContinuityPlan; onChange: (plan: ContinuityPlan) => void; locked: boolean; running: boolean; nextIndex?: number; passes: number; /** Reference images a segment can pin (path + display name). */ guides?: { path: string; name: string }[] }
 
 /** LTX storyboard: one card per generation (a Continuity step); a card's segments are consecutive prompts, two or more run as Prompt Relay. */
-export function LtxStoryCards({ plan, onChange, locked, running, nextIndex, passes }: LtxStoryCardsProps) {
+export function LtxStoryCards({ plan, onChange, locked, running, nextIndex, passes, guides = [] }: LtxStoryCardsProps) {
   const { t } = useI18n();
   const edit = (id: string, fn: (s: ContinuityStep) => ContinuityStep) => onChange({ ...plan, steps: plan.steps.map(s => s.id === id ? fn(s) : s) });
   const segs = (s: ContinuityStep, fn: (list: ReturnType<typeof segmentsOf>) => ReturnType<typeof segmentsOf>) => edit(s.id, x => withSegments(x, fn(segmentsOf(x))));
@@ -43,6 +43,21 @@ export function LtxStoryCards({ plan, onChange, locked, running, nextIndex, pass
             <button type="button" aria-label={t('studio.run.ltxTimeline.down')} disabled={frozen || k === list.length - 1} onClick={() => segs(step, l => { const c = [...l]; [c[k + 1], c[k]] = [c[k], c[k + 1]]; return c; })}>↓</button>
             <button type="button" aria-label={t('studio.run.ltxTimeline.remove')} disabled={frozen || list.length <= 1} onClick={() => segs(step, l => l.filter(x => x.id !== s.id))}>✕</button>
           </span>
+          <div className="wb-story-guide" data-story-guide>
+            <label><span>{t('studio.run.story.guide')}</span>
+              <select data-story-guide-image disabled={frozen} value={s.guide?.path ?? ''}
+                aria-label={`${t('studio.run.story.generation', { n: String(i + 1) })} · ${t('studio.run.ltxTimeline.segment', { n: String(k + 1) })}: ${t('studio.run.story.guide')}`}
+                onChange={e => segs(step, l => l.map(x => { if (x.id !== s.id) return x; const { guide, ...rest } = x; void guide; return e.target.value ? { ...rest, guide: { path: e.target.value, at: x.guide?.at ?? 'start' as const } } : rest; }))}>
+                <option value="">{t('studio.run.story.guideNone')}</option>
+                {s.guide && !guides.some(g => g.path === s.guide!.path) && <option value={s.guide.path}>{s.guide.path.split('/').pop()}</option>}
+                {guides.map(g => <option key={g.path} value={g.path}>{g.name}</option>)}
+              </select></label>
+            {s.guide && <label><span>{t('studio.run.story.guideAt')}</span>
+              <select data-story-guide-at disabled={frozen} value={s.guide.at} onChange={e => segs(step, l => l.map(x => x.id === s.id && x.guide ? { ...x, guide: { ...x.guide, at: e.target.value === 'end' ? 'end' as const : 'start' as const } } : x))}>
+                <option value="start">{t('studio.run.story.guideStart')}</option><option value="end">{t('studio.run.story.guideEnd')}</option>
+              </select></label>}
+            {s.guide && !guides.some(g => g.path === s.guide!.path) && <small role="status">{t('studio.run.story.guideMissing')}</small>}
+          </div>
         </li>)}</ul>
         <div className="wb-cont-actions">
           <button type="button" className="wb-dock-action" data-story-add-segment disabled={frozen || list.length >= 32} onClick={() => segs(step, l => [...l, newSegment()])}>{t('studio.run.ltxTimeline.add')}</button>
