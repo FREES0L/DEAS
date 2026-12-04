@@ -2,7 +2,7 @@
 
 ## 0.3.84
 
-- **New: LTX 2.5 is its own model family.** Files are told from LTX 2.3 by `modelspec.architecture` (`lightricks-ltx-video-2-5`), by the AV-transformer `config` + `model_version` 2.5 metadata (the community FP8 transformer carries only that), or by the CivitAI base *LTX 2.5*. The family loads **one Gemma 4 text-encoder file with the projection baked in** (no projection picker; `CLIPLoader` type `ltxv`) and shares the audio VAE type, 8k+1 frame grid, 32-pixel canvas, Storyboard/Continuity, multi-pass and latent upscale with LTX 2.3 — the intent family stays `ltx-2`, `ltx.textProjection` is simply omitted. LTX 2.3 LoRAs are offered for 2.5 files (`loraFamily`); compatibility is the user's call. Defaults 8 steps / CFG 1 / euler are the V-19 run values, unverified for the official checkpoint.
+- **New: LTX 2.5 is its own model family.** Files are told from LTX 2.3 by `modelspec.architecture` (`lightricks-ltx-video-2-5`), by the AV-transformer `config` + `model_version` 2.5 metadata (the community FP8 transformer carries only that), or by the CivitAI base *LTX 2.5*. The family loads **one Gemma 4 text-encoder file with the projection baked in** (no projection picker; `CLIPLoader` type `ltxv`) and shares the audio VAE type, 8k+1 frame grid, 32-pixel canvas, Storyboard/Continuity, multi-pass and latent upscale with LTX 2.3 — the intent family stays `ltx-2`, `ltx.textProjection` is simply omitted. LTX 2.3 LoRAs are offered for 2.5 files (`loraFamily`); compatibility is the user's call. Defaults 8 steps / CFG 1 / euler are the V-19 run values, unverified for the official checkpoint. The local agent API keeps addressing families by their intent family and does not list the alias.
 
 ## 0.3.83
 
