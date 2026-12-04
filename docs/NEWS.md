@@ -1,5 +1,38 @@
 # News
 
+## 0.3.85
+
+- **LTX 2.3 and LTX 2.5 now pick their own model files.** With both installed, LTX 2.3 could pick the LTX 2.5 Gemma 4 encoder as its text projection, and LTX 2.5 picked a Gemma 3 encoder and the LTX 2.3 video VAE. Each generation is now recognised by its file header, renamed files included. Press **Refresh models** once after updating and re-check an LTX text projection/VAE you picked by hand.
+
+## 0.3.84
+
+- **LTX 2.5 is its own model family.** It loads one Gemma 4 text-encoder file (no projection file) and otherwise has the same video controls, Storyboard and Continuity as LTX 2.3.
+
+## 0.3.83
+
+- **Korean UI language** (community translation, thank you!).
+- **Storyboard guide images and "New segment only" for LTX:** pin a Reference image to a segment's first or last frame, and let a continuation export only the part it added. Needs the node pack update (Backend → Upgrade).
+
+## 0.3.82
+
+- **LTX Storyboard.** LTX Continuity and the prompt timeline are merged: each generation is a card with one or more prompt segments; two or more segments run as Prompt Relay.
+
+## 0.3.81
+
+- **LTX Continuity with multiple passes and latent upscale.** Keep the same pass count along a chain. Needs the node pack update.
+
+## 0.3.80
+
+- **LTX prompt timeline:** consecutive prompts with their own seconds in one LTX video (Prompt Relay through the DaSiWa LTX Director node).
+
+## 0.3.79
+
+- **Continuity for LTX 2.x:** extend an LTX video from the tail of a checkpoint, step by step, into one continuous file. Needs the node pack update (Backend → Upgrade).
+
+## 0.3.78
+
+- **Continuity fixes (issue #80):** the first plain Run with Continuity active now captures its checkpoint, and the Join clips checkboxes no longer jump when switching the source.
+
 ## 0.3.77
 
 - **A graphics-driver update no longer breaks the backend.** After an NVIDIA driver update, DEAS refused to start the backend with *NVIDIA hardware/driver changed — Re-run installation*, which implied rebuilding the whole environment. It now checks what actually decides compatibility: the same graphics card, the same compute capability, and a driver that still meets the minimum for the PyTorch version already installed. Normal driver updates simply start again — Backend and Logs note the change, and nothing is reinstalled. (If `nvidia-smi` itself reports a driver/kernel mismatch after an update, reboot the machine first; DEAS still refuses in that case on purpose.)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.85
+
+- **Fixed: LTX 2.3 and LTX 2.5 picked each other's model files.** The single-file Gemma 4 encoder of LTX 2.5 carries the same projection tensors as the LTX 2.3 text projection and was detected as one, so with both installed LTX 2.3 auto-picked the Gemma 4 file as its **text projection** (it sorts first) and LTX 2.5 hid it from its encoder list, auto-picking a Gemma 3 file instead. LTX 2.5 also auto-picked the LTX 2.3 **video VAE**, a different architecture (2.5 decodes with a diffusion decoder). Both now have header identities (`ltx-2.5-gemma-4`, `ltx-2.5-video-vae`, measured on the real files): each generation offers only its own encoder/projection and video VAE, renamed files included; LTX 2.5's name hints are Gemma 4 / LTX 2.5-specific (for GGUF encoders). The audio VAE stays shared — the 2.3 and 2.5 files have the same weights. The model index re-reads stamped files once (schema 4); press **Refresh models** if an old pick is still shown, and re-check a remembered LTX text projection/VAE pick.
+- Internal: the agent plane filters catalog aliases in one place; `ltx.continuity` validator comment matches the 0.3.81 multi-pass/latent-upscale support.
+
 ## 0.3.84
 
 - **New: LTX 2.5 is its own model family.** Files are told from LTX 2.3 by `modelspec.architecture` (`lightricks-ltx-video-2-5`), by the AV-transformer `config` + `model_version` 2.5 metadata (the community FP8 transformer carries only that), or by the CivitAI base *LTX 2.5*. The family loads **one Gemma 4 text-encoder file with the projection baked in** (no projection picker; `CLIPLoader` type `ltxv`) and shares the audio VAE type, 8k+1 frame grid, 32-pixel canvas, Storyboard/Continuity, multi-pass and latent upscale with LTX 2.3 — the intent family stays `ltx-2`, `ltx.textProjection` is simply omitted. LTX 2.3 LoRAs are offered for 2.5 files (`loraFamily`); compatibility is the user's call. Defaults 8 steps / CFG 1 / euler are the V-19 run values, unverified for the official checkpoint. The local agent API keeps addressing families by their intent family and does not list the alias.

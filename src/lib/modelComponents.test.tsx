@@ -68,3 +68,18 @@ test('componentMiss names the searched folders, the accepted identities and why 
  expect(componentMiss(files,family,'textEncoders')).toMatchObject({folders:['text_encoders','clip'],total:1,candidates:[{name:'t5.safetensors',reason:'header',detail:'t5-xxl'}]});
  expect(componentMiss([],family,'textEncoders')).toMatchObject({total:0,candidates:[]});
 });
+test('LTX 2.5 and LTX 2.3 each pick their own encoder, projection and video VAE from a shared folder (header ids as detected on the real files)',()=>{
+ const ltx25=families.find(f=>f.id==='ltx-2.5')!,ltx23=families.find(f=>f.id==='ltx-2')!;
+ const files=[model('text_encoders','gemma_3_12B_it_fp8_e4m3fn.safetensors'),model('text_encoders','gemma-3-12b-it-heretic-v2_int8.safetensors'),model('text_encoders','gemma4_12b_ltx25-int8.safetensors','ltx-2.5-gemma-4'),model('text_encoders','ltx-2.3_text_projection_bf16.safetensors','ltx-2.3-text-projection'),
+  model('vae','LTX2/LTX23_video_vae_bf16.safetensors'),model('vae','LTX2/LTX25_video_vae.safetensors','ltx-2.5-video-vae'),model('vae','LTX2/LTX23_audio_vae_bf16.safetensors','ltx-2.3-audio-vae'),model('vae','LTX2/LTX25_audio_vae.safetensors','ltx-2.3-audio-vae')];
+ expect(componentFiles(files,ltx25,'textEncoders')).toEqual(['gemma4_12b_ltx25-int8.safetensors']);
+ expect(componentFiles(files,ltx25,'vaes')).toEqual(['LTX2/LTX25_video_vae.safetensors']);
+ expect(componentFiles(files,ltx25,'textProjections')).toEqual([]);
+ expect(componentFiles(files,ltx23,'textEncoders')).toEqual(['gemma_3_12B_it_fp8_e4m3fn.safetensors','gemma-3-12b-it-heretic-v2_int8.safetensors']);
+ expect(componentFiles(files,ltx23,'textProjections')).toEqual(['ltx-2.3_text_projection_bf16.safetensors']);
+ expect(componentFiles(files,ltx23,'vaes')).toEqual(['LTX2/LTX23_video_vae_bf16.safetensors']);
+ // Same audio weights in both generations: both files stay offered to both families.
+ expect(componentFiles(files,ltx25,'audioVaes')).toHaveLength(2);
+ // A GGUF Gemma 4 (no header id) still reaches LTX 2.5 by name.
+ expect(componentFiles([model('text_encoders','gemma-4-12b-Q8_0.gguf')],ltx25,'textEncoders')).toEqual(['gemma-4-12b-Q8_0.gguf']);
+});

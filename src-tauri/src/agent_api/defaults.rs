@@ -477,13 +477,11 @@ impl MusicProfile {
 fn builtin_families() -> &'static [BuiltinFamily] {
     static FAMILIES: OnceLock<Vec<BuiltinFamily>> = OnceLock::new();
     FAMILIES.get_or_init(|| {
-        // Catalog aliases (`video.intentFamily`: LTX 2.5 runs as the ltx-2 intent) are Studio-only: the agent plane addresses
-        // families by the intent family it submits, so an alias would list cells it cannot compile.
-        let rows: Vec<Value> =
-            serde_json::from_str(BUILTIN_JSON).expect("bundled family plugin is valid");
-        rows.into_iter()
-            .filter(|row| row["video"].get("intentFamily").is_none())
-            .map(|row| serde_json::from_value(row).expect("bundled family row is valid"))
+        builtin_view()
+            .as_array()
+            .expect("bundled family plugin is an array")
+            .iter()
+            .map(|row| serde_json::from_value(row.clone()).expect("bundled family row is valid"))
             .collect()
     })
 }
@@ -548,6 +546,9 @@ pub(crate) fn builtin_pipelines(family: &str) -> &'static [String] {
 pub(crate) fn builtin_view() -> &'static Value {
     static VIEW: OnceLock<Value> = OnceLock::new();
     VIEW.get_or_init(|| {
+        // Catalog aliases (`video.intentFamily`: LTX 2.5 runs as the ltx-2 intent) are Studio-only: the agent plane addresses
+        // families by the intent family it submits, so an alias would list cells it cannot compile. The single filter for
+        // both the stock view and `builtin_families()`.
         let mut rows: Vec<Value> =
             serde_json::from_str(BUILTIN_JSON).expect("bundled family plugin is valid");
         rows.retain(|row| row["video"].get("intentFamily").is_none());

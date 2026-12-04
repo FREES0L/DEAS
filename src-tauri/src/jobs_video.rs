@@ -904,9 +904,10 @@ pub(crate) fn source_frames(list: &Value, i: &Value) -> Option<u64> {
     clip["frames"].as_u64()
 }
 
-/// `ltx.continuity`: one plain-sampled window (the frontend sends overlap + new frames as `frames`). A continuation pins the
-/// source checkpoint's latent tail, so it cannot also carry a first frame or a source video; multi-pass, latent upscale and
-/// post-processing would change what the checkpoint holds and are refused until they are accepted on a real model.
+/// `ltx.continuity`: one sampled window (the frontend sends overlap + new frames as `frames`). A continuation pins the
+/// source checkpoint's latent tail, so it cannot also carry a first frame or a source video. Multi-pass and a final latent
+/// upscale are accepted since 0.3.81 (Prepare runs per pass, the upscale after Append); post-processing would change what
+/// the exported frames hold relative to the checkpoint and stays refused.
 fn validate_ltx_continuity(i: &Value, frames: u64) -> Result<(), String> {
     let Some(c) = i["ltx"].get("continuity") else {
         return Ok(());
@@ -2289,8 +2290,7 @@ fn ltx(i: &Value) -> Value {
             "epsilon":t.get("epsilon").cloned().unwrap_or(json!(0.001))}});
         model = json!(["TD", 0]);
         positive = json!(["TD", 1]);
-    }
-    if l.get("timeline").is_none() {
+    } else {
         g["2"] = json!({"class_type":"CLIPTextEncode","inputs":{"text":i["positivePrompt"],"clip":clip}});
     }
     g["3"] =

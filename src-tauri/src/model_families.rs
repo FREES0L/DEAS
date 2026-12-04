@@ -955,6 +955,16 @@ pub fn detect_component(category: &str, path: &Path) -> Option<&'static str> {
                 return Some("ltx-2.3-audio-vae");
             }
         }
+        // LTX 2.5 video VAE (`CausalDiffusionVAE`: a diffusion decoder, not 2.3's conv decoder; measured 2026-12-04 on
+        // vae/LTX2/LTX25_video_vae.safetensors). The 2.3 VAE keeps no id, so the 2.5 one never ranks into LTX 2.3's list.
+        if shape("encoder.conv_in.conv.weight", &[128, 48, 3, 3, 3])
+            && shape("decoder.conv_in.weight", &[2048, 128])
+            && shape("decoder.conv_in_x_t.weight", &[256, 48])
+            && shape("decoder.conv_out.weight", &[48, 256])
+            && shape("per_channel_statistics.mean-of-means", &[128])
+        {
+            return Some("ltx-2.5-video-vae");
+        }
         // H3 video VAE: measured from the MiniMax H3 Comfy package 2026-11-22, file
         // vae/Minimax/minimax_h3_video_vae_fp16.safetensors; id = builtin family vaes list, never invented.
         if shape("encoder.conv_in.weight", &[128, 3, 3, 3, 3])
@@ -1055,7 +1065,7 @@ pub fn detect_component(category: &str, path: &Path) -> Option<&'static str> {
     {
         return Some("umt5-xxl");
     }
-    if shape(
+    let ltx_projection = shape(
         "text_embedding_projection.audio_aggregate_embed.weight",
         &[2048, 188160],
     ) && shape(
@@ -1067,7 +1077,18 @@ pub fn detect_component(category: &str, path: &Path) -> Option<&'static str> {
     ) && shape(
         "text_embedding_projection.video_aggregate_embed.bias",
         &[4096],
-    ) {
+    );
+    // LTX 2.5 text encoder: Gemma 4 with the LTX projection baked into the same file (measured 2026-12-04 on
+    // text_encoders/gemma4_12b_ltx25-int8.safetensors). It carries the projection tensors too, so it is told apart first:
+    // a projection-only file has no language model.
+    if ltx_projection
+        && shape("model.embed_tokens.weight", &[262144, 3840])
+        && shape("model.layers.0.self_attn.q_proj.weight", &[4096, 3840])
+        && shape("model.layers.47.self_attn.q_proj.weight", &[8192, 3840])
+    {
+        return Some("ltx-2.5-gemma-4");
+    }
+    if ltx_projection && !head.contains_key("model.embed_tokens.weight") {
         return Some("ltx-2.3-text-projection");
     }
     None
@@ -1216,6 +1237,27 @@ mod tests {
         assert_eq!(
             component_matches("ltx-2", "textProjections", "ltx-2.3-text-projection"),
             Some(true)
+        );
+        // LTX 2.5's Gemma 4 encoder and diffusion-decoder VAE belong to 2.5 only; the audio VAE is shared.
+        assert_eq!(
+            component_matches("ltx-2.5", "textEncoders", "ltx-2.5-gemma-4"),
+            Some(true)
+        );
+        assert_eq!(
+            component_matches("ltx-2.5", "vaes", "ltx-2.5-video-vae"),
+            Some(true)
+        );
+        assert_eq!(
+            component_matches("ltx-2.5", "audioVaes", "ltx-2.3-audio-vae"),
+            Some(true)
+        );
+        assert_eq!(
+            component_matches("ltx-2", "textProjections", "ltx-2.5-gemma-4"),
+            Some(false)
+        );
+        assert_eq!(
+            component_matches("ltx-2", "vaes", "ltx-2.5-video-vae"),
+            None
         );
         assert_eq!(
             component_matches("anima", "textEncoders", "qwen3-vl-8b"),
@@ -1555,6 +1597,15 @@ mod tests {
     fn detect_real_file() {
         let path = std::path::PathBuf::from(std::env::var("DEAS_FILE").unwrap());
         println!("FAMILY={:?}", detect("diffusion_models", &path, None));
+    }
+
+    /// `DEAS_FILE=<file> DEAS_CATEGORY=<text_encoders|vae> cargo test --lib detect_real_component -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn detect_real_component() {
+        let path = std::path::PathBuf::from(std::env::var("DEAS_FILE").unwrap());
+        let category = std::env::var("DEAS_CATEGORY").unwrap();
+        println!("COMPONENT={:?}", detect_component(&category, &path));
     }
 
     #[test]
@@ -2301,6 +2352,42 @@ mod tests {
                         "text_embedding_projection.video_aggregate_embed.bias",
                         &[4096],
                     ),
+                ],
+            ),
+            (
+                "text_encoders",
+                "ltx-2.5-gemma-4",
+                &[
+                    (
+                        "text_embedding_projection.audio_aggregate_embed.weight",
+                        &[2048, 188160],
+                    ),
+                    (
+                        "text_embedding_projection.audio_aggregate_embed.bias",
+                        &[2048],
+                    ),
+                    (
+                        "text_embedding_projection.video_aggregate_embed.weight",
+                        &[4096, 188160],
+                    ),
+                    (
+                        "text_embedding_projection.video_aggregate_embed.bias",
+                        &[4096],
+                    ),
+                    ("model.embed_tokens.weight", &[262144, 3840]),
+                    ("model.layers.0.self_attn.q_proj.weight", &[4096, 3840]),
+                    ("model.layers.47.self_attn.q_proj.weight", &[8192, 3840]),
+                ],
+            ),
+            (
+                "vae",
+                "ltx-2.5-video-vae",
+                &[
+                    ("encoder.conv_in.conv.weight", &[128, 48, 3, 3, 3]),
+                    ("decoder.conv_in.weight", &[2048, 128]),
+                    ("decoder.conv_in_x_t.weight", &[256, 48]),
+                    ("decoder.conv_out.weight", &[48, 256]),
+                    ("per_channel_statistics.mean-of-means", &[128]),
                 ],
             ),
         ];

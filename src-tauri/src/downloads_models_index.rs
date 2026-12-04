@@ -19,7 +19,9 @@ use std::sync::Mutex;
 // ss_base_model_version/ss_network_module tokens and tensor signatures now
 // outrank an unverifiable modelspec.architecture claim; eight live anima LoRAs
 // were stamped sd15). Every already-stamped lora must re-describe once.
-pub(crate) const SCHEMA: u32 = 3;
+// v4: component signatures for LTX 2.5 (Gemma 4 single-file encoder, diffusion-decoder video VAE); the Gemma 4
+// file was stamped `ltx-2.3-text-projection` before, so stamped text encoders/VAEs must re-describe once.
+pub(crate) const SCHEMA: u32 = 4;
 
 /// Identity of the detector that stamped an index: app version plus a fingerprint of the
 /// bundled family rules. A rules-only change (e.g. new LoRA signatures in `builtin.json`
@@ -1042,7 +1044,9 @@ mod tests {
         // live proof 2026-11-22 (refreshed:144 with component:null persisting).
         // Raised 2 -> 3 for LORA FAMILY ROUTING: the lying-arch demotion and the
         // kohya metadata arm change every lora stamp on the live library.
-        assert_eq!(SCHEMA, 3);
+        // Raised 3 -> 4 for the LTX 2.5 component signatures (Gemma 4 was stamped
+        // as the LTX 2.3 text projection).
+        assert_eq!(SCHEMA, 4);
     }
 
     #[test]
