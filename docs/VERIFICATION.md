@@ -1,5 +1,18 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.3.86 (published)
+
+- Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.86>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built source commit `1aded48d01a294a662c4767fba2dfff4aaefbb03`; tag `v0.3.86` resolves to that commit on both remotes. Local unsigned build (`build-linux.sh --release`; hosted workflows disabled). Requires node pack 0.5.67 (`350f433`, pushed to both remotes the same day; fast-forwarded into the DEAS-owned environment, where a separate CPU-only `--quick-test-for-ci` start loaded 43 DaSiWa nodes, 37 + the 6 LTX Continuity/Director nodes, without import errors; the running owned backend was not restarted).
+- Assets (hashes from `sha256sum` over the re-downloaded release, `sha256sum -c SHA256SUMS` OK, `SHA256SUMS` byte-identical to the staged copy):
+  - `deas-linux-amd64` `8efefd4dc23d16fa9047f17912b136bf4a2c36c84eaf46326dc4d826dd3f77ce` (identical to the loose `artifacts/deas-linux-amd64` and to the build the owner tested before the release; the only later commit was docs)
+  - `deas.exe` `e4d577c0e56b789e65e28fa7bffc55bf2d0a8e3bdbac4df3f387c6e54169b730` (cross-built with cargo-xwin; benign `LNK4099` missing-debug-info warning; not launched on Windows)
+  - `BUILD-MANIFEST.json` `259b627851bc41f88265cea71d3403c92aa9e61283c29ca5ccc966c78b691984`
+  - `SHA256SUMS` `8dc38da9545ac48bb89b828089865346592feccdaa657b09e4f4ecea1ce6846d`
+- glibc floor `GLIBC_2.39`; `ldd` zero `not found`; both binaries embed the current frontend bundle.
+- Gates: on the release commit `npm run typecheck` OK, `npm run test:core` **300/300**, `cargo clippy --all-targets --locked -- -D warnings` OK. On the identical code before the docs commit: full `npm run test:ui` **2645/2646** (the one failure, `Workbench.dials.test.tsx` Dial Rack restore, untouched by the batch, passes alone 25/25), `npm run test:layout` OK (after adding `native_logs_file` to the shared fixture), `tools/verify_storyboard.py` in 8 languages × 1440/1100/760/420 px: zero overlapping/overflowing controls, drag + keyboard segment resize, References overlay above the storyboard, reference pinning, focus return. Rust sources unchanged since 0.3.85 apart from the version.
+- Not verified: native WebKitGTK/Windows click-through of the rebuilt storyboard; a DEAS-compiled LTX 2.5 GPU run.
+- Issue #80 closed (both original bugs fixed in 0.3.78); its follow-up points moved to #83.
+
 ## Release 0.3.85 (published)
 
 - Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.85>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built source commit `56beb3d2c67c838e4b2d4d55aa1e6fe19cad69c2` (tree `ab010e909c120373dafc139a8ed0e9fe115e007a`); tag `v0.3.85` resolves to that commit on both remotes. Hosted *Release DEAS* / *Verify DEAS* workflows are disabled, so the assets are local unsigned builds (`build-linux.sh --release`). Rolls up 0.3.77–0.3.85 on top of v0.3.76.
