@@ -72,3 +72,11 @@ test('storage denial does not break selection or translation', () => {
   expect(screen.getByText('Hello DEAS')).toBeTruthy();
   expect(document.documentElement.lang).toBe('en');
 });
+
+test.each(['ko-KR', 'ko'])('selects the bundled Korean locale for %s', (tag) => {
+  systemLanguages([tag]);
+  render(<I18nProvider><Mode /></I18nProvider>);
+  expect(screen.getByTestId('mode').textContent).toBe('system:ko-KR');
+  expect(document.documentElement.lang).toBe('ko-KR');
+  expect(localStorage.getItem('deas.locale.v1')).toBeNull();
+});
