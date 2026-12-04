@@ -1,5 +1,17 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## Release 0.3.85 (published)
+
+- Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.85>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built source commit `56beb3d2c67c838e4b2d4d55aa1e6fe19cad69c2` (tree `ab010e909c120373dafc139a8ed0e9fe115e007a`); tag `v0.3.85` resolves to that commit on both remotes. Hosted *Release DEAS* / *Verify DEAS* workflows are disabled, so the assets are local unsigned builds (`build-linux.sh --release`). Rolls up 0.3.77–0.3.85 on top of v0.3.76.
+- Assets (hashes from `sha256sum` over the re-downloaded release, `sha256sum -c SHA256SUMS` OK, `SHA256SUMS` byte-identical to the staged copy):
+  - `deas-linux-amd64` `050a8b22789a3b872b2e004bcb2de85048a89df636226b68ae0c3165bfc6549e` (identical to the loose `artifacts/deas-linux-amd64`)
+  - `deas.exe` `8eecf1dd87df4c982d787635dc72830b035fc72623d36f6e601515a674cf03ca` (cross-built with cargo-xwin; benign `LNK4099` missing-debug-info warning; not launched on Windows)
+  - `BUILD-MANIFEST.json` `ac82597d96c1142e4c9c3fe2da254fcb8c538fa9762729549c7f4c0a0e8e9dbe`
+  - `SHA256SUMS` `551566aaf1be03b66864e694d18388f5a3e87eea3b68bb6225a30b54c71ecd59`
+- glibc floor from the manifest/binary: `GLIBC_2.39`; `ldd` reports zero `not found`; both binaries embed the current frontend bundle `dist/assets/index-CtgcrdDT.js`. rustc 1.97.0, Node v22.23.5.
+- Gates on the release tree (0.3.85 working tree, committed unchanged as `56beb3d2`): `npm run typecheck` OK, `npm run test:core` OK, vitest `modelComponents` + `Workbench.part2` + `Workbench.part3` **244/244**, `cargo clippy --all-targets -- -D warnings` OK, `cargo xwin clippy -p deas --all-features --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings` OK, `cargo test --lib -- --test-threads=1` **2138 passed, 2 failed** (`backend::tests::no_console_python_shutdown_pipe_wakes_asyncio_and_runs_finally`, `backend::tests::stop_allows_python_finally_and_drains_shutdown_output_before_restarting`: load-timing failures that also occur on the pre-change base `e10c8655` and pass alone on both trees; files untouched in this cycle). Not run this cycle: the full `npm run test:ui` suite.
+- 0.3.85 evidence: `detect_component` on the real files — `gemma4_12b_ltx25-int8.safetensors` → `ltx-2.5-gemma-4` (was `ltx-2.3-text-projection`), `LTX25_video_vae.safetensors` → `ltx-2.5-video-vae` (was none), `ltx-2.3_text_projection_bf16.safetensors` → `ltx-2.3-text-projection`, both LTX audio VAEs → `ltx-2.3-audio-vae` (sampled tensor hashes identical), Gemma 3 encoders and `LTX23_video_vae_bf16` → none. No DEAS-compiled LTX 2.5 GPU run yet.
+
 ## Release 0.3.73 (published)
 
 - Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.73>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built source commit `4b35b4f8052563050ca4e667b153a2ba50ef7ea9`; tag `v0.3.73` resolves to that commit on both remotes. Hosted *Release DEAS* / *Verify DEAS* are `disabled_manually`, so the assets were built locally (`bash build-linux.sh --release`) and uploaded by hand.
