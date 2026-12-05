@@ -2801,6 +2801,18 @@ fn execution_metadata(messages: &[Value], prompt_id: &str) -> Option<Value> {
 
 async fn poll(job: &mut Job) -> Result<(), String> {
     if poll_present(job).await? {
+        return Ok(());
+    }
+    // History is read before the queue: a prompt that finishes between the two reads is in
+    // neither. Read once more before calling it unknown (issue #84; cancellation does the same).
+    if poll_present(job).await? {
+        crate::logs::push(
+            crate::logs::Source::Deas,
+            &format!(
+                "INFO: job status: job={} finished between the history and queue reads; re-read resolved state={}",
+                job.id, job.state
+            ),
+        );
         Ok(())
     } else {
         Err("Correlated prompt absent from history and queue; execution unknown".into())

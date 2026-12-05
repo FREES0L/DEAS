@@ -1349,7 +1349,7 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
    }
    if(cont&&step&&activeRun(ticket)){
     if(job.state==='succeeded')void pinClip(job);
-    else if(job.state==='failed'||job.state==='cancelled'||job.state==='unknown'){planRun.current=null;setAutoPlan(false);}
+    else if(job.state==='failed'||job.state==='cancelled'){planRun.current=null;setAutoPlan(false);}
    }
    return activeRun(ticket)?{job,intent}:undefined;
   }catch(e){if(activeRun(ticket)){setError(e instanceof Error?e.message:String(e));setAutoPlan(false);}}
@@ -1394,7 +1394,9 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
      if(job.state==='succeeded'&&jobs.find(j=>j.id===job.id)?.state!=='succeeded')setOutputRevision(r=>r+1);
      if(job.id!==planRun.current?.jobId)continue;
      if(job.state==='succeeded')void pinClip(job);
-     else if(job.state==='failed'||job.state==='cancelled'||job.state==='unknown'){planRun.current=null;setAutoPlan(false);}
+     // Issue #84: `unknown` is not final (native keeps polling it and it usually turns `succeeded`); dropping the step here lost its clip.
+     // Stop, or Stop on this job, clears the step; an unknown left over from a Stop no longer holds it.
+     else if(job.state==='failed'||job.state==='cancelled'||(job.state==='unknown'&&stopped.current.has(job.id))){planRun.current=null;setAutoPlan(false);}
     }
    }catch(e){
     if(cancelled||!live.current||version!==observation.current)return;
@@ -2137,6 +2139,7 @@ const promptTools=forgeContext&&<>
   for(const [id,m] of movieJobs.current){
    const found=jobs.find(j=>j.id===id);if(!found||found===m.last)continue;m.last=found;
    const step={index:m.index,shotId:m.shotId,total:m.total};
+   if(found.state==='unknown'&&!stopped.current.has(found.id))continue; // Not final: wait for native polling to settle it (issue #84).
    if(found.state==='queued'||found.state==='running'){onWizardApplied?.(m.n,undefined,{state:found.state,job:found,step,...(found.progress?{value:found.progress.value,max:found.progress.max}:{}),...(found.preview?{preview:found.preview}:{})});continue;}
    movieJobs.current.delete(id);
    const output=found.outputs.find(o=>o.format?.startsWith('video/')||/\.(mp4|webm|mkv|mov)$/i.test(o.filename));

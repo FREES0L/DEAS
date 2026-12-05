@@ -1196,7 +1196,8 @@ async fn workbench_poll_isolates_errors_preserves_intents_and_never_resubmits() 
         .as_str()
         .unwrap()
         .contains("request failed"));
-    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 6);
+    // Seed 3 is in neither history nor queue: its status re-reads both once before going unknown.
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 8);
     let again = jobs.workbench_poll().await.unwrap();
     assert_eq!(
         again["jobs"].as_array().unwrap().len(),
@@ -1205,10 +1206,44 @@ async fn workbench_poll_isolates_errors_preserves_intents_and_never_resubmits() 
     );
     assert_eq!(
         reads.load(std::sync::atomic::Ordering::SeqCst),
-        11,
+        15,
         "terminal and missing-prompt jobs need no reads"
     );
     assert_eq!(posts.load(std::sync::atomic::Ordering::SeqCst), 5);
+    task.abort();
+}
+
+#[tokio::test]
+async fn status_rereads_when_the_prompt_finishes_between_history_and_queue_reads() {
+    // Issue #84: history (still running, absent) -> prompt finishes -> queue (gone). One more
+    // read must find the finished entry instead of reporting the job unknown.
+    let history_reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let reads = history_reads.clone();
+    let mut tuple = Value::Null;
+    let (base, task) = server(move |path, body| {
+        if path == "GET /comfy/object_info HTTP/1.1" {
+            return (200, nodes().to_string());
+        }
+        if path == "POST /comfy/prompt HTTP/1.1" {
+            tuple = json!([1,PROMPT_ID,body["prompt"],{"client_id":body["client_id"]},["7"]]);
+            return (200, json!({"prompt_id":PROMPT_ID,"number":1,"node_errors":{}}).to_string());
+        }
+        if path.starts_with("GET /comfy/history/") {
+            if reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                return (200, "{}".into());
+            }
+            return (200, json!({PROMPT_ID:{"prompt":tuple,"outputs":{"7":{"images":[{"filename":"out.png","subfolder":"","type":"output"}]}},"status":{"completed":true,"status_str":"success","messages":[]}}}).to_string());
+        }
+        assert_eq!(path, "GET /comfy/queue HTTP/1.1");
+        (200, json!({"queue_running":[],"queue_pending":[]}).to_string())
+    })
+    .await;
+    let jobs = Jobs::default();
+    jobs.workbench_run(base, intent(), true, 0, None).await.unwrap();
+    let refreshed = jobs.workbench_poll().await.unwrap();
+    assert_eq!(refreshed["jobs"][0]["state"], "succeeded");
+    assert_eq!(refreshed["jobs"][0]["outputs"][0]["filename"], "out.png");
+    assert_eq!(history_reads.load(std::sync::atomic::Ordering::SeqCst), 2);
     task.abort();
 }
 

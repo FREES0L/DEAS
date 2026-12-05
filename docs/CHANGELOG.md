@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.88
+
+- **Fixed: a Continuity step could finish without its clip being attached (issue #84, related to #80).** DEAS checks a job by reading ComfyUI's history and then its queue. A generation that finished between those two reads was in neither, so the job was briefly marked *unknown*. The planner treated *unknown* as a failure: it dropped the step and stopped **Run all**, so the generated video never became the step's checkpoint. Meanwhile the panel stayed locked and showed **Running…** until the job settled. The status check now reads once more before saying *unknown* (and logs `finished between the history and queue reads` when this rescues a job), and the Continuity planner and the Movie Maker chain wait for an *unknown* job to settle instead of giving up. **Stop** still clears a stuck job.
+
 ## 0.3.87
 
 - **Fixed: LTX Storyboard generations showed up in the MiniMax H3 Continuity panel (and the other way round).** Both families shared one saved plan, so every generation, segment, session and source picked for LTX also appeared in the H3 panel. The LTX Storyboard now has its own plan (`studio.run.continuity.ltx`); H3 Continuity keeps the existing one. Once, on start: an old shared plan holding LTX storyboard data (segments, LTX overlap or transition softness) moves to the LTX plan, and the H3 plan keeps only its own steps, session and settings (its source checkpoint is dropped when the plan was last an LTX one). A finished clip is pinned into the plan of the family that ran it, even if the model changed meanwhile; Beginner mode pauses and restores both.

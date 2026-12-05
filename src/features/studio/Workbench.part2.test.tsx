@@ -91,6 +91,29 @@ test('issue #80: with Continuity active a plain Run captures its checkpoint as a
  expect((vi.mocked(runWorkbenchJob).mock.lastCall![1] as unknown as {h3:{continuity?:object}}).h3.continuity).toEqual({session:'test',sourceId:'',capture:true,action:'',outputMode:'segment'});
 });
 
+test('issue #84: a Continuity step whose job is briefly unknown keeps waiting and still pins its clip',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ localStorage.setItem('deas.pref.studio.run.continuity',JSON.stringify({enabled:true,session:'s84',outputMode:'segment',source:{clipId:'take1',endpoint:evidence.baseUrl,frames:124},steps:[{id:'one',seconds:5,action:'walks'},{id:'two',seconds:5,action:'stops'}]}));
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
+ vi.mocked(scanModels).mockResolvedValue([{category:'diffusion_models',name:'h3.safetensors',family:'minimax-h3'},{category:'text_encoders',name:'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors'},{category:'vae',name:'minimax_h3_video_vae_fp16.safetensors'},{category:'vae',name:'minimax_h3_audio_vae_fp32.safetensors'}].map(m=>({...m,path:'/m/'+m.name,size:1,info:null})));
+ const job=heldJob('j84','queued',evidence.baseUrl);
+ vi.mocked(runWorkbenchJob).mockResolvedValue(job);
+ // The status race (finished between the history and queue reads) answers unknown once, then the job settles.
+ const states:JobStatus['state'][]=['running','unknown','succeeded'];let polls=0;
+ vi.mocked(pollWorkbench).mockImplementation(async()=>vi.mocked(runWorkbenchJob).mock.calls.length?collection([{...job,state:states[Math.min(polls++,states.length-1)]}]):collection());
+ vi.mocked(readH3Session).mockResolvedValue({latestId:'take2',clips:[{clipId:'take1',parent:null,frames:124,completed:1,export:null},{clipId:'take2',parent:'take1',frames:221,completed:2,export:null}]} as never);
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
+ fireEvent.click(document.querySelector('[data-continuity-open]')!);
+ const dialog=screen.getByRole('dialog',{name:'Continuity'});
+ fireEvent.click(dialog.querySelector('[data-cont-run]')!);
+ await waitFor(()=>expect(runWorkbenchJob).toHaveBeenCalledTimes(1));
+ await waitFor(()=>expect(dialog.querySelector('.wb-cont-state')!.textContent).toContain('take2'),{timeout:8000});
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.continuity')!).steps[0]).toMatchObject({clipId:'take2',jobId:'j84'});
+ await waitFor(()=>expect(dialog.querySelector<HTMLButtonElement>('[data-cont-run]')!.disabled).toBe(false));
+ expect(dialog.querySelectorAll('.wb-cont-state')[1].textContent).not.toContain('Running');
+});
+
 test('LTX Continuity: a plain Run captures a new take, a planner step pins the checkpoint tail and sends overlap + new frames',async()=>{
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  localStorage.setItem('deas.pref.studio.run.continuity.ltx',JSON.stringify({enabled:true,session:'ltx-test',outputMode:'full',ltxOverlapFrames:25,steps:[]}));
