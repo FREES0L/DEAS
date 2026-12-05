@@ -2133,12 +2133,23 @@ fn post(
     audio: Option<Value>,
     i: &Value,
 ) -> (Value, Value, Option<Value>) {
+    post_with_context(g, images, frame_rate, audio, i, None)
+}
+
+fn post_with_context(
+    g: &mut Value,
+    images: Value,
+    frame_rate: Value,
+    audio: Option<Value>,
+    i: &Value,
+    context: Option<(Value, u64, u64)>,
+) -> (Value, Value, Option<Value>) {
     match i.get("videoPost") {
         Some(p) => {
             let looped = p.get("loop").is_some();
             let (images, audio) =
                 crate::jobs_video_post::seamless_loop(g, images, frame_rate.clone(), audio, p);
-            let out = crate::jobs_video_post::chain(g, images, p);
+            let out = crate::jobs_video_post::chain_with_context(g, images, p, context);
             // The whole chain (incl. its model loaders) sits behind the lazy input, so B7 (always
             // present with videoPost) is encoded before any post node starts.
             g["PG"] = json!({"class_type":"DEAS_VideoPostprocessGate","inputs":{"baseline":["B7",1],"image":out}});
@@ -2774,7 +2785,34 @@ fn h3(i: &Value) -> Value {
         frames
     };
 
-    let (images, fps, audio) = post(&mut g, decoded, json!(["D", 8]), Some(json!(["SD", 1])), i);
+    // RelayVSR on a continued new segment reads the source tail of the render window first
+    // (cropped off again), so the segment does not start cold. Imported-video sources have no
+    // compile-time crop plan and keep the plain path.
+    let relay_context = (i["videoPost"].get("relayVsr").is_some() && segment_capture && c_source(h))
+        .then(|| segment_crop_plan(i))
+        .flatten()
+        .filter(|(start, _)| *start > 0)
+        .map(|(start, count)| {
+            let before = start.min(crate::jobs_video_post::RELAY_CONTEXT_FRAMES);
+            let source = if upscale {
+                json!(["UD", 0])
+            } else if window {
+                json!(["BA", 0])
+            } else {
+                decode(&mut g, "RWD", json!(["SP", 0]), json!(["V", 0]), i);
+                json!(["RWD", 0])
+            };
+            g["RVP"] = json!({"class_type":"ImageFromBatch","inputs":{"image":source,"batch_index":start - before,"length":before}});
+            (json!(["RVP", 0]), before, count)
+        });
+    let (images, fps, audio) = post_with_context(
+        &mut g,
+        decoded,
+        json!(["D", 8]),
+        Some(json!(["SD", 1])),
+        i,
+        relay_context,
+    );
     // With latent upscale the saver's audio comes from the upscale decode: pass it through the gate
     // too, else saver 7 pulls the upscale (and everything before it) ahead of the baseline B7.
     let audio = match audio {

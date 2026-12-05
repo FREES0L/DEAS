@@ -951,6 +951,41 @@ fn latent_post_upscale_rejects_cross_family_models_even_when_core_lists_them() {
 }
 
 #[test]
+fn relay_vsr_runs_behind_the_baseline_gate_for_every_video_family() {
+    let relay = json!({"relayVsr":{"scale":4,"model":"relayvsr_x4_int8_convrot.safetensors","vae":"relayvsr_flash_vae_x4_fp32.safetensors"}});
+    for (mut i, decoded) in [
+        (ltx(), json!(["6", 0])),
+        (wan(), json!(["6", 0])),
+        (h3(), json!(["SD", 0])),
+    ] {
+        i["videoPost"] = relay.clone();
+        let g = compile(&i).unwrap();
+        assert_eq!(g["RVC"]["inputs"]["images"], decoded);
+        assert_eq!(g["RVD"]["inputs"]["images"], decoded);
+        assert_eq!(g["PG"]["inputs"]["image"], json!(["RVD", 0]));
+        assert_eq!(g["B7"]["inputs"]["images"], decoded);
+        assert_eq!(g["7"]["inputs"]["images"], json!(["PG", 0]));
+        // Frame rate is untouched (no frame generation).
+        assert_eq!(
+            g["7"]["inputs"]["frame_rate"],
+            g["B7"]["inputs"]["frame_rate"]
+        );
+        let req = requirements(&i);
+        assert!(req.contains(&(
+            "relayVsrModels",
+            vec!["relayvsr_x4_int8_convrot.safetensors"]
+        )));
+        assert!(req.contains(&(
+            "relayVsrVaes",
+            vec!["relayvsr_flash_vae_x4_fp32.safetensors"]
+        )));
+        // H3 streaming decode cannot carry a full-IMAGE post stage.
+        i["streamDecode"] = json!(true);
+        assert!(compile(&i).is_err());
+    }
+}
+
+#[test]
 fn tve_post_chain_runs_after_the_decode_with_a_source_rate_baseline() {
     let post = json!({"rtx":{"upscale":{"mode":"VSR","quality":"Ultra","scale":2}},"frameGeneration":{"engine":"rtx","multiplier":2,"mode":"HIGH"}});
     for (mut i, decoded, audio) in [
@@ -2706,6 +2741,29 @@ fn dump_tve_graphs() {
     }
     let enhance = json!({"recipeId":"video-enhance","version":1,"sourceVideo":"source.mp4","frameRate":24,"seed":7,"videoPost":post});
     graphs["enhance"] = compile(&enhance).unwrap();
+    let relay = json!({"relayVsr":{"scale":2,"model":"relayvsr_x2_lightx2v_int8_convrot.safetensors",
+        "vae":"relayvsr_flash_vae_x2_fp32.safetensors","detail":0.8},
+        "rtx":{"deblur":"Low"},"loop":{"backend":"rtx","audio":"crossfade"}});
+    for (name, mut i) in [("ltx", ltx()), ("wan", wan()), ("h3", h3())] {
+        i["videoPost"] = relay.clone();
+        graphs[format!("{name}_relay_vsr")] = compile(&i).unwrap();
+    }
+    let relay_enhance = json!({"recipeId":"video-enhance","version":1,"sourceVideo":"source.mp4","frameRate":24,"seed":7,
+        "videoPost":{"relayVsr":relay["relayVsr"].clone()}});
+    graphs["enhance_relay_vsr"] = compile(&relay_enhance).unwrap();
+    let mut segment = continued("segment");
+    segment["h3"]["continuity"]["sourceFrames"] = json!(243);
+    segment["videoPost"] = json!({"relayVsr":relay["relayVsr"].clone()});
+    graphs["h3_relay_vsr_segment"] = compile(&segment).unwrap();
+    segment["videoPost"]["derope"] = json!({"preset":"balanced","inject":0.48,
+        "lora":"MiniMaxH3/turbo/minimax_h3_fl2v_turbo_4step_v1.2_768p_comfyui_bf16.safetensors"});
+    graphs["h3_relay_vsr_segment_derope"] = compile(&segment).unwrap();
+    segment["videoPost"]
+        .as_object_mut()
+        .unwrap()
+        .remove("derope");
+    segment["latentUpscale"] = json!({"model":"minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors","scale":1.5,"steps":3,"denoise":0.25});
+    graphs["h3_relay_vsr_segment_upscale"] = compile(&segment).unwrap();
     let mut derope = h3();
     derope["videoPost"] = json!({"derope":{"preset":"balanced","inject":0.48,
         "lora":"MiniMaxH3/turbo/minimax_h3_fl2v_turbo_4step_v1.2_768p_comfyui_bf16.safetensors"}});
@@ -5038,5 +5096,56 @@ fn h3_upscale_and_regenerate_emit_low_vram_tiling_by_default() {
         let mut b = i.clone();
         b["latentUpscale"]["advanced"] = json!({ key: bad });
         assert!(compile(&b).is_err(), "{key} {bad}");
+    }
+}
+
+#[test]
+fn relay_vsr_reads_the_source_tail_before_a_continued_h3_segment() {
+    let relay = json!({"scale":2,"model":"relayvsr_x2_lightx2v_int8_convrot.safetensors","vae":"relayvsr_flash_vae_x2_fp32.safetensors"});
+    let mut base = continued("segment");
+    base["h3"]["continuity"]["sourceFrames"] = json!(243);
+    base["videoPost"] = json!({"relayVsr":relay});
+    let (start, count) = segment_crop_plan(&base).unwrap();
+    assert!(start > 0);
+    let before = start.min(crate::jobs_video_post::RELAY_CONTEXT_FRAMES);
+    let mut derope = base.clone();
+    derope["videoPost"]["derope"] =
+        json!({"preset":"balanced","inject":0.48,"lora":"h3_turbo.safetensors"});
+    let mut upscale = base.clone();
+    upscale["latentUpscale"] =
+        json!({"model":"minimax_h3_latent_upscaler.safetensors","scale":2,"steps":1,"denoise":0.2});
+    for (i, source) in [(base.clone(), "RWD"), (derope, "BA"), (upscale, "UD")] {
+        let g = compile(&i).unwrap();
+        assert_eq!(
+            g["RVP"]["inputs"],
+            json!({"image":[source,0],"batch_index":start - before,"length":before}),
+            "{source}"
+        );
+        assert_eq!(g["RVJ"]["inputs"]["image1"], json!(["RVP", 0]));
+        assert_eq!(g["RVC"]["inputs"]["images"], json!(["RVJ", 0]));
+        assert_eq!(g["RVD"]["inputs"]["images"], json!(["RVJ", 0]));
+        assert_eq!(
+            g["RVX"]["inputs"],
+            json!({"image":["RVD",0],"batch_index":before,"length":count})
+        );
+        assert_eq!(g["PG"]["inputs"]["image"], json!(["RVX", 0]));
+        // The Original and the checkpoint publication are untouched.
+        assert_eq!(g["B7"]["inputs"]["images"], json!(["SD", 0]));
+        assert_eq!(g["P"]["inputs"]["ticket"], json!(["SP", 2]));
+    }
+    // Only the extra window decode of the plain case reads SP; it sits behind the gate like RelayVSR.
+    let g = compile(&base).unwrap();
+    assert_eq!(g["RWD"]["inputs"]["samples"], json!(["SP", 0]));
+    assert_eq!(g["RVJ"]["inputs"]["image2"], json!(["SD", 0]));
+    // A first take (no source) and a full-timeline capture keep the plain stage.
+    for mut i in [continued("full"), {
+        let mut first = h3();
+        first["h3"]["continuity"] = json!({"session":"deas-ab12cd34","sourceId":"","action":"","capture":true,"outputMode":"segment"});
+        first
+    }] {
+        i["videoPost"] = json!({"relayVsr":relay});
+        let g = compile(&i).unwrap();
+        assert!(g.get("RVJ").is_none() && g.get("RVP").is_none() && g.get("RWD").is_none());
+        assert_eq!(g["PG"]["inputs"]["image"], json!(["RVD", 0]));
     }
 }

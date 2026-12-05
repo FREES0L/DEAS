@@ -44,7 +44,9 @@ def sub(name, wants):
 swap = {'LTX2/ltx.safetensors': sub(['ltx'], 'unet'), 'WAN22/high.safetensors': sub(['high'], 'unet'), 'WAN22/low.safetensors': sub(['low'], 'unet'), 'MiniMaxH3/fl2va.safetensors': sub(['h3'], 'unet'), 'MiniMaxH3/hyperflow_flash.gguf': 'deas-probe-hyperflow.gguf',
         'gemma_3_12B_it_fp8.safetensors': sub(['gemma'], 'te'), 'ltx-2.3_text_projection_bf16.safetensors': sub(['projection'], 'te'), 'umt5_xxl_fp8.safetensors': sub(['umt5'], 'te'), 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors': sub(['minimax'], 'te'),
         'LTX2/video_vae.safetensors': sub(['ltx', 'video'], 'vae'), 'LTX2/audio_vae.safetensors': sub(['ltx', 'audio'], 'vae'), 'Wan/wan_2.1_vae.safetensors': sub(['wan'], 'vae'), 'MiniMaxH3/video_vae.safetensors': sub(['h3', 'video'], 'vae'), 'MiniMaxH3/audio_vae.safetensors': sub(['h3', 'audio'], 'vae'),
-        'ltx-2.3-spatial-upscaler-x2-1.1.safetensors': sub(['spatial'], 'lup')}
+        'ltx-2.3-spatial-upscaler-x2-1.1.safetensors': sub(['spatial'], 'lup'),
+        # RelayVSR combo stand-ins when the release files are not installed (node/input/link check only).
+        'relayvsr_x2_lightx2v_int8_convrot.safetensors': sub(['relayvsr_x2'], 'unet'), 'relayvsr_flash_vae_x2_fp32.safetensors': sub(['relayvsr_flash', 'x2'], 'vae')}
 images = sorted(os.listdir(folder_paths.get_input_directory()))
 image = next((f for f in images if f.lower().endswith(('.png', '.jpg', '.webp'))), 'MISSING')
 # Video-to-video needs a top-level input video (core LoadVideo lists only those): a scratch input folder with a

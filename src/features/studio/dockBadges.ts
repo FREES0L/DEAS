@@ -76,6 +76,7 @@ export function postCategoryFunctions(p: PostBadgeInput): Record<PostCategoryId,
     ] : [],
     tve: p.video ? [
       ...(p.tve.loop ? ['loop'] : []),
+      ...(p.tve.relayVsr ? ['relayVsr'] : []),
       ...(['denoise', 'deblur', 'rtxUpscale', 'frameGen'] as const).filter(k => p.tve[k]),
     ] : [],
   };

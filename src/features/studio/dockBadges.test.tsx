@@ -23,6 +23,8 @@ test('post counts the stages that run for the current pipeline',()=>{
  expect(activePost({...base,video:true,audio:true,audioMode:'clean',latent:true,tve:{...defaultTve,upscaleModel:'x.pth',denoise:true,frameGen:true},refine:true})).toEqual(['audio','latent','upscale','denoise','frameGen']);
  expect(activePost({...base,video:true,audio:false,audioMode:'off',latent:false,tve:{...defaultTve,loop:true}})).toEqual(['loop']);
  expect(activePost({...base,video:false,audio:false,audioMode:'off',latent:false,tve:{...defaultTve,loop:true}})).toEqual([]);
+ expect(activePost({...base,video:true,tve:{...defaultTve,loop:true,relayVsr:true,deblur:true}})).toEqual(['loop','relayVsr','deblur']);
+ expect(activePost({...base,tve:{...defaultTve,relayVsr:true}})).toEqual([]);
  expect(activePost({...base,video:true,audio:false,audioMode:'clean'})).toEqual([]);
 });
 test('post category function counts match nested switches and reconcile with the dock aggregate badge',()=>{

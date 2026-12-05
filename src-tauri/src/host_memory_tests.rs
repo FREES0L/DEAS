@@ -141,6 +141,22 @@ fn non_streaming_path_estimates_both_pixel_batches() {
 }
 
 #[test]
+fn relay_vsr_adds_its_scaled_output_batch_after_any_latent_upscale() {
+    // H3 768x1344, 241 frames, RelayVSR x2: the decode output is 1536x2688 float32 RGB (~11.1 GiB).
+    let plain = json!({"recipeId":"video-generation","frames":241,"width":768,"height":1344,
+        "videoPost":{"relayVsr":{"scale":2,"model":"m.safetensors","vae":"v.safetensors"}}});
+    assert_eq!(pixel_batches(&plain), 241 * 12 * (768 * 1344 + 1536 * 2688));
+    // After the incident's latent upscale the x4 output scales the upscaled batch.
+    let mut upscaled = incident_intent(false);
+    upscaled["videoPost"] =
+        json!({"relayVsr":{"scale":4,"model":"m.safetensors","vae":"v.safetensors"}});
+    assert_eq!(
+        pixel_batches(&upscaled),
+        362 * 12 * (736 * 928 + 1440 * 1824 + 1440 * 4 * 1824 * 4)
+    );
+}
+
+#[test]
 fn streaming_decode_removes_the_pixel_buffers_from_the_estimate() {
     let stream = incident_intent(true);
     assert!(bounded_path(&stream));

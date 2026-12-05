@@ -60,7 +60,7 @@ import {ModelCompanionAdvice} from '../downloads/ModelCompanionAdvice';
 import { AudioEnhance, AudioEnhanceInstallFeedback } from './AudioEnhance';
 import { activeWildcards, changedOptions, postCategoryFunctions, postCategoryOrder, type PostCategoryId } from './dockBadges';
 import { useAudioEnhance } from './useAudioEnhance';
-import { TvePostControls, defaultTve, fromVideoPost, isTvePref, toVideoPost } from './TvePostControls';
+import { TvePostControls, defaultTve, fromVideoPost, isTvePref, relayIssue, toVideoPost } from './TvePostControls';
 import { DeropeControls, defaultDerope, deropeNodes, fromDerope, isDeropePref, withDerope } from './DeropeControls';
 import { DialStrip } from './DialStrip';
 import { DialRackDialog } from './DialRackDialog';
@@ -896,6 +896,8 @@ const loadChoices=()=>{if(native&&!choices&&endpoint.trim())void refreshChoices(
   ...(split&&isVideo&&family?.textProjections&&!split.projections.includes(textProjection)?[textProjection||t('studio.run.video.textProjection')]:[]),
   ...(isVideo&&((tve.frameGen&&tve.engine==='rife'&&!tve.rifeModel)||(tve.loop&&tve.loopBackend==='rife'&&!tve.loopModel))?[t('studio.tve.post.needsRifeModel')]:[]),
   ...(isVideo&&derope.enabled&&derope.mode==='turbo'&&!derope.lora?[t('studio.run.derope.needsLora')]:[]),
+  // An enabled RelayVSR stage that cannot run blocks Run with its reason (missing node, files or an upscaler conflict).
+  ...(isVideo&&relayIssue({...defaultTve,...tve},choices)?[t(`studio.tve.post.relayIssue.${relayIssue({...defaultTve,...tve},choices)}`)]:[]),
   // Active dial rows that cannot run block Run with the reason instead of being dropped.
   ...(activeDials(dials).length?[...(dialBlock==='nodeMissing'?[t('studio.dials.nodeMissingRun')]:[]),
    ...(dialListed?activeDials(dials).filter(r=>!dialListed.includes(r.dial)).map(r=>t('studio.dials.unavailable',{name:r.dial})):[]),
@@ -2946,7 +2948,7 @@ const promptTools=forgeContext&&<>
         {isVideo&&videoFamily==='minimax-h3'?<DeropeControls value={deropePref} onChange={setDerope} allow={choices} onRead={loadChoices} conflict={continuityOn&&plan.outputMode==='segment'&&nextStep(plan)?.continuity.sourceKind==='video'}/>:<p className="field-help" data-post-unavailable="derope">{t('studio.run.post.reason.h3VideoOnly')}</p>}
        </div>
        <div className="wb-post-category" data-post-category="tve" hidden={openPostCategory!=='tve'}>
-        {isVideo?<fieldset className="wb-group" data-post-group="tve"><legend>{t('studio.tve.post.title')}</legend><TvePostControls value={tve} onChange={setTve} allow={choices} onRead={loadChoices} fps={fps} modelCard={false}/>{onOpenVideoPost&&<button type="button" className="wb-dock-action" data-open-video-post onClick={onOpenVideoPost}>{t('studio.tve.open')}</button>}</fieldset>:<><p className="field-help" data-post-unavailable="tve">{t('studio.run.post.reason.videoOnly')}</p>{onOpenVideoPost&&<fieldset className="wb-group" data-post-group="tve"><legend>{t('studio.tve.post.title')}</legend><button type="button" className="wb-dock-action" data-open-video-post onClick={onOpenVideoPost}>{t('studio.tve.open')}</button></fieldset>}</>}
+        {isVideo?<fieldset className="wb-group" data-post-group="tve"><legend>{t('studio.tve.post.title')}</legend><TvePostControls value={tve} onChange={setTve} allow={choices} onRead={loadChoices} fps={fps} modelCard={false} onRelayDownload={d=>setCompanionDownload({target:d.target,download:{entry:d.entry,files:[d.file]}})}/>{onOpenVideoPost&&<button type="button" className="wb-dock-action" data-open-video-post onClick={onOpenVideoPost}>{t('studio.tve.open')}</button>}</fieldset>:<><p className="field-help" data-post-unavailable="tve">{t('studio.run.post.reason.videoOnly')}</p>{onOpenVideoPost&&<fieldset className="wb-group" data-post-group="tve"><legend>{t('studio.tve.post.title')}</legend><button type="button" className="wb-dock-action" data-open-video-post onClick={onOpenVideoPost}>{t('studio.tve.open')}</button></fieldset>}</>}
        </div>
       </div>
      </div>

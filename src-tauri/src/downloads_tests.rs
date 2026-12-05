@@ -139,8 +139,19 @@ fn strict_catalog_and_extension() {
             .as_array()
             .unwrap()
             .len(),
-        16 + 39
+        18 + 39
     );
+    // RelayVSR: one repository, its models and Flash decoders land in their own folders.
+    for (id, target) in [
+        ("comfy-org-relayvsr-models", "diffusion_models"),
+        ("comfy-org-relayvsr-vae", "vae"),
+    ] {
+        let entry = c.entries.iter().find(|e| e.id == id).unwrap();
+        assert_eq!(
+            (entry.locator.as_str(), entry.target.as_str()),
+            ("models:Comfy-Org/RelayVSR", target)
+        );
+    }
     // The H3 companion VAE download opens this repository entry filtered to its VAE files.
     let h3 = c
         .entries

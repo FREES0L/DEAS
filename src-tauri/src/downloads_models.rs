@@ -954,6 +954,34 @@ pub(crate) fn validate_selected_context(
     Ok(())
 }
 
+/// RelayVSR scale of a selected backend file found in DEAS's model roots: outer `None` = not
+/// found locally (a backend may register other paths), inner `None` = found but not a RelayVSR
+/// file of that field's kind. Runs after `validate_selected_context` vetted the source.
+pub(crate) fn relay_vsr_selected_scale(
+    roots: &[PathBuf],
+    field: &str,
+    name: &str,
+) -> Option<Option<u8>> {
+    let parts: Vec<_> = name.split(['/', '\\']).collect();
+    if parts
+        .iter()
+        .any(|p| p.is_empty() || *p == "." || *p == ".." || p.contains(':'))
+    {
+        return None;
+    }
+    let categories = crate::model_check::categories(field);
+    roots.iter().find_map(|root| {
+        crate::settings::model_locations(root)
+            .into_iter()
+            .filter(|(category, _)| categories.contains(category))
+            .find_map(|(category, base)| {
+                let path = parts.iter().fold(base, |p, part| p.join(part));
+                path.is_file()
+                    .then(|| crate::model_families::relay_vsr_scale(category, &path))
+            })
+    })
+}
+
 fn describe(category: &str, base: &Path, path: &Path) -> Result<LocalModel, String> {
     let shown = path
         .to_str()

@@ -1,5 +1,5 @@
 //! TVE post-processing on decoded frames, the way the owner's "Post Processing" subgraph orders it:
-//! model upscale → RTX refine (denoise/deblur/VSR) → frame generation (RTX or core RIFE) → combine.
+//! model upscale or RelayVSR → RTX refine (denoise/deblur/VSR) → frame generation (RTX or core RIFE) → combine.
 //! Used as the optional `videoPost` block of `video-generation` intents and as the standalone
 //! `video-enhance` recipe of the TVE tab (LoadVideo → chain → combine).
 use crate::jobs::{comfy_model_name, model_name, safe_output_prefix};
@@ -10,9 +10,14 @@ pub(crate) const RTX_QUALITIES: [&str; 4] = ["Low", "Medium", "High", "Ultra"];
 pub(crate) const RTX_UPSCALE_MODES: [&str; 4] =
     ["VSR", "High Bitrate", "Streaming Medium", "Streaming Ultra"];
 pub(crate) const FRAME_GEN_MODES: [&str; 3] = ["LOW", "MEDIUM", "HIGH"];
-pub(crate) const POST_NODES: [&str; 12] = [
+pub(crate) const POST_NODES: [&str; 15] = [
     "UpscaleModelLoader",
     "ImageUpscaleWithModel",
+    // Core RelayVSR (ComfyUI `comfy_extras/nodes_wan.py`); its loaders/sampler are core nodes listed elsewhere.
+    "RelayVSRConditioning",
+    "VSRDecode",
+    // Prepends the source-tail context to a continued H3 segment before RelayVSR (core, deprecated alias kept by Core).
+    "ImageBatch",
     "DaSiWa_RTX_UpscalerRefiner",
     "DaSiWa_RTX_FrameGeneration",
     "FrameInterpolationModelLoader",
@@ -70,9 +75,31 @@ pub(crate) fn validate(p: &Value) -> Result<(), String> {
             "useMmap",
             "loop",
             "derope",
+            "relayVsr",
         ],
     ) {
-        return Err("videoPost needs upscaleModel, rtx, frameGeneration, loop or derope".into());
+        return Err(
+            "videoPost needs upscaleModel, relayVsr, rtx, frameGeneration, loop or derope".into(),
+        );
+    }
+    if let Some(r) = p.get("relayVsr") {
+        let ok = keys_in(r, &["scale", "model", "vae", "detail"])
+            && matches!(r["scale"].as_u64(), Some(2 | 4))
+            && r["model"].as_str().is_some_and(comfy_model_name)
+            && r["vae"].as_str().is_some_and(comfy_model_name)
+            && r.get("detail").is_none_or(|d| {
+                d.as_f64()
+                    .is_some_and(|d| d.is_finite() && (0.0..=1.0).contains(&d))
+            });
+        if !ok {
+            return Err(
+                "Invalid videoPost.relayVsr: {scale 2|4, model, vae, optional detail 0..1}".into(),
+            );
+        }
+        // One spatial upscaler per chain: RelayVSR already sets the output size.
+        if p.get("upscaleModel").is_some() || p["rtx"].get("upscale").is_some() {
+            return Err("videoPost.relayVsr replaces the model upscale and RTX upscale; RTX denoise/deblur stay available".into());
+        }
     }
     if let Some(d) = p.get("derope") {
         let ok = keys_in(d, &["preset", "inject", "lora", "keepBackground", "distilled"])
@@ -214,12 +241,57 @@ pub(crate) fn seamless_loop(
     (json!(["LP", 0]), audio)
 }
 
+/// RelayVSR as the Comfy-Org template runs it: the one-step Wan model paints every 15th frame
+/// (1 step, cfg 1, euler/simple, its baked positive conditioning), the Flash decoder restores
+/// every frame from those keyframes plus the low-quality frames. Pixels in, exactly x2/x4 out;
+/// ComfyUI pads to its patch grid and crops back, so any size/frame count is exact.
+fn relay_vsr(g: &mut Value, images: Value, r: &Value) -> Value {
+    g["RVM"] = json!({"class_type":"UNETLoader","inputs":{"unet_name":r["model"],"weight_dtype":"default"}});
+    g["RVC"] = json!({"class_type":"RelayVSRConditioning","inputs":{"model":["RVM",0],"images":images.clone()}});
+    // cfg 1 never evaluates the negative; the template feeds the same conditioning to both.
+    // A fixed seed keeps a re-run of the same clip identical (the step starts from pure noise).
+    g["RVK"] = json!({"class_type":"KSampler","inputs":{"model":["RVM",0],"seed":0,"steps":1,"cfg":1.0,
+        "sampler_name":"euler","scheduler":"simple","positive":["RVC",0],"negative":["RVC",0],"latent_image":["RVC",1],"denoise":1.0}});
+    g["RVV"] = json!({"class_type":"VAELoader","inputs":{"vae_name":r["vae"]}});
+    g["RVD"] = json!({"class_type":"VSRDecode","inputs":{"vae":["RVV",0],"samples":["RVK",0],"images":images,
+        "detail":r.get("detail").cloned().unwrap_or(json!(1.0))}});
+    json!(["RVD", 0])
+}
+
+/// Frames RelayVSR reads before a continued H3 segment: three keyframe intervals, so the
+/// segment starts on a keyframe whose latent saw three earlier keyframes (the model's context).
+pub(crate) const RELAY_CONTEXT_FRAMES: u64 = 45;
+
 /// Emits the chain on `images` and returns the processed images link.
-pub(crate) fn chain(g: &mut Value, mut images: Value, p: &Value) -> Value {
+pub(crate) fn chain(g: &mut Value, images: Value, p: &Value) -> Value {
+    chain_with_context(g, images, p, None)
+}
+
+/// `context` = (frames before `images`, their count, the count of `images`): RelayVSR runs on
+/// context + images and the context is cropped off again, so the first frames get keyframe
+/// context instead of a cold start. Other stages never see the context.
+pub(crate) fn chain_with_context(
+    g: &mut Value,
+    mut images: Value,
+    p: &Value,
+    context: Option<(Value, u64, u64)>,
+) -> Value {
     if let Some(model) = p.get("upscaleModel") {
         g["PU"] = json!({"class_type":"UpscaleModelLoader","inputs":{"model_name":model}});
         g["PM"] = json!({"class_type":"ImageUpscaleWithModel","inputs":{"upscale_model":["PU",0],"image":images}});
         images = json!(["PM", 0]);
+    }
+    if let Some(r) = p.get("relayVsr") {
+        match context {
+            Some((prefix, before, count)) => {
+                g["RVJ"] =
+                    json!({"class_type":"ImageBatch","inputs":{"image1":prefix,"image2":images}});
+                let out = relay_vsr(g, json!(["RVJ", 0]), r);
+                g["RVX"] = json!({"class_type":"ImageFromBatch","inputs":{"image":out,"batch_index":before,"length":count}});
+                images = json!(["RVX", 0]);
+            }
+            None => images = relay_vsr(g, images, r),
+        }
     }
     if let Some(r) = p.get("rtx") {
         let u = &r["upscale"];
@@ -309,7 +381,8 @@ pub(crate) fn validate_enhance(i: &Value) -> Result<(), String> {
 }
 
 /// Stages the streaming saver can run per window: model upscale and RIFE are frame-local (RIFE
-/// pairwise), while RTX refine/frame generation and the seamless loop need the whole clip.
+/// pairwise), RelayVSR runs its keyframe model once and its Flash decoder per keyframe window,
+/// while RTX refine/frame generation and the seamless loop need the whole clip.
 pub(crate) fn streamable(p: &Value) -> bool {
     p.get("rtx").is_none()
         && p.get("loop").is_none()
@@ -331,6 +404,14 @@ fn compile_stream(i: &Value) -> Value {
     if let Some(model) = p.get("upscaleModel") {
         inputs.insert("upscale_model".into(), json!(["PU", 0]));
         g["PU"] = json!({"class_type":"UpscaleModelLoader","inputs":{"model_name":model}});
+    }
+    if let Some(r) = p.get("relayVsr") {
+        // Same loaders as the whole-clip stage; the saver mirrors its 1-step sampler and VSR Decode.
+        g["RVM"] = json!({"class_type":"UNETLoader","inputs":{"unet_name":r["model"],"weight_dtype":"default"}});
+        g["RVV"] = json!({"class_type":"VAELoader","inputs":{"vae_name":r["vae"]}});
+        g["7"]["inputs"]["relay_model"] = json!(["RVM", 0]);
+        g["7"]["inputs"]["relay_vae"] = json!(["RVV", 0]);
+        g["7"]["inputs"]["relay_detail"] = r.get("detail").cloned().unwrap_or(json!(1.0));
     }
     if let Some(f) = p.get("frameGeneration") {
         g["7"]["inputs"]["interp_model"] = json!(["PFL", 0]);
@@ -382,6 +463,14 @@ pub(crate) fn requirements(p: &Value) -> Vec<(&'static str, Vec<&str>)> {
                 .collect(),
         ),
         ("loras", p["derope"]["lora"].as_str().into_iter().collect()),
+        (
+            "relayVsrModels",
+            p["relayVsr"]["model"].as_str().into_iter().collect(),
+        ),
+        (
+            "relayVsrVaes",
+            p["relayVsr"]["vae"].as_str().into_iter().collect(),
+        ),
     ];
     fields
         .into_iter()
@@ -440,6 +529,118 @@ mod tests {
         assert_eq!(g["PF"]["inputs"]["images"], json!(["PM", 0]));
         assert!(g.get("PR").is_none());
         assert_eq!(multiplier(&json!({"upscaleModel":"x.pth"})), 1);
+    }
+
+    fn relay() -> Value {
+        json!({"scale":2,"model":"RelayVSR/relayvsr_x2_lightx2v_int8_convrot.safetensors",
+               "vae":"relayvsr_flash_vae_x2_fp32.safetensors"})
+    }
+
+    #[test]
+    fn relay_vsr_runs_the_template_graph_before_rtx_refine_and_frame_generation() {
+        let p = json!({"relayVsr":relay(),"rtx":{"deblur":"High"},
+            "frameGeneration":{"engine":"rife","multiplier":2,"model":"rife_v4.26.safetensors"}});
+        assert!(validate(&p).is_ok());
+        let mut g = json!({});
+        assert_eq!(chain(&mut g, json!(["6", 0]), &p), json!(["PF", 0]));
+        assert_eq!(
+            g["RVM"],
+            json!({"class_type":"UNETLoader","inputs":{"unet_name":relay()["model"],"weight_dtype":"default"}})
+        );
+        assert_eq!(
+            g["RVC"]["inputs"],
+            json!({"model":["RVM",0],"images":["6",0]})
+        );
+        let k = &g["RVK"]["inputs"];
+        assert_eq!(g["RVK"]["class_type"], "KSampler");
+        for (key, value) in [
+            ("steps", json!(1)),
+            ("cfg", json!(1.0)),
+            ("sampler_name", json!("euler")),
+            ("scheduler", json!("simple")),
+            ("denoise", json!(1.0)),
+            ("seed", json!(0)),
+            ("positive", json!(["RVC", 0])),
+            ("negative", json!(["RVC", 0])),
+            ("latent_image", json!(["RVC", 1])),
+        ] {
+            assert_eq!(k[key], value, "{key}");
+        }
+        assert_eq!(
+            g["RVV"]["inputs"]["vae_name"],
+            "relayvsr_flash_vae_x2_fp32.safetensors"
+        );
+        assert_eq!(g["RVD"]["class_type"], "VSRDecode");
+        assert_eq!(
+            g["RVD"]["inputs"],
+            json!({"vae":["RVV",0],"samples":["RVK",0],"images":["6",0],"detail":1.0})
+        );
+        assert_eq!(g["PR"]["inputs"]["images"], json!(["RVD", 0]));
+        assert_eq!(g["PR"]["inputs"]["upscale"], "Off");
+        assert!(g.get("PM").is_none());
+        let mut detail = relay();
+        detail["detail"] = json!(0.6);
+        let mut g = json!({});
+        assert_eq!(
+            chain(&mut g, json!(["6", 0]), &json!({"relayVsr":detail})),
+            json!(["RVD", 0])
+        );
+        assert_eq!(g["RVD"]["inputs"]["detail"], 0.6);
+        assert!(streamable(&json!({"relayVsr":relay()})));
+        assert!(!streamable(
+            &json!({"relayVsr":relay(),"rtx":{"deblur":"Low"}})
+        ));
+        assert_eq!(
+            requirements(&json!({"relayVsr":relay()})),
+            vec![
+                ("relayVsrModels", vec![relay()["model"].as_str().unwrap()]),
+                (
+                    "relayVsrVaes",
+                    vec!["relayvsr_flash_vae_x2_fp32.safetensors"]
+                )
+            ]
+        );
+    }
+
+    #[test]
+    fn relay_vsr_validation_keeps_one_spatial_upscaler_and_exact_values() {
+        let with = |extra: Value| {
+            let mut p = json!({"relayVsr":relay()});
+            for (k, v) in extra.as_object().unwrap() {
+                p[k] = v.clone();
+            }
+            p
+        };
+        assert!(validate(&with(json!({"rtx":{"denoise":"Low"}}))).is_ok());
+        assert!(validate(&with(json!({"loop":{"backend":"rtx","audio":"beat"}}))).is_ok());
+        for bad in [
+            with(json!({"upscaleModel":"2x.safetensors"})),
+            with(json!({"rtx":{"upscale":{"mode":"VSR","quality":"Ultra","scale":2}}})),
+            json!({"relayVsr":{"scale":3,"model":"m.safetensors","vae":"v.safetensors"}}),
+            json!({"relayVsr":{"scale":2,"model":"../m.safetensors","vae":"v.safetensors"}}),
+            json!({"relayVsr":{"scale":2,"model":"m.safetensors"}}),
+            json!({"relayVsr":{"scale":2,"model":"m.safetensors","vae":"v.safetensors","detail":1.5}}),
+            json!({"relayVsr":{"scale":2,"model":"m.safetensors","vae":"v.safetensors","steps":2}}),
+        ] {
+            assert!(validate(&bad).is_err(), "{bad}");
+        }
+        // TVE runs it on an imported clip through the whole-clip path.
+        let enhance = json!({"recipeId":"video-enhance","version":1,"sourceVideo":"clip.mp4","frameRate":24.0,
+            "seed":1,"videoPost":{"relayVsr":relay()}});
+        // Streamable: the bounded saver runs it window by window (no whole-clip IMAGE batch).
+        let g = compile_enhance(&enhance).unwrap();
+        assert_eq!(g["7"]["class_type"], STREAM_SAVER);
+        assert_eq!(g["7"]["inputs"]["relay_model"], json!(["RVM", 0]));
+        assert_eq!(g["7"]["inputs"]["relay_vae"], json!(["RVV", 0]));
+        assert_eq!(g["7"]["inputs"]["relay_detail"], 1.0);
+        assert_eq!(g["RVM"]["inputs"]["unet_name"], relay()["model"]);
+        assert!(g.get("RVC").is_none() && g.get("SVC").is_none());
+        // With RTX refine it keeps the whole-clip core chain.
+        let mut whole = enhance.clone();
+        whole["videoPost"]["rtx"] = json!({"deblur":"Low"});
+        let g = compile_enhance(&whole).unwrap();
+        assert_eq!(g["RVC"]["inputs"]["images"], json!(["SVC", 0]));
+        assert_eq!(g["PR"]["inputs"]["images"], json!(["RVD", 0]));
     }
 
     #[test]

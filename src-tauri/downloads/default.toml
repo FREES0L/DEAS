@@ -78,6 +78,28 @@ base = "MiniMax H3"
 media = "video"
 license = "MiniMax H3 Community License Agreement"
 
+[[entries]]
+id = "comfy-org-relayvsr-models"
+label = "RelayVSR video upscaler models (Comfy-Org) · x2 = relayvsr_x2_lightx2v_int8_convrot, x4 = relayvsr_x4_int8_convrot"
+providerId = "huggingface"
+scope = "repo"
+locator = "models:Comfy-Org/RelayVSR"
+kind = "repo"
+target = "diffusion_models"
+media = "video"
+license = "Apache-2.0"
+
+[[entries]]
+id = "comfy-org-relayvsr-vae"
+label = "RelayVSR Flash decoders (Comfy-Org) · relayvsr_flash_vae_x2_fp32 / relayvsr_flash_vae_x4_fp32"
+providerId = "huggingface"
+scope = "repo"
+locator = "models:Comfy-Org/RelayVSR"
+kind = "repo"
+target = "vae"
+media = "video"
+license = "Apache-2.0"
+
 [[providers]]
 id = "huggingface"
 kind = "huggingface"

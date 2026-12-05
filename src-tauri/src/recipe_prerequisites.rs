@@ -520,6 +520,15 @@ pub(crate) fn face_refine_ready(nodes: &Value) -> bool {
 
 /// Chunked standalone face refinement: both savers with the house saver schema, the source
 /// window, lazy refine models behind the baseline filename, and a filename output.
+/// The installed DEAS stream saver takes RelayVSR (0.3.89 adapter: MODEL/VAE/FLOAT relay inputs).
+/// An older copy ignores unknown inputs, so a streamed RelayVSR job must require it explicitly.
+pub(crate) fn relay_vsr_stream_ready(nodes: &Value) -> bool {
+    let optional = &nodes[crate::jobs_video_post::STREAM_SAVER]["input"]["optional"];
+    optional["relay_model"][0] == "MODEL"
+        && optional["relay_vae"][0] == "VAE"
+        && optional["relay_detail"][0] == "FLOAT"
+}
+
 pub(crate) fn face_refine_stream_ready(nodes: &Value) -> bool {
     let window = |node: &Value| {
         let required = &node["input"]["required"];
@@ -568,7 +577,7 @@ fn parse(base: &reqwest::Url, nodes: &Value) -> Result<Value, String> {
     if definitions.values().any(|node| !node.is_object()) {
         return Err("object_info contains malformed node definitions".into());
     }
-    Ok(json!({
+    let mut evidence = json!({
         "baseUrl":base.as_str(), "recipeId":"checkpoint-text-to-image-diagnostic", "version":1,
         "allowlist":{
             "nodes":REQUIRED_NODES.iter().chain(OPTIONAL_NODES.iter()).chain(SIGMA_NODES.iter()).chain(OPTION_NODES.iter()).chain(crate::jobs_sam3::NODES.iter()).chain(crate::jobs_sam3_video::NODES.iter()).chain(crate::jobs_face_refine::ALLOW_NODES.iter()).chain(crate::jobs::H3_EDIT_NODES.iter()).chain(crate::jobs_video::VIDEO_NODES.iter()).chain(crate::jobs_video::H3_CONTINUITY_NODES.iter()).chain(crate::jobs_video::LTX_CONTINUITY_NODES.iter()).chain(crate::jobs_video::LTX_DIRECTOR_NODES.iter()).chain(crate::jobs_video::DIAL_NODES.iter()).chain(crate::jobs_video_post::POST_NODES.iter()).chain(crate::jobs_music::MUSIC_NODES.iter()).chain(crate::jobs_music::ace::NODES.iter()).filter(|name| definitions.contains_key(**name) && (**name != "DEAS_LyingSigmaSampler" || lying_sigma_ready(nodes)) && (**name != crate::jobs::ANIMA_LORA_NODE || anima_lora_ready(nodes)) && (**name != "DEAS_SAM3ShotMask" || sam3_shot_mask_ready(nodes)) && (**name != "DEAS_SAM3VideoWindow" || sam3_video_window_ready(nodes)) && (**name != "DEAS_H3FaceRefine" || face_refine_ready(nodes)) && (!crate::jobs_face_refine::STREAM_NODES.contains(*name) || face_refine_stream_ready(nodes)) && (**name != "DEAS_ImagePostprocessGate" || image_postprocess_ready(nodes)) && (**name != "DEAS_VideoPostprocessGate" || video_postprocess_ready(nodes)) && (**name != "DEAS_H3StreamVideoSave" || h3_stream_saver_ready(nodes)) && (**name != "ModelPreviewOverrideKJ" || video_preview_ready(nodes)) && (**name != "DaSiWa_SeamlessLoop" || seamless_loop_ready(nodes))).collect::<Vec<_>>(),
@@ -611,7 +620,10 @@ fn parse(base: &reqwest::Url, nodes: &Value) -> Result<Value, String> {
             "rtxUpscaleModes":options(nodes, "DaSiWa_RTX_UpscalerRefiner", "upscale", option),
             "audioEncoders":options(nodes, "AudioEncoderLoader", "audio_encoder_name", crate::jobs::comfy_model_name)
         }, "missingNodes":REQUIRED_NODES.iter().filter(|name| !definitions.contains_key(**name)).collect::<Vec<_>>(), "generationReady":false
-    }))
+    });
+    // Outside the literal above: it sits at serde_json's macro recursion limit.
+    evidence["allowlist"]["relayVsrStream"] = json!(relay_vsr_stream_ready(nodes));
+    Ok(evidence)
 }
 
 /// Explicit core probe only; does not negotiate v2 or follow upstream metadata.
@@ -622,9 +634,58 @@ pub async fn native_recipe_prerequisites(
 ) -> Result<Value, String> {
     let triton = engine.owned_triton(&base_url);
     let unsafe_attention = engine.owned_compile_unsafe_attention(&base_url);
+    let roots = owned_model_roots(&engine, &base_url);
     let mut evidence = recipe_prerequisites(base_url, triton).await?;
     apply_owned_compile_claims(&mut evidence, triton, unsafe_attention);
+    if !roots.is_empty() {
+        let allow = evidence["allowlist"].clone();
+        let inventory =
+            tauri::async_runtime::spawn_blocking(move || relay_vsr_inventory(&allow, &roots))
+                .await
+                .map_err(|e| format!("RelayVSR inventory: {e}"))?;
+        evidence["allowlist"]["relayVsr"] = inventory;
+    }
     Ok(evidence)
+}
+
+/// The owned backend's model roots while it serves this endpoint; empty for any other backend,
+/// whose files DEAS cannot inspect.
+fn owned_model_roots(engine: &crate::install::Engine, base: &str) -> Vec<std::path::PathBuf> {
+    let status = engine.backend.status();
+    if status.state == "running"
+        && status
+            .endpoint
+            .as_deref()
+            .and_then(|u| crate::validate_base_url(u).ok())
+            == crate::validate_base_url(base).ok()
+    {
+        status.model_roots
+    } else {
+        vec![]
+    }
+}
+
+/// RelayVSR models/Flash decoders among the backend-listed `diffusionModels`/`vaes`, identified by
+/// safetensors header (never by name) with their x2/x4 scale. Absent on non-owned backends.
+pub(crate) fn relay_vsr_inventory(allow: &Value, roots: &[std::path::PathBuf]) -> Value {
+    let scan = |list: &str, field: &str| {
+        allow[list]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|name| {
+                let lower = name.to_ascii_lowercase();
+                lower.ends_with(".safetensors") || lower.ends_with(".sft")
+            })
+            .filter_map(|name| {
+                crate::downloads::models::relay_vsr_selected_scale(roots, field, name)
+                    .flatten()
+                    .map(|scale| json!({"name":name,"scale":scale}))
+            })
+            .collect::<Vec<_>>()
+    };
+    json!({"models":scan("diffusionModels", "relayVsrModels"),"vaes":scan("vaes", "relayVsrVaes")})
 }
 /// What the owned environment (and only it) claims about Torch Compile: whether Triton is there, and
 /// whether its own startup selects an attention kernel Dynamo cannot trace. A non-owned endpoint has
@@ -689,6 +750,61 @@ mod tests {
     use super::*;
     use serde_json::{json, Value};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn relay_vsr_stream_needs_the_updated_saver_inputs() {
+        let saver = crate::jobs_video_post::STREAM_SAVER;
+        let mut info = json!({});
+        assert!(!relay_vsr_stream_ready(&info));
+        info[saver] = json!({"input":{"required":{"video":["VIDEO"]},"optional":{"upscale_model":["UPSCALE_MODEL"]}}});
+        assert!(!relay_vsr_stream_ready(&info));
+        info[saver]["input"]["optional"]["relay_model"] = json!(["MODEL"]);
+        info[saver]["input"]["optional"]["relay_vae"] = json!(["VAE"]);
+        assert!(!relay_vsr_stream_ready(&info));
+        info[saver]["input"]["optional"]["relay_detail"] = json!(["FLOAT", {"default":1.0}]);
+        assert!(relay_vsr_stream_ready(&info));
+    }
+
+    #[test]
+    fn relay_vsr_inventory_lists_backend_files_by_header_scale() {
+        let root = tempfile::tempdir().unwrap();
+        crate::jobs::relay_vsr_fixture(
+            root.path(),
+            "diffusion_models",
+            "RelayVSR/any_name.safetensors",
+            2,
+        );
+        crate::jobs::relay_vsr_fixture(root.path(), "diffusion_models", "big.safetensors", 4);
+        crate::jobs::relay_vsr_fixture(root.path(), "vae", "flash.safetensors", 4);
+        // A decoder in diffusion_models and an unknown file are not offered.
+        crate::jobs::relay_vsr_fixture(
+            root.path(),
+            "diffusion_models",
+            "flash_misplaced.safetensors",
+            2,
+        );
+        std::fs::rename(
+            root.path()
+                .join("diffusion_models/flash_misplaced.safetensors"),
+            root.path().join("tmp.sft"),
+        )
+        .unwrap();
+        crate::jobs::relay_vsr_fixture(root.path(), "vae", "flash_misplaced.safetensors", 2);
+        std::fs::rename(
+            root.path().join("vae/flash_misplaced.safetensors"),
+            root.path()
+                .join("diffusion_models/flash_misplaced.safetensors"),
+        )
+        .unwrap();
+        let allow = json!({
+            "diffusionModels":["RelayVSR/any_name.safetensors","big.safetensors","flash_misplaced.safetensors","wan.safetensors","missing.gguf"],
+            "vaes":["flash.safetensors","wan_vae.safetensors"]});
+        assert_eq!(
+            relay_vsr_inventory(&allow, &[root.path().into()]),
+            json!({"models":[{"name":"RelayVSR/any_name.safetensors","scale":2},{"name":"big.safetensors","scale":4}],
+                   "vaes":[{"name":"flash.safetensors","scale":4}]})
+        );
+    }
 
     #[test]
     fn h3_face_still_discovery_is_additive_and_requires_optional_boolean() {
@@ -1830,6 +1946,13 @@ mod tests {
                 .as_object_mut()
                 .unwrap()
                 .remove("h3RegenerateStart"),
+            Some(json!(false))
+        );
+        assert_eq!(
+            result["allowlist"]
+                .as_object_mut()
+                .unwrap()
+                .remove("relayVsrStream"),
             Some(json!(false))
         );
         assert_eq!(

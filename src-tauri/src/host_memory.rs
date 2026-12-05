@@ -208,11 +208,21 @@ fn pixel_batches(intent: &Value) -> u64 {
             .saturating_mul(12)
     };
     let mut total = batch(width, height);
+    let (mut post_w, mut post_h) = (width, height);
     if intent.get("latentUpscale").is_some() {
         let (up_w, up_h) = crate::jobs_video::latent_upscale_size(intent);
         if up_w > 0 && up_h > 0 {
             total = total.saturating_add(batch(up_w, up_h));
+            (post_w, post_h) = (up_w, up_h);
         }
+    }
+    // RelayVSR's VSR Decode allocates its whole float32 output batch on the host (x2 = 4x, x4 = 16x
+    // the pixels of the batch it reads). Before a seamless loop trims, so this is an upper bound.
+    if let Some(scale) = intent["videoPost"]["relayVsr"]["scale"].as_u64() {
+        total = total.saturating_add(batch(
+            post_w.saturating_mul(scale),
+            post_h.saturating_mul(scale),
+        ));
     }
     total
 }

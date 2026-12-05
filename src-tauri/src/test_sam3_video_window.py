@@ -1123,6 +1123,151 @@ class CoreEnhanceTests(unittest.TestCase):
             self.streamed(upscale, None, 1, 0)
 
 
+
+class CoreRelayTests(unittest.TestCase):
+    """Streamed RelayVSR against the whole-clip core nodes (RelayVSRConditioning, KSampler, VSR
+    Decode) on CPU: a random-weight Flash decoder with the release architecture and a recorded
+    deterministic stand-in for the one-step keyframe sampler (no 5B weights needed)."""
+    @classmethod
+    def setUpClass(cls):
+        if "--comfy-root" not in sys.argv:
+            raise unittest.SkipTest("explicit installed Core path required")
+        import subprocess
+        cls.temp = tempfile.TemporaryDirectory(prefix="deas-relay-stream-")
+        cls.root = cls.temp.name
+        cls.source = os.path.join(cls.root, "relay.mp4")
+        # 34 frames: keyframes 0, 15, 30, 33 (a short last window).
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                        "-f", "lavfi", "-i", "testsrc2=size=64x48:rate=24",
+                        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+                        "-frames:v", "34", "-c:v", "libx264", "-pix_fmt", "yuv444p", "-qp", "0", "-threads", "1",
+                        "-c:a", "aac", "-shortest", cls.source], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        if hasattr(cls, "temp"):
+            cls.temp.cleanup()
+
+    def flash(self, factor=2):
+        import json
+        import torch
+        import comfy.sd
+        import comfy.ldm.wan.model_vsr as vsr
+        generator = torch.Generator().manual_seed(7)
+        weights = {k: torch.randn(v.shape, generator=generator) * 0.02 for k, v in vsr.RelayFlash(factor).state_dict().items()}
+        return comfy.sd.VAE(sd=weights, metadata={"config": json.dumps({"upscale_factor": factor})})
+
+    def model(self, stride=8):
+        import torch
+        from types import SimpleNamespace
+        diffusion = SimpleNamespace(positive_conditioning=torch.zeros(4, 8), latent_stride=stride, lq_proj_in=object())
+        return SimpleNamespace(model=SimpleNamespace(diffusion_model=diffusion,
+                                                     latent_format=SimpleNamespace(latent_channels=48)))
+
+    @staticmethod
+    def sampler(calls):
+        import torch
+        def sample(model, seed, steps, cfg, sampler_name, scheduler, positive, negative, latent, denoise=1.0):
+            keyframes = positive[0][1]["lq_images"]
+            calls.append(dict(seed=seed, steps=steps, cfg=cfg, sampler=sampler_name, scheduler=scheduler,
+                              denoise=denoise, same_negative=negative is positive, keyframes=keyframes.clone(),
+                              shape=tuple(latent["samples"].shape)))
+            noise = torch.randn(latent["samples"].shape, generator=torch.Generator().manual_seed(seed))
+            return ({"samples": noise * 0.5 + keyframes.mean(dim=(1, 2, 3)).view(1, 1, -1, 1, 1)},)
+        return sample
+
+    def whole(self, vae, detail):
+        import nodes
+        from comfy_api.latest import InputImpl
+        from comfy_extras.nodes_wan import RelayVSRConditioning, VSRDecode
+        images = InputImpl.VideoFromFile(self.source).get_components().images
+        calls = []
+        positive, latent = RelayVSRConditioning.execute(self.model(), images).result
+        with patch.object(nodes, "common_ksampler", side_effect=self.sampler(calls)):
+            samples = nodes.KSampler().sample(self.model(), 0, 1, 1.0, "euler", "simple", positive, positive, latent, denoise=1.0)[0]
+        return images, window._node_result(VSRDecode.execute(vae, samples, images, detail)), calls
+
+    def streamed(self, vae, detail, window_frames, model=None, rife=None):
+        import nodes
+        import torch
+        from types import SimpleNamespace
+        from comfy_api.latest import InputImpl
+        stream = window._stream_module()
+        recorded, published, calls = [], {}, []
+        house = SimpleNamespace(_audio_file=lambda audio: ((audio["waveform"][0], audio["sample_rate"]) if audio else None, None),
+                                _reclaim_encode_ram=lambda target: None)
+        def publish(decode, shape, audio, depth, **kwargs):
+            published.update(shape=shape, audio=audio, **kwargs)
+            decode(stream.FrameSink(shape, recorded.append, lambda: None))
+            return {"result": (torch.empty(0), "out.mp4")}
+        saver = dict(codec="H.264", container="MP4", bit_depth="8-bit", quality=20, save_metadata=False,
+                     filename_prefix="enhanced", save_output=True)
+        with patch("folder_paths.get_input_directory", return_value=self.root), \
+                patch.object(window, "_stream_module", return_value=SimpleNamespace(
+                    _pack=lambda: house, publish=publish, FrameSink=stream.FrameSink)), \
+                patch.object(window, "enhance_window_frames", return_value=window_frames), \
+                patch.object(nodes, "common_ksampler", side_effect=self.sampler(calls)):
+            window.VideoEnhanceStreamSave().save(InputImpl.VideoFromFile(self.source), relay_model=model or self.model(),
+                                                 relay_vae=vae, relay_detail=detail, interp_model=rife,
+                                                 multiplier=2 if rife else 1, **saver)
+        return recorded, published, calls
+
+    def test_streamed_windows_equal_the_whole_clip_core_relay_vsr(self):
+        import torch
+        vae = self.flash()
+        for detail, window_frames in [(1.0, 7), (0.5, 34), (1.0, 16)]:
+            with self.subTest(detail=detail, window_frames=window_frames):
+                images, expected, whole_calls = self.whole(vae, detail)
+                self.assertEqual(tuple(images.shape), (34, 48, 64, 3))
+                self.assertEqual(tuple(expected.shape), (34, 96, 128, 3))
+                recorded, published, calls = self.streamed(vae, detail, window_frames)
+                # The keyframe model ran once, on exactly the frames the core node picks, with the template settings.
+                self.assertEqual(len(calls), 1)
+                self.assertTrue(torch.equal(calls[0].pop("keyframes"), whole_calls[0].pop("keyframes")))
+                self.assertEqual(calls[0], whole_calls[0])
+                self.assertEqual(calls[0], dict(seed=0, steps=1, cfg=1.0, sampler="euler", scheduler="simple", denoise=1.0,
+                                                same_negative=True, shape=(1, 48, 4, 6, 8)))
+                self.assertEqual(published["shape"], (1, 3, 34, 96, 128))
+                self.assertEqual(published["frame_rate"], 24.0)
+                self.assertEqual(published["audio"][1], 48000)
+                self.assertEqual(len(recorded), 34)
+                difference = max((frame - expected[k].float().clamp(0, 1)).abs().max().item() for k, frame in enumerate(recorded))
+                self.assertLess(difference, 1e-5, difference)
+
+    def test_rife_after_streamed_relay_vsr_equals_the_whole_clip_chain(self):
+        path = os.environ.get("DEAS_TEST_RIFE_MODEL", "")
+        if not os.path.isfile(path):
+            self.skipTest("DEAS_TEST_RIFE_MODEL must name a RIFE model file")
+        from comfy_extras.nodes_frame_interpolation import FrameInterpolate, FrameInterpolationModelLoader
+        with patch("folder_paths.get_full_path_or_raise", side_effect=lambda folder, name: name):
+            rife = window._node_result(FrameInterpolationModelLoader.execute(path))
+        vae = self.flash()
+        _, relayed, _ = self.whole(vae, 1.0)
+        expected = window._node_result(FrameInterpolate.execute(rife, relayed, 2))
+        recorded, published, _ = self.streamed(vae, 1.0, 7, rife=rife)
+        self.assertEqual(published["shape"], (1, 3, 67, 96, 128))
+        self.assertEqual(published["frame_rate"], 48.0)
+        self.assertEqual(len(recorded), 67)
+        difference = max((frame - expected[k].float().clamp(0, 1)).abs().max().item() for k, frame in enumerate(recorded))
+        self.assertLess(difference, 2e-3, difference)
+
+    def test_mismatched_factor_and_half_inputs_are_refused_before_decoding(self):
+        with self.assertRaisesRegex(ValueError, "x2, the Flash decoder x4"):
+            self.streamed(self.flash(4), 1.0, 7)
+        with self.assertRaisesRegex(ValueError, "both its model and its Flash decoder"):
+            window.stream_enhance_save(None, {}, relay_model=self.model())
+
+    def test_a_budget_below_the_keyframes_is_refused_before_decoding(self):
+        with patch.object(window, "available_memory", return_value=10**6):
+            with self.assertRaisesRegex(MemoryError, "RelayVSR needs about"):
+                self.streamed(self.flash(), 1.0, 7)
+
+    def test_schema_offers_the_relay_inputs(self):
+        with patch.object(window, "_saver_schema", return_value={"required": {}, "optional": {}}):
+            node = window.VideoEnhanceStreamSave.INPUT_TYPES()
+        self.assertEqual({k: node["optional"][k][0] for k in ("relay_model", "relay_vae", "relay_detail")},
+                         {"relay_model": "MODEL", "relay_vae": "VAE", "relay_detail": "FLOAT"})
+
 if __name__ == "__main__":
     if "--comfy-root" in sys.argv:
         root=sys.argv[sys.argv.index("--comfy-root")+1]

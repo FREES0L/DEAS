@@ -1,10 +1,11 @@
 import { useI18n } from '../../i18n/I18nProvider';
+import { findInLibrary } from '../../lib/wizards';
 import type { RecipeAllowlist } from '../../lib/execution';
 import { frameGenModes, rtxQualities, rtxUpscaleModes, type LoopAudio, type RtxQuality, type VideoPost } from '../../lib/videoIntent';
 
 /** Remembered TVE post-processing controls; `toVideoPost` keeps only enabled stages so untouched intents stay byte-identical. */
-export interface TvePref { upscaleModel:string; denoise:boolean; denoiseQuality:RtxQuality; deblur:boolean; deblurQuality:RtxQuality; rtxUpscale:boolean; rtxMode:typeof rtxUpscaleModes[number]; rtxQuality:RtxQuality; rtxScale:number; useMmap:boolean; chunkFrames:number; frameGen:boolean; engine:'rtx'|'rife'; multiplier:number; mode:typeof frameGenModes[number]; rifeModel:string; loop:boolean; loopBackend:'rife'|'rtx'; loopModel:string; loopAudio:LoopAudio }
-export const defaultTve:TvePref={upscaleModel:'',denoise:false,denoiseQuality:'Ultra',deblur:false,deblurQuality:'Ultra',rtxUpscale:false,rtxMode:'VSR',rtxQuality:'Ultra',rtxScale:2,useMmap:false,chunkFrames:16,frameGen:false,engine:'rtx',multiplier:2,mode:'HIGH',rifeModel:'',loop:false,loopBackend:'rife',loopModel:'',loopAudio:'crossfade'};
+export interface TvePref { upscaleModel:string; denoise:boolean; denoiseQuality:RtxQuality; deblur:boolean; deblurQuality:RtxQuality; rtxUpscale:boolean; rtxMode:typeof rtxUpscaleModes[number]; rtxQuality:RtxQuality; rtxScale:number; useMmap:boolean; chunkFrames:number; frameGen:boolean; engine:'rtx'|'rife'; multiplier:number; mode:typeof frameGenModes[number]; rifeModel:string; loop:boolean; loopBackend:'rife'|'rtx'; loopModel:string; loopAudio:LoopAudio; relayVsr:boolean; relayScale:number; relayModel:string; relayVae:string; relayDetail:number }
+export const defaultTve:TvePref={upscaleModel:'',denoise:false,denoiseQuality:'Ultra',deblur:false,deblurQuality:'Ultra',rtxUpscale:false,rtxMode:'VSR',rtxQuality:'Ultra',rtxScale:2,useMmap:false,chunkFrames:16,frameGen:false,engine:'rtx',multiplier:2,mode:'HIGH',rifeModel:'',loop:false,loopBackend:'rife',loopModel:'',loopAudio:'crossfade',relayVsr:false,relayScale:2,relayModel:'',relayVae:'',relayDetail:1};
 /** Absent fields (a preference saved before the RTX memory controls) keep their defaults. */
 export const isTvePref=(v:unknown):v is TvePref=>{const o=v as Record<string,unknown>;return !!o&&typeof o==='object'&&['rtx','rife'].includes(o.engine as string)&&Object.entries(defaultTve).every(([k,d])=>o[k]===undefined||typeof o[k]===typeof d);};
 export function toVideoPost(p:TvePref):VideoPost|undefined{
@@ -12,7 +13,9 @@ export function toVideoPost(p:TvePref):VideoPost|undefined{
   // The node's own default is 16; only a changed value reaches the intent.
   ...(p.rtxUpscale&&p.chunkFrames!==undefined&&p.chunkFrames!==16?{chunkFrames:p.chunkFrames}:{})};
  const post:VideoPost={...(p.loop?{loop:p.loopBackend==='rife'?{backend:'rife' as const,model:p.loopModel,audio:p.loopAudio}:{backend:'rtx' as const,audio:p.loopAudio}}:{}),
-  ...(p.upscaleModel?{upscaleModel:p.upscaleModel}:{}),...(Object.keys(rtx).length?{rtx}:{}),
+  ...(p.upscaleModel?{upscaleModel:p.upscaleModel}:{}),
+  ...(p.relayVsr?{relayVsr:{scale:p.relayScale===4?4 as const:2 as const,model:p.relayModel,vae:p.relayVae,...(p.relayDetail!==undefined&&p.relayDetail!==1?{detail:p.relayDetail}:{})}}:{}),
+  ...(Object.keys(rtx).length?{rtx}:{}),
   // use_mmap is a node option; without an RTX stage it would be a key with no effect.
   ...(p.useMmap&&(Object.keys(rtx).length||(p.frameGen&&p.engine==='rtx'))?{useMmap:true}:{}),
   ...(p.frameGen?{frameGeneration:p.engine==='rife'?{engine:'rife' as const,multiplier:p.multiplier,model:p.rifeModel}:{engine:'rtx' as const,multiplier:p.multiplier,mode:p.mode}}:{})};
@@ -21,20 +24,43 @@ export function toVideoPost(p:TvePref):VideoPost|undefined{
 /** Controls from a job's immutable intent (history restore); absent = everything off. */
 export function fromVideoPost(v:VideoPost|undefined):TvePref{
  if(!v)return defaultTve;
- const u=v.rtx?.upscale,f=v.frameGeneration,l=v.loop;
+ const u=v.rtx?.upscale,f=v.frameGeneration,l=v.loop,r=v.relayVsr;
  return {...defaultTve,upscaleModel:v.upscaleModel??'',denoise:!!v.rtx?.denoise,denoiseQuality:v.rtx?.denoise??'Ultra',deblur:!!v.rtx?.deblur,deblurQuality:v.rtx?.deblur??'Ultra',
   rtxUpscale:!!u,rtxMode:u?.mode??'VSR',rtxQuality:u?.quality??'Ultra',rtxScale:u?.scale??2,useMmap:!!v.useMmap,chunkFrames:v.rtx?.chunkFrames??16,
   frameGen:!!f,engine:f?.engine??'rtx',multiplier:f?.multiplier??2,mode:f?.engine==='rtx'?f.mode:'HIGH',rifeModel:f?.engine==='rife'?f.model:'',
-  loop:!!l,loopBackend:l?.backend??'rife',loopModel:l?.backend==='rife'?l.model:'',loopAudio:l?.audio??'crossfade'};
+  loop:!!l,loopBackend:l?.backend??'rife',loopModel:l?.backend==='rife'?l.model:'',loopAudio:l?.audio??'crossfade',
+  relayVsr:!!r,relayScale:r?.scale??2,relayModel:r?.model??'',relayVae:r?.vae??'',relayDetail:r?.detail??1};
 }
 /** One-line summary of the enabled stages for Run Plan and metadata. */
 export function describeVideoPost(v:VideoPost):string{
- return [v.derope&&`De-rope ${v.derope.preset} inject ${v.derope.inject} ${v.derope.lora??(v.derope.distilled?'distilled generation model':'base model')}${v.derope.keepBackground?' · keep static background':''}`,v.loop&&`Seamless loop ${v.loop.backend==='rife'?v.loop.model:'RTX'} ${v.loop.audio==='beat'?'beat-aware':'crossfade'}`,v.upscaleModel,v.rtx?.denoise&&`Denoise ${v.rtx.denoise}`,v.rtx?.deblur&&`Deblur ${v.rtx.deblur}`,v.rtx?.upscale&&`RTX ${v.rtx.upscale.mode} ${v.rtx.upscale.quality} ×${v.rtx.upscale.scale}`,v.useMmap&&'RTX use_mmap',
+ return [v.derope&&`De-rope ${v.derope.preset} inject ${v.derope.inject} ${v.derope.lora??(v.derope.distilled?'distilled generation model':'base model')}${v.derope.keepBackground?' · keep static background':''}`,v.loop&&`Seamless loop ${v.loop.backend==='rife'?v.loop.model:'RTX'} ${v.loop.audio==='beat'?'beat-aware':'crossfade'}`,v.upscaleModel,v.relayVsr&&`RelayVSR ×${v.relayVsr.scale} ${v.relayVsr.model} + ${v.relayVsr.vae}${v.relayVsr.detail!==undefined?` detail ${v.relayVsr.detail}`:''}`,v.rtx?.denoise&&`Denoise ${v.rtx.denoise}`,v.rtx?.deblur&&`Deblur ${v.rtx.deblur}`,v.rtx?.upscale&&`RTX ${v.rtx.upscale.mode} ${v.rtx.upscale.quality} ×${v.rtx.upscale.scale}`,v.useMmap&&'RTX use_mmap',
   v.frameGeneration&&(v.frameGeneration.engine==='rife'?`RIFE ${v.frameGeneration.model} ×${v.frameGeneration.multiplier}`:`RTX FrameGen ${v.frameGeneration.mode} ×${v.frameGeneration.multiplier}`)].filter(Boolean).join(' → ');
 }
 
-/** The TVE post stages (seamless loop → model upscale → RTX refine → frame generation), each marked as pulled from TVE. */
-export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,modelCard=true}:{value:TvePref;onChange:(next:TvePref)=>void;allow:RecipeAllowlist|null;onRead?:()=>void;disabled?:boolean;fps?:number;/** false = the Post dock renders the upscale-model card in its own group. */modelCard?:boolean}){
+/** RelayVSR files of one scale from the owned backend's header inventory. */
+export const relayFiles=(allow:RecipeAllowlist|null,kind:'models'|'vaes',scale:number)=>(allow?.relayVsr?.[kind]??[]).filter(f=>f.scale===scale).map(f=>f.name);
+/** Comfy-Org/RelayVSR release files and their Library catalog entries, per kind and scale. */
+export const relayDownloads={models:{entry:'comfy-org-relayvsr-models',target:'diffusion_models',files:{2:'relayvsr_x2_lightx2v_int8_convrot.safetensors',4:'relayvsr_x4_int8_convrot.safetensors'}},
+ vaes:{entry:'comfy-org-relayvsr-vae',target:'vae',files:{2:'relayvsr_flash_vae_x2_fp32.safetensors',4:'relayvsr_flash_vae_x4_fp32.safetensors'}}} as const;
+export type RelayDownload={kind:'models'|'vaes';scale:2|4;entry:string;target:string;file:string};
+/** RelayVSR replaces the model upscale and RTX upscale (one spatial upscaler per chain). */
+export const relayConflict=(p:TvePref)=>!!p.relayVsr&&(!!p.upscaleModel||!!p.rtxUpscale);
+/** Why an enabled RelayVSR stage cannot run yet (null = ready as far as the frontend can tell). */
+/** The TVE tab streams chains without RTX stages or a loop (DEAS_VideoEnhanceStreamSave). */
+export const tveStreamed=(p:TvePref)=>!p.denoise&&!p.deblur&&!p.rtxUpscale&&!p.loop&&!(p.frameGen&&p.engine==='rtx');
+export function relayIssue(p:TvePref,allow:RecipeAllowlist|null,tveStream=false):'node'|'stream'|'model'|'vae'|'conflict'|null{
+ if(!p.relayVsr)return null;
+ if(allow&&!['RelayVSRConditioning','VSRDecode','UNETLoader','VAELoader'].every(n=>allow.nodes.includes(n)))return 'node';
+ // An older installed stream saver ignores the RelayVSR inputs; the backend restart installs the new one.
+ if(tveStream&&allow&&allow.relayVsrStream===false)return 'stream';
+ if(relayConflict(p))return 'conflict';
+ if(!p.relayModel||(allow&&!allow.diffusionModels?.includes(p.relayModel)))return 'model';
+ if(!p.relayVae||(allow&&!allow.vaes?.includes(p.relayVae)))return 'vae';
+ return null;
+}
+
+/** The TVE post stages (seamless loop → model upscale or RelayVSR → RTX refine → frame generation), each marked as pulled from TVE. */
+export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,modelCard=true,onRelayDownload}:{value:TvePref;onChange:(next:TvePref)=>void;allow:RecipeAllowlist|null;onRead?:()=>void;disabled?:boolean;fps?:number;/** false = the Post dock renders the upscale-model card in its own group. */modelCard?:boolean;/** Opens the host's embedded Library download for a missing RelayVSR file; absent = the Library tab's catalog search. */onRelayDownload?:(download:RelayDownload)=>void}){
  const {t}=useI18n();
  // Defaults first: a preference saved before a stage existed lacks its fields.
  const set=(patch:Partial<TvePref>)=>onChange({...defaultTve,...value,...patch});
@@ -42,6 +68,11 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
  const frameGenNode=!allow||allow.nodes.includes('DaSiWa_RTX_FrameGeneration');
  const rifeNode=!allow||allow.nodes.includes('FrameInterpolate');
  const loopNode=!allow||allow.nodes.includes('DaSiWa_SeamlessLoop');
+ const relayNode=!allow||(allow.nodes.includes('RelayVSRConditioning')&&allow.nodes.includes('VSRDecode'));
+ // Enabling or rescaling keeps a still-valid pick, else takes the first header-identified file of that scale.
+ const relayPick=(scale:number,keep:TvePref)=>{const models=relayFiles(allow,'models',scale),vaes=relayFiles(allow,'vaes',scale);
+  return {relayScale:scale,relayModel:models.includes(keep.relayModel)?keep.relayModel:models[0]??'',relayVae:vaes.includes(keep.relayVae)?keep.relayVae:vaes[0]??''};};
+ const relayIssueKey=relayIssue({...defaultTve,...value},allow);
  const modes=allow?.rtxUpscaleModes?.length?rtxUpscaleModes.filter(m=>allow.rtxUpscaleModes!.includes(m)):rtxUpscaleModes;
  const badge=<span className="tve-badge" title={t('studio.tve.post.badgeHint')}>{t('studio.tab.tve')}</span>;
  const quality=(k:'denoiseQuality'|'deblurQuality'|'rtxQuality')=><select data-tve-post={k} disabled={disabled} value={value[k]} onChange={e=>set({[k]:e.target.value as RtxQuality})}>{rtxQualities.map(q=><option key={q} value={q}>{q}</option>)}</select>;
@@ -59,6 +90,23 @@ export function TvePostControls({value,onChange,allow,onRead,disabled=false,fps,
     <small>{t('studio.tve.post.loopAudioHint')}</small>
    </>}
    <small>{t('studio.tve.post.loopHint')}</small>
+  </div>
+  <div className="wb-option" data-tve-post="relayVsr"><span><label className="wb-option-row"><input type="checkbox" data-tve-post="relayVsrEnabled" disabled={disabled||!relayNode} checked={!!value.relayVsr} onFocus={onRead} onPointerDown={onRead}
+    onChange={e=>set(e.target.checked?{relayVsr:true,upscaleModel:'',rtxUpscale:false,...relayPick(value.relayScale??2,{...defaultTve,...value})}:{relayVsr:false})}/>{t('studio.tve.post.relayVsr')}</label>{badge}</span>
+   {!relayNode&&<small>{t('studio.tve.post.relayVsrMissing')}</small>}
+   {value.relayVsr&&<>
+    <div className="wb-option-row">
+     <select data-tve-post="relayScale" aria-label={t('studio.tve.post.relayScale')} disabled={disabled} value={String(value.relayScale??2)} onChange={e=>set(relayPick(Number(e.target.value),{...defaultTve,...value}))}>{[2,4].map(n=><option key={n} value={String(n)}>{t('studio.tve.post.relayScaleOption',{scale:String(n)})}</option>)}</select>
+     <select data-tve-post="relayModel" aria-label={t('studio.tve.post.relayModel')} disabled={disabled} value={value.relayModel??''} onFocus={onRead} onPointerDown={onRead} onChange={e=>set({relayModel:e.target.value})}>{!relayFiles(allow,'models',value.relayScale??2).includes(value.relayModel??'')&&<option value={value.relayModel??''}>{value.relayModel||t('studio.run.latent.choose')}</option>}{relayFiles(allow,'models',value.relayScale??2).map(m=><option key={m} value={m}>{m}</option>)}</select>
+     <select data-tve-post="relayVae" aria-label={t('studio.tve.post.relayVae')} disabled={disabled} value={value.relayVae??''} onFocus={onRead} onPointerDown={onRead} onChange={e=>set({relayVae:e.target.value})}>{!relayFiles(allow,'vaes',value.relayScale??2).includes(value.relayVae??'')&&<option value={value.relayVae??''}>{value.relayVae||t('studio.run.latent.choose')}</option>}{relayFiles(allow,'vaes',value.relayScale??2).map(m=><option key={m} value={m}>{m}</option>)}</select>
+    </div>
+    <label className="wb-option-row">{t('studio.tve.post.relayDetail')}<input type="number" data-tve-post="relayDetail" disabled={disabled} min={0} max={1} step={0.05} value={value.relayDetail??1} onChange={e=>{const n=Number(e.target.value);if(Number.isFinite(n))set({relayDetail:Math.min(1,Math.max(0,n))});}}/></label>
+    {allow&&!allow.relayVsr&&<small>{t('studio.tve.post.relayVsrOwned')}</small>}
+    {relayIssueKey&&relayIssueKey!=='node'&&<small data-tve-post="relayIssue">{t(`studio.tve.post.relayIssue.${relayIssueKey}`)}</small>}
+    {(['models','vaes'] as const).filter(kind=>!relayFiles(allow,kind,value.relayScale??2).length).map(kind=>{const scale=(value.relayScale===4?4:2) as 2|4,d=relayDownloads[kind];
+     return <button key={kind} type="button" className="wb-dock-action" data-tve-post={`relayDownload-${kind}`} disabled={disabled} onClick={()=>onRelayDownload?onRelayDownload({kind,scale,entry:d.entry,target:d.target,file:d.files[scale]}):findInLibrary('RelayVSR')}>{t(kind==='models'?'studio.tve.post.relayGetModel':'studio.tve.post.relayGetVae',{scale:String(scale)})}</button>;})}
+    <small>{t('studio.tve.post.relayVsrHint')}</small>
+   </>}
   </div>
   {modelCard&&<label className="wb-option"><span>{t('studio.tve.post.model')}{badge}</span><select data-tve-post="upscaleModel" disabled={disabled} value={value.upscaleModel} onFocus={onRead} onPointerDown={onRead} onChange={e=>set({upscaleModel:e.target.value})}><option value="">{t('studio.tve.post.off')}</option>{(allow?.upscaleModels??[]).map(m=><option key={m} value={m}>{m}</option>)}{value.upscaleModel&&!allow?.upscaleModels?.includes(value.upscaleModel)&&<option value={value.upscaleModel}>{value.upscaleModel}</option>}</select></label>}
   <div className="wb-option" data-tve-post="rtx"><span>{t('studio.tve.post.rtx')}{badge}</span>

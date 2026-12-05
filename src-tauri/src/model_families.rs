@@ -884,12 +884,76 @@ mod gguf_parser_tests {
     }
 }
 
+/// RelayVSR video super-resolution files (ComfyUI `comfy/ldm/wan/model_vsr.py`, detection in
+/// `comfy/model_detection.py` / `comfy/sd.py`): the one-step Wan keyframe model in `diffusion_models`
+/// and its Flash decoder in `vae`. Measured on the Comfy-Org/RelayVSR release headers (2026-12-06):
+/// the model's `lq_proj_in.conv1` takes `3 * (4 * factor)^2` pixel-unshuffled channels (192 = x2,
+/// 768 = x4); the x2 and x4 decoders share every shape, so only their `config.upscale_factor`
+/// metadata tells them apart (ComfyUI refuses a decoder without it).
+pub(crate) fn relay_vsr_scale(category: &str, path: &Path) -> Option<u8> {
+    if !safetensors(path) {
+        return None;
+    }
+    let diffusion = ["diffusion_models", "unet"].contains(&category);
+    if !diffusion && category != "vae" {
+        return None;
+    }
+    let (head, payload) = read_header(path)?;
+    valid_tensors(&head, payload)?;
+    let shape = |key: &str| -> Option<Vec<u64>> {
+        head.get(key)?
+            .get("shape")?
+            .as_array()?
+            .iter()
+            .map(Value::as_u64)
+            .collect()
+    };
+    if diffusion {
+        if shape("patch_embedding.weight")? != [3072, 48, 1, 2, 2]
+            || shape("positive_conditioning")?.len() != 2
+        {
+            return None;
+        }
+        return match shape("lq_proj_in.conv1.weight")?.as_slice() {
+            [768, 192, 1, 1] => Some(2),
+            [768, 768, 1, 1] => Some(4),
+            _ => None,
+        };
+    }
+    if shape("lr_encoder.layers.0.weight")? != [64, 3, 3, 3]
+        || shape("condition_encoder.projection.weight")? != [512, 48, 1, 1]
+        || shape("residual_projection.weight")? != [768, 1024]
+    {
+        return None;
+    }
+    let config: Value =
+        serde_json::from_str(head.get("__metadata__")?.get("config")?.as_str()?).ok()?;
+    match config.get("upscale_factor")?.as_u64()? {
+        2 => Some(2),
+        4 => Some(4),
+        _ => None,
+    }
+}
+
+fn relay_vsr_component(category: &str, path: &Path) -> Option<&'static str> {
+    let vae = category == "vae";
+    match (relay_vsr_scale(category, path)?, vae) {
+        (2, false) => Some("relayvsr-x2"),
+        (4, false) => Some("relayvsr-x4"),
+        (2, true) => Some("relayvsr-flash-x2"),
+        _ => Some("relayvsr-flash-x4"),
+    }
+}
+
 /// Stable companion architecture ID, not a model-family or inference-readiness claim.
 /// Evidence: ComfyUI b1a247c9 comfy/sd.py, text_encoders/{llama,qwen3vl,lt}.py,
 /// umt5_config_xxl.json, ldm/wan/{vae,vae2_2}.py and lightricks/vae/audio_vae.py;
 /// local headers corroborate shapes.
 /// shortcut: packed weights/other architectures stay unknown; add signatures only with evidence.
 pub fn detect_component(category: &str, path: &Path) -> Option<&'static str> {
+    if let Some(id) = relay_vsr_component(category, path) {
+        return Some(id);
+    }
     if !["text_encoders", "clip", "vae"].contains(&category) || !safetensors(path) {
         return None;
     }
@@ -1131,6 +1195,11 @@ pub fn detect_with_evidence(
     };
     if !lora {
         if let Some((keys, arch, shapes, _)) = &parsed {
+            // RelayVSR's keyframe model carries Wan tensors but is a post-processing upscaler, never
+            // a Wan generation model (it would otherwise be offered in the Wan model pickers).
+            if keys.lines().any(|k| k == "lq.proj.in.conv1.weight") {
+                return (None, None);
+            }
             if let Some((family, evidence)) = ace_step::classify(keys, arch, shapes, &file) {
                 return (Some(family), Some(evidence));
             }
@@ -2092,6 +2161,105 @@ mod tests {
         let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         file.set_len(file.metadata().unwrap().len() + end).unwrap();
         path
+    }
+
+    /// RelayVSR header fixture: real release shapes (Comfy-Org/RelayVSR, 2026-12-06), sparse payload.
+    fn relay_file(
+        dir: &Path,
+        name: &str,
+        tensors: Signature<'_>,
+        config: Option<&str>,
+    ) -> std::path::PathBuf {
+        let mut head = serde_json::Map::new();
+        if let Some(config) = config {
+            head.insert("__metadata__".into(), serde_json::json!({"config": config}));
+        }
+        let mut end = 0;
+        for (key, shape) in tensors {
+            let start = end;
+            end += shape.iter().product::<u64>() * 2;
+            head.insert(
+                (*key).into(),
+                serde_json::json!({"dtype":"BF16", "shape":shape, "data_offsets":[start,end]}),
+            );
+        }
+        let path = write(dir, name, Value::Object(head));
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(file.metadata().unwrap().len() + end).unwrap();
+        path
+    }
+
+    #[test]
+    fn relay_vsr_files_are_told_apart_by_header_and_never_claim_wan() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = |conv: u64| -> Vec<(&'static str, Vec<u64>)> {
+            vec![
+                ("patch_embedding.weight", vec![3072, 48, 1, 2, 2]),
+                ("positive_conditioning", vec![512, 4096]),
+                ("lq_proj_in.conv1.weight", vec![768, conv, 1, 1]),
+                ("blocks.0.cross_attn.k.weight", vec![3072, 3072]),
+                ("blocks.0.self_attn.q.weight", vec![3072, 3072]),
+                ("head.head.weight", vec![192, 3072]),
+            ]
+        };
+        for (conv, scale, id) in [(192, 2, "relayvsr-x2"), (768, 4, "relayvsr-x4")] {
+            let tensors = model(conv);
+            let borrowed: Vec<(&str, &[u64])> =
+                tensors.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+            let path = relay_file(
+                dir.path(),
+                &format!("renamed_{scale}.safetensors"),
+                &borrowed,
+                None,
+            );
+            assert_eq!(relay_vsr_scale("diffusion_models", &path), Some(scale));
+            assert_eq!(detect_component("diffusion_models", &path), Some(id));
+            assert_eq!(detect_component("unet", &path), Some(id));
+            assert_eq!(
+                detect("diffusion_models", &path, None),
+                None,
+                "RelayVSR is not a Wan model"
+            );
+            // The keyframe model is not a VAE.
+            assert_eq!(relay_vsr_scale("vae", &path), None);
+        }
+        let other = model(384);
+        let borrowed: Vec<(&str, &[u64])> = other.iter().map(|(k, v)| (*k, v.as_slice())).collect();
+        let path = relay_file(dir.path(), "odd.safetensors", &borrowed, None);
+        assert_eq!(relay_vsr_scale("diffusion_models", &path), None);
+
+        let flash: Signature<'_> = &[
+            ("lr_encoder.layers.0.weight", &[64, 3, 3, 3]),
+            ("condition_encoder.projection.weight", &[512, 48, 1, 1]),
+            ("residual_projection.weight", &[768, 1024]),
+        ];
+        for (scale, id) in [(2, "relayvsr-flash-x2"), (4, "relayvsr-flash-x4")] {
+            let config = format!(r#"{{"upscale_factor": {scale}, "variant": "S"}}"#);
+            let path = relay_file(
+                dir.path(),
+                &format!("flash_{scale}.safetensors"),
+                flash,
+                Some(&config),
+            );
+            assert_eq!(relay_vsr_scale("vae", &path), Some(scale));
+            assert_eq!(detect_component("vae", &path), Some(id));
+            assert_eq!(relay_vsr_scale("diffusion_models", &path), None);
+        }
+        // Without the factor metadata ComfyUI refuses the decoder, so it is not identified.
+        let path = relay_file(dir.path(), "flash_bare.safetensors", flash, Some("{}"));
+        assert_eq!(relay_vsr_scale("vae", &path), None);
+        let path = relay_file(dir.path(), "flash_nometa.safetensors", flash, None);
+        assert_eq!(detect_component("vae", &path), None);
+        // Truncated payload is never identified.
+        let path = relay_file(
+            dir.path(),
+            "flash_cut.safetensors",
+            flash,
+            Some(r#"{"upscale_factor": 2}"#),
+        );
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(file.metadata().unwrap().len() - 1).unwrap();
+        assert_eq!(relay_vsr_scale("vae", &path), None);
     }
 
     #[test]

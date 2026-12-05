@@ -94,6 +94,7 @@ An item is only as accepted as its strongest evidence. Keep the levels separate.
 | [P-04](#p-04--h3-de-rope) | H3 de-rope | SLICE + DEFECT | GPU, OWNER | §4.2 |
 | [P-05](#p-05--pp1--image-runtime-acceptance-and-video-ordering) | PP1 — image runtime acceptance and video ordering | ACCEPT | GPU, NATIVE, WIN | §4.2 |
 | [P-06](#p-06--paired-video-acceptance) | Paired-video acceptance | ACCEPT | GPU, NATIVE, WIN | §4.2 |
+| [P-07](#p-07--relayvsr-video-upscale) | RelayVSR video upscale | ACCEPT | GPU, OWNER, AMD | §4.2 |
 | [M-01](#m-01--yue2-and-ace-step-remaining-work) | YuE2 and ACE-Step remaining work | SLICE + ACCEPT | CPU, GPU, NATIVE, WIN | §4.3 |
 | [I-01](#i-01--inpaint-colour-pipette--screen-eyedropper) | Inpaint colour pipette / screen eyedropper | ACCEPT | NATIVE, WIN | §4.4 |
 | [I-02](#i-02--sam-31-masking-and-native-auto-refine) | SAM 3.1 masking and native Auto Refine | ACCEPT | GPU, NATIVE, WIN, OWNER | §4.4 |
@@ -491,6 +492,16 @@ Original acceptance, reconciled with the landed HF1–HF4 code (review 2026-11-1
 **Type:** ACCEPT · **Needs:** GPU, NATIVE, WIN
 
 - [ ] **Paired-video acceptance.** Baseline boundary per chain; both products in results/library/compare/export with seven-language role labels; decoded readback (dimensions, frame count/timing, audio, colour/bit depth); measured RAM/VRAM/throughput per platform.
+
+#### P-07 · RelayVSR video upscale
+
+**Type:** ACCEPT · **Needs:** GPU, OWNER, AMD
+
+Shipped in 0.3.89 (STUDIO.md "RelayVSR video upscale"; evidence in VERIFICATION.md): `videoPost.relayVsr` on the core RelayVSR nodes for every video family, a bounded TVE path in `DEAS_VideoEnhanceStreamSave` (CPU-equal to the whole-clip core nodes), source-tail context for continued H3 segments and embedded downloads. CPU, offline-graph and pack-validator gates only. Open:
+
+- [ ] Real GPU acceptance on an isolated backend: x2 LightX2V on an H3 768×1344 clip and on LTX/Wan output, x4 on a ≤540p TVE source (whole-clip and streamed) — seconds per frame, peak VRAM and host RAM against the `host_memory` estimate and the stream budget, visible defects, flicker against RTX VSR and the model upscale at the same output size (owner viewing).
+- [ ] Continuity New segment only with RelayVSR: measure whether the 45-frame source-tail context removes visible detail changes at the joins (two-segment session, frames around the join).
+- [ ] AMD/ROCm: comfy_kitchen 0.2.42 ships a HIP `window_attention` kernel (fp16/bf16 only; fp32 goes to Triton/eager), so source support exists; a real RDNA run (int8 ConvRot loading, kernel selection, speed) is missing.
 
 ### 4.3 Music (YuE2 and ACE-Step)
 

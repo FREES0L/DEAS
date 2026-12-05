@@ -152,6 +152,10 @@ export interface RecipeAllowlist {
   readonly latentUpscaleModels?: readonly string[];
   /** Core `FrameInterpolationModelLoader` files (RIFE) and the installed RTX node's upscale modes, for TVE post-processing. */
   readonly frameInterpolationModels?: readonly string[];
+  /** The installed DEAS stream saver takes the RelayVSR inputs (streamed TVE RelayVSR). */
+  readonly relayVsrStream?: boolean;
+  /** Owned backend only: RelayVSR models (`diffusionModels`) and Flash decoders (`vaes`) identified by safetensors header, with their x2/x4 scale. Absent = not inspectable. */
+  readonly relayVsr?: { readonly models: readonly { readonly name: string; readonly scale: number }[]; readonly vaes: readonly { readonly name: string; readonly scale: number }[] };
   readonly rtxUpscaleModes?: readonly string[];
   readonly h3LatentUpscaleModels?: readonly string[];
   /** `AudioEncoderLoader` choices (SheetSage2 for YuE2 covers); absent on older backends. */

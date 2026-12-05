@@ -1,5 +1,9 @@
 # News
 
+## 0.3.89
+
+- **New: RelayVSR video upscale** in post-processing for every video model and the TVE tab: ComfyUI's built-in generative ×2/×4 video upscaler, made to keep generated video free of upscaling flicker. Pick ×2 or ×4 and DEAS offers the matching model and decoder from Comfy-Org/RelayVSR. In the TVE tab it streams clips of any length window by window; in generation pipelines it needs a lot of RAM for long clips (the ×2 result alone is four times the decoded video). Missing files are one click away in the Library.
+
 ## 0.3.88
 
 - **MiniMax H3 now picks the Sol INT8 VAE first** (`minimax_h3_sol_vae_int8_convrot`): about 10 s faster per draft and 30–40 s faster on a 2K decode at 2.0 GB instead of 5.2 GB, with bit-identical audio and no tiling to blend. It draws fine hair and fabric a little softer at draft size — choose the video VAE under **Model files** if that matters to you. A VAE you picked is never switched, and with no H3 VAE installed the advice now opens the Comfy-Org MiniMax-H3 files in **Library**.

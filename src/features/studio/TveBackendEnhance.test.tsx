@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { I18nProvider, LOCALE_STORAGE_KEY } from '../../i18n/I18nProvider';
 import { TveBackendEnhance } from './TveBackendEnhance';
-import { defaultTve, describeVideoPost, fromVideoPost, isTvePref, toVideoPost } from './TvePostControls';
+import { TvePostControls, defaultTve, describeVideoPost, fromVideoPost, isTvePref, toVideoPost } from './TvePostControls';
+import { librarySearchEvent } from '../../lib/wizards';
 import type { VideoPostInspection } from '../../lib/videoPost';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: vi.fn(() => true) }));
@@ -251,4 +252,103 @@ test('enhance uploads the retained source natively and submits a video-enhance j
   expect(submitted.intent).toMatchObject({ recipeId: 'video-enhance', version: 1, sourceVideo: 'deas-input-1.mp4', frameRate: 24, videoPost: { rtx: { denoise: 'Ultra' } }, output: { codec: 'AV1', container: 'Auto' } });
   expect(submitted.intent).not.toHaveProperty('outputPrefix');
   expect(document.querySelector('[data-tve-enhance-job]')?.getAttribute('data-state')).toBe('queued');
+});
+
+const relayAllow = { nodes: ['RelayVSRConditioning', 'VSRDecode', 'UNETLoader', 'VAELoader', 'KSampler', 'UpscaleModelLoader', 'DaSiWa_RTX_UpscalerRefiner'], checkpoints: [], samplers: [], schedulers: [], upscaleModels: ['2x.safetensors'],
+  diffusionModels: ['wan.safetensors', 'relayvsr_x2.safetensors', 'relayvsr_x4.safetensors'], vaes: ['wan_vae.safetensors', 'flash_x2.safetensors', 'flash_x4.safetensors'],
+  relayVsr: { models: [{ name: 'relayvsr_x2.safetensors', scale: 2 }, { name: 'relayvsr_x4.safetensors', scale: 4 }], vaes: [{ name: 'flash_x2.safetensors', scale: 2 }, { name: 'flash_x4.safetensors', scale: 4 }] } };
+const relayBackend = (allowlist: Record<string, unknown>, calls: [string, unknown][] = []) => vi.mocked(invoke).mockImplementation(async (command, args) => {
+  calls.push([command, args]);
+  if (command === 'native_recipe_prerequisites') return { allowlist };
+  if (command === 'native_audio_enhance_capabilities') return { clean: true, deep: false, stems: false };
+  if (command === 'native_workbench_current') return { jobs: [], preparing: 0, capacity: 1, stopAvailable: false, admissionEpoch: 2, stopping: false };
+  if (command === 'native_video_post_upload') return 'deas-input-1.mp4';
+  if (command === 'native_workbench_run') return { id: 'r1', baseUrl: 'http://127.0.0.1:7801/', promptId: 'p', state: 'queued', outputs: [], error: null, generationReady: false };
+  return { running: false, mode: '', stage: '', downloaded: 0, total: 0 };
+});
+
+test('RelayVSR round-trips through the intent block and omits the default detail', () => {
+  const pref = { ...defaultTve, relayVsr: true, relayScale: 4, relayModel: 'm4.safetensors', relayVae: 'v4.safetensors', relayDetail: 0.7, deblur: true };
+  const post = toVideoPost(pref)!;
+  expect(post).toEqual({ relayVsr: { scale: 4, model: 'm4.safetensors', vae: 'v4.safetensors', detail: 0.7 }, rtx: { deblur: 'Ultra' } });
+  expect(fromVideoPost(post)).toEqual(pref);
+  expect(describeVideoPost(post)).toBe('RelayVSR ×4 m4.safetensors + v4.safetensors detail 0.7 → Deblur Ultra');
+  expect(toVideoPost({ ...pref, relayDetail: 1, deblur: false })).toEqual({ relayVsr: { scale: 4, model: 'm4.safetensors', vae: 'v4.safetensors' } });
+  // Off leaves an untouched intent byte-identical.
+  expect(toVideoPost({ ...defaultTve, relayModel: 'm4.safetensors' })).toBeUndefined();
+});
+
+test('enabling RelayVSR picks header-identified files of the chosen scale, clears the other upscalers and submits', async () => {
+  localStorage.setItem('deas.pref.studio.tve.post', JSON.stringify({ ...defaultTve, upscaleModel: '2x.safetensors', rtxUpscale: true }));
+  const calls: [string, unknown][] = [];
+  relayBackend(relayAllow, calls);
+  await act(async () => { render(<I18nProvider><TveBackendEnhance endpoint="http://127.0.0.1:7801/" source={source}/></I18nProvider>); });
+  await act(async () => { fireEvent.pointerDown(document.querySelector('[data-tve-post="relayVsrEnabled"]')!); });
+  fireEvent.click(document.querySelector('[data-tve-post="relayVsrEnabled"]')!);
+  expect(document.querySelector('[data-tve-post="upscaleModel"]')).toHaveProperty('value', '');
+  expect(document.querySelector('[data-tve-post="rtxUpscale"]')).toHaveProperty('checked', false);
+  expect(document.querySelector('[data-tve-post="relayModel"]')).toHaveProperty('value', 'relayvsr_x2.safetensors');
+  expect(document.querySelector('[data-tve-post="relayVae"]')).toHaveProperty('value', 'flash_x2.safetensors');
+  // Only files of the selected scale are offered; Wan files never appear.
+  expect([...document.querySelectorAll('[data-tve-post="relayModel"] option')].map(o => o.getAttribute('value'))).toEqual(['relayvsr_x2.safetensors']);
+  fireEvent.change(document.querySelector('[data-tve-post="relayScale"]')!, { target: { value: '4' } });
+  expect(document.querySelector('[data-tve-post="relayModel"]')).toHaveProperty('value', 'relayvsr_x4.safetensors');
+  expect(document.querySelector('[data-tve-post="relayVae"]')).toHaveProperty('value', 'flash_x4.safetensors');
+  const run = document.querySelector('[data-tve-enhance]') as HTMLButtonElement;
+  expect(run.disabled).toBe(false);
+  await act(async () => { fireEvent.click(run); });
+  const submitted = calls.find(([c]) => c === 'native_workbench_run')![1] as { intent: Record<string, unknown> };
+  expect(submitted.intent.videoPost).toEqual({ relayVsr: { scale: 4, model: 'relayvsr_x4.safetensors', vae: 'flash_x4.safetensors' } });
+});
+
+test.each([
+  { name: 'missing core nodes', allow: { ...relayAllow, nodes: ['UNETLoader', 'VAELoader'] }, pref: { relayModel: 'relayvsr_x2.safetensors', relayVae: 'flash_x2.safetensors' }, text: 'core RelayVSRConditioning' },
+  { name: 'an upscaler conflict', allow: relayAllow, pref: { relayModel: 'relayvsr_x2.safetensors', relayVae: 'flash_x2.safetensors', upscaleModel: '2x.safetensors' }, text: 'turn those off' },
+  { name: 'no decoder', allow: relayAllow, pref: { relayModel: 'relayvsr_x2.safetensors', relayVae: '' }, text: 'Flash decoder of this scale' },
+])('RelayVSR with $name blocks TVE before upload', async ({ allow, pref, text }) => {
+  localStorage.setItem('deas.pref.studio.tve.post', JSON.stringify({ ...defaultTve, relayVsr: true, ...pref }));
+  relayBackend(allow);
+  await act(async () => { render(<I18nProvider><TveBackendEnhance endpoint="http://127.0.0.1:7801/" source={source}/></I18nProvider>); });
+  await act(async () => { fireEvent.focus(document.querySelector('[data-tve-post="relayModel"]')!); });
+  expect(document.querySelector('[data-tve-enhance]')).toHaveProperty('disabled', true);
+  expect(document.querySelector('[data-tve-backend]')!.textContent).toContain(text);
+  fireEvent.click(document.querySelector('[data-tve-enhance]')!);
+  expect(invoke).not.toHaveBeenCalledWith('native_video_post_upload', expect.anything());
+});
+
+test('a missing RelayVSR file of the chosen scale offers its download: the host dialog, else the Library search', () => {
+  const allow = { ...relayAllow, relayVsr: { models: [{ name: 'relayvsr_x2.safetensors', scale: 2 }], vaes: [{ name: 'flash_x2.safetensors', scale: 2 }] } };
+  const value = { ...defaultTve, relayVsr: true, relayScale: 4 };
+  const asked: unknown[] = [];
+  const { unmount } = render(<I18nProvider><TvePostControls value={value} onChange={() => undefined} allow={allow as never} onRelayDownload={d => asked.push(d)}/></I18nProvider>);
+  fireEvent.click(document.querySelector('[data-tve-post="relayDownload-models"]')!);
+  fireEvent.click(document.querySelector('[data-tve-post="relayDownload-vaes"]')!);
+  expect(asked).toEqual([
+    { kind: 'models', scale: 4, entry: 'comfy-org-relayvsr-models', target: 'diffusion_models', file: 'relayvsr_x4_int8_convrot.safetensors' },
+    { kind: 'vaes', scale: 4, entry: 'comfy-org-relayvsr-vae', target: 'vae', file: 'relayvsr_flash_vae_x4_fp32.safetensors' },
+  ]);
+  unmount();
+  // Files present at ×2: no download buttons.
+  const present = render(<I18nProvider><TvePostControls value={{ ...value, relayScale: 2 }} onChange={() => undefined} allow={allow as never}/></I18nProvider>);
+  expect(document.querySelector('[data-tve-post^="relayDownload"]')).toBeNull();
+  present.unmount();
+  const searches: unknown[] = [];
+  const listen = (e: Event) => searches.push((e as CustomEvent).detail);
+  window.addEventListener(librarySearchEvent, listen);
+  render(<I18nProvider><TvePostControls value={value} onChange={() => undefined} allow={allow as never}/></I18nProvider>);
+  fireEvent.click(document.querySelector('[data-tve-post="relayDownload-models"]')!);
+  window.removeEventListener(librarySearchEvent, listen);
+  expect(searches).toEqual(['RelayVSR']);
+});
+
+test('streamed TVE RelayVSR needs the updated stream saver; with an RTX stage the whole-clip path runs without it', async () => {
+  localStorage.setItem('deas.pref.studio.tve.post', JSON.stringify({ ...defaultTve, relayVsr: true, relayModel: 'relayvsr_x2.safetensors', relayVae: 'flash_x2.safetensors' }));
+  relayBackend({ ...relayAllow, relayVsrStream: false });
+  await act(async () => { render(<I18nProvider><TveBackendEnhance endpoint="http://127.0.0.1:7801/" source={source}/></I18nProvider>); });
+  await act(async () => { fireEvent.focus(document.querySelector('[data-tve-post="relayModel"]')!); });
+  expect(document.querySelector('[data-tve-enhance]')).toHaveProperty('disabled', true);
+  expect(document.querySelector('[data-tve-relay-blocked]')!.textContent).toContain('restart the backend');
+  fireEvent.click(document.querySelector('[data-tve-post="deblur"]')!);
+  expect(document.querySelector('[data-tve-enhance]')).toHaveProperty('disabled', false);
+  expect(document.querySelector('[data-tve-relay-blocked]')).toBeNull();
 });

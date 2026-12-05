@@ -1,5 +1,13 @@
 # DEAS verification — native baseline, optional capabilities and languages
 
+## RelayVSR video upscale (0.3.89, 2026-12-06)
+
+- **Scope:** P-07 in [the plan](PLAN.md); STUDIO.md "RelayVSR video upscale".
+- **Header identity:** the four Comfy-Org/RelayVSR release headers (fetched by HTTP range, sparse local copies) detect as `relayvsr-x2`/`relayvsr-x4` (model) and `relayvsr-flash-x2`/`-x4` (decoder); family detection returns none (before: `wan`). `cargo test --lib detect_real_` with `DEAS_FILE`.
+- **Graphs:** H3/LTX/Wan generation, H3 New-segment continuation (plain, De-rope, latent upscale) and the streamed TVE graph pass `tools/validate_video_graphs.py` against the owned ComfyUI checkout (`ALL VALID`, outputs 7/B7/P), and the H3 graphs pass the installed pack's `validate_capture_graph`.
+- **Streamed TVE path (CPU oracle):** `test_sam3_video_window.py --comfy-root <owned Core>` `CoreRelayTests`: a random-weight Flash decoder with the release architecture and a recorded stand-in for the 1-step sampler; 34-frame source (keyframes 0/15/30/33), decode windows of 7, 16 and 34 frames, detail 1 and 0.5 — the streamed frames equal core `RelayVSRConditioning` → `KSampler` → `VSRDecode` within 1e-5, the keyframe sampler sees identical keyframes and settings; with the real `rife_v4.26` interpolation after it, equal to the whole-clip chain within 2e-3. Existing streamed upscale/RIFE tests (real RCAN/RIFE) still pass (54/54).
+- **Not verified:** any real RelayVSR inference (no weights downloaded, no GPU run), visual quality, flicker, segment joins, speed, VRAM/RAM peaks, AMD/ROCm (source only: comfy_kitchen 0.2.42 has a HIP `window_attention` for fp16/bf16), the native app click-through.
+
 ## Release 0.3.88 (published)
 
 - Published: <https://github.com/darksidewalker/DEAS/releases/tag/v0.3.88>, **Latest**, not a draft, not a prerelease, pinned with `--target` to the built source commit `754169531f4d9d30b9a4a19de3cfa74a011a8299`; tag `v0.3.88` resolves to that commit on both remotes (annotated, pushed to gitea with `anonymization gate: clean`). Local unsigned build (`build-linux.sh --release`): `Release DEAS` and `Verify DEAS` are `disabled_manually`, so the tag push fired no workflow. Needs DaSiWa node pack **0.5.68** plus one backend restart (the updated stream-decode adapter): **Backend -> Upgrade**.

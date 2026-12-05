@@ -139,7 +139,10 @@ pub(crate) fn describe(
 pub(crate) fn categories(field: &str) -> &'static [&'static str] {
     match field {
         "checkpoints" => &["checkpoints"],
-        "diffusionModels" | "ggufDiffusionModels" => &["diffusion_models", "unet"],
+        "diffusionModels" | "ggufDiffusionModels" | "relayVsrModels" => {
+            &["diffusion_models", "unet"]
+        }
+        "relayVsrVaes" => &["vae"],
         "loras" => &["loras"],
         "textEncoders" | "dualTextEncoders" | "ggufTextEncoders" | "ggufDualTextEncoders" => {
             &["text_encoders", "clip"]

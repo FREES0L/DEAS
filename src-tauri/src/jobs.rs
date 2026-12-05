@@ -110,6 +110,107 @@ struct LocalModels {
     context: Value,
 }
 
+/// Sparse RelayVSR header file (release shapes) of `scale` under `root/category/file`.
+#[cfg(test)]
+pub(crate) fn relay_vsr_fixture(root: &std::path::Path, category: &str, file: &str, scale: u8) {
+    let dir = root.join(category);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (tensors, meta): (Vec<(&str, Vec<u64>)>, Option<String>) = if category == "vae" {
+        (
+            vec![
+                ("lr_encoder.layers.0.weight", vec![64, 3, 3, 3]),
+                ("condition_encoder.projection.weight", vec![512, 48, 1, 1]),
+                ("residual_projection.weight", vec![768, 1024]),
+            ],
+            Some(format!(r#"{{"upscale_factor": {scale}}}"#)),
+        )
+    } else {
+        let conv = 3 * (4 * u64::from(scale)).pow(2);
+        (
+            vec![
+                ("patch_embedding.weight", vec![3072, 48, 1, 2, 2]),
+                ("positive_conditioning", vec![512, 4096]),
+                ("lq_proj_in.conv1.weight", vec![768, conv, 1, 1]),
+            ],
+            None,
+        )
+    };
+    let mut head = serde_json::Map::new();
+    if let Some(meta) = meta {
+        head.insert("__metadata__".into(), json!({"config": meta}));
+    }
+    let mut end = 0u64;
+    for (key, shape) in tensors {
+        let start = end;
+        end += shape.iter().product::<u64>() * 2;
+        head.insert(
+            key.into(),
+            json!({"dtype":"BF16","shape":shape,"data_offsets":[start,end]}),
+        );
+    }
+    let text = Value::Object(head).to_string();
+    let mut bytes = (text.len() as u64).to_le_bytes().to_vec();
+    bytes.extend(text.as_bytes());
+    let path = dir.join(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    f.set_len(f.metadata().unwrap().len() + end).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn relay_vsr_selection_must_match_the_intent_scale_by_header() {
+    let root = tempfile::tempdir().unwrap();
+    relay_vsr_fixture(root.path(), "diffusion_models", "relay_x2.safetensors", 2);
+    relay_vsr_fixture(root.path(), "diffusion_models", "relay_x4.safetensors", 4);
+    relay_vsr_fixture(root.path(), "vae", "flash_x2.safetensors", 2);
+    relay_vsr_fixture(root.path(), "vae", "flash_x4.safetensors", 4);
+    let models = |model: &str, vae: &str, scale: u8| LocalModels {
+        roots: vec![root.path().into()],
+        selected: vec![
+            ("relayVsrModels".into(), model.into()),
+            ("relayVsrVaes".into(), vae.into()),
+        ],
+        context: json!({"family":"minimax-h3","videoPost":{"relayVsr":{"scale":scale,"model":model,"vae":vae}}}),
+    };
+    models("relay_x2.safetensors", "flash_x2.safetensors", 2)
+        .validate()
+        .unwrap();
+    models("relay_x4.safetensors", "flash_x4.safetensors", 4)
+        .validate()
+        .unwrap();
+    let mixed = models("relay_x2.safetensors", "flash_x4.safetensors", 2)
+        .validate()
+        .unwrap_err();
+    assert!(
+        mixed.contains("MODEL_COMPONENT_MISMATCH") && mixed.contains("x4"),
+        "{mixed}"
+    );
+    let wrong_scale = models("relay_x4.safetensors", "flash_x4.safetensors", 2)
+        .validate()
+        .unwrap_err();
+    assert!(
+        wrong_scale.contains("MODEL_COMPONENT_MISMATCH"),
+        "{wrong_scale}"
+    );
+    // A decoder picked as the model (or any non-RelayVSR file) fails the header check.
+    std::fs::copy(
+        root.path().join("vae/flash_x2.safetensors"),
+        root.path()
+            .join("diffusion_models/flash_as_model.safetensors"),
+    )
+    .unwrap();
+    let not_relay = models("flash_as_model.safetensors", "flash_x2.safetensors", 2)
+        .validate()
+        .unwrap_err();
+    assert!(not_relay.contains("not a RelayVSR model"), "{not_relay}");
+    // Files the backend serves from elsewhere stay backend authority.
+    models("elsewhere.safetensors", "flash_x2.safetensors", 2)
+        .validate()
+        .unwrap();
+}
+
 #[cfg(test)]
 #[test]
 fn model_check_job_revalidates_image_family_from_immutable_context() {
@@ -259,6 +360,39 @@ impl LocalModels {
                     slot,
                     component_override,
                 )?;
+            }
+            self.validate_relay_vsr()?;
+        }
+        Ok(())
+    }
+
+    /// The selected RelayVSR model and Flash decoder must both be RelayVSR files of the intent's
+    /// scale: the x2/x4 decoders share every tensor shape and only fail after the keyframe pass.
+    fn validate_relay_vsr(&self) -> Result<(), String> {
+        let relay = &self.context["videoPost"]["relayVsr"];
+        let Some(scale) = relay["scale"].as_u64() else {
+            return Ok(());
+        };
+        for (field, key) in [("relayVsrModels", "model"), ("relayVsrVaes", "vae")] {
+            let Some(name) = relay[key].as_str() else {
+                continue;
+            };
+            match crate::downloads::models::relay_vsr_selected_scale(&self.roots, field, name) {
+                Some(Some(found)) if u64::from(found) == scale => {}
+                Some(Some(found)) => {
+                    return Err(format!("MODEL_COMPONENT_MISMATCH: {name}: RelayVSR x{found} file, the run uses x{scale}; pick the x{scale} model and Flash decoder"));
+                }
+                Some(None) => {
+                    return Err(format!(
+                        "MODEL_COMPONENT_MISMATCH: {name}: not a RelayVSR {} (header check)",
+                        if key == "model" {
+                            "model"
+                        } else {
+                            "Flash decoder"
+                        }
+                    ));
+                }
+                None => {}
             }
         }
         Ok(())
@@ -2016,6 +2150,16 @@ impl Jobs {
             {
                 return Err("Seamless loop requires DaSiWa_SeamlessLoop with audio, frame_rate and audio_loop inputs (DaSiWa node pack 0.5.41 or newer). Update ComfyUI and the node packs via Backend, or turn Seamless loop off".into());
             }
+            if video && intent["videoPost"].get("relayVsr").is_some() {
+                let listed = |n: &str| allow["nodes"].as_array().is_some_and(|l| l.contains(&json!(n)));
+                if !listed("RelayVSRConditioning") || !listed("VSRDecode") {
+                    return Err("RelayVSR needs the core RelayVSRConditioning and VSRDecode nodes. Use Backend → Upgrade → ComfyUI, or turn RelayVSR off".into());
+                }
+                let streamed = graph["7"]["class_type"] == crate::jobs_video_post::STREAM_SAVER;
+                if streamed && allow["relayVsrStream"] != true {
+                    return Err("The streamed TVE RelayVSR path needs the updated DEAS stream saver (relay_model input). Restart the backend once to install it".into());
+                }
+            }
             let music = crate::jobs_music::is_music(&intent);
             let sam3_video = crate::jobs_sam3_video::is_video_mask(&intent);
             let sam3 = crate::jobs_sam3::is_sam3(&intent) || sam3_video;
@@ -2209,7 +2353,13 @@ impl Jobs {
                 if !crate::model_check::categories(field).is_empty() {
                     local_models.selected.extend(required.iter().map(|name| (field.to_owned(), (*name).to_owned())));
                 }
-                let available = allow[field]
+                // RelayVSR files are listed by the core loaders; their own fields only select the header checks.
+                let list = match field {
+                    "relayVsrModels" => "diffusionModels",
+                    "relayVsrVaes" => "vaes",
+                    other => other,
+                };
+                let available = allow[list]
                     .as_array()
                     .ok_or("Malformed native prerequisites")?;
                 if let Some(missing) = required

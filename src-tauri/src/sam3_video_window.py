@@ -1104,7 +1104,89 @@ def enhance_windows(path, length, interrupt):
             yield store.tensor()
 
 
-def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, multiplier=1):
+RELAY_WINDOW_FRAMES = 16  # one Flash window: keyframe interval (15) + the shared end keyframe
+
+
+def relay_memory(width, height, scale, frames, length):
+    """Bytes the streamed RelayVSR path holds: the float keyframes (every 15th frame), one decode
+    window, one Flash window (low-quality frames + output) and the encoder's staging frames."""
+    source, out = width * height * 3 * 4, width * scale * height * scale * 3 * 4
+    keyframes = frames // 15 + 2
+    return keyframes * source + source * 3 * length + RELAY_WINDOW_FRAMES * (source + out) + out * 40
+
+
+def relay_keyframe_batch(path, length, interrupt):
+    """(decoded frame count, float keyframes) from one Core decode pass; the keyframes are exactly
+    `images[relay_keyframes(count)]` of the whole-clip decode (every 15th frame plus the last)."""
+    import torch
+    from comfy.ldm.wan.model_vsr import RELAY_KEYFRAME_INTERVAL
+    picked, count, last = [], 0, None
+    for images in enhance_windows(path, length, interrupt):
+        for k in range(images.shape[0]):
+            if (count + k) % RELAY_KEYFRAME_INTERVAL == 0:
+                picked.append(images[k:k + 1].clone())
+        count += images.shape[0]
+        last = images[-1:].clone()
+        del images
+    if count == 0:
+        raise ValueError(f"{ENHANCE_TAG}: the source has no decodable video frames")
+    if (count - 1) % RELAY_KEYFRAME_INTERVAL != 0:
+        picked.append(last)
+    return count, torch.cat(picked)
+
+
+def relay_keyframe_latent(model, keyframes, seed=0):
+    """Core RelayVSRConditioning + KSampler (1 step, cfg 1, euler/simple) on the keyframes alone.
+
+    RelayVSRConditioning picks `images[relay_keyframes(n)]` itself; given only the keyframes it
+    would pick again, so its two lines are mirrored here (the CPU oracle pins them to the node)."""
+    import torch
+    import nodes
+    import comfy.model_management as mm
+    from comfy.ldm.wan.model_vsr import relay_latent_size
+    diffusion = model.model.diffusion_model
+    positive = [[diffusion.positive_conditioning.unsqueeze(0).clone(), {"lq_images": keyframes}]]
+    size = relay_latent_size(keyframes.shape[1], keyframes.shape[2], diffusion.latent_stride)
+    latent = torch.zeros([1, model.model.latent_format.latent_channels, keyframes.shape[0], *size],
+                         device=mm.intermediate_device())
+    return nodes.common_ksampler(model, seed, 1, 1.0, "euler", "simple", positive, positive,
+                                 {"samples": latent}, denoise=1.0)[0]["samples"]
+
+
+def relay_windows(vae, latent, path, count, length, detail, interrupt):
+    """VSR Decode window by window: the Flash decoder restarts its history at every keyframe and
+    reads only the two keyframe latents around a window, so decoding [k_i, k_i+1] alone with
+    latent[:, :, i:i+2] gives exactly the whole-clip frames (the shared keyframe is emitted once)."""
+    import torch
+    from comfy.ldm.wan.model_vsr import relay_keyframes
+    keys = relay_keyframes(count)
+
+    def decode(lq, latents):
+        out = vae.decode(latents, vae_options={"lq_images": lq, "detail": detail})
+        return out.reshape(-1, *out.shape[-3:])
+
+    buffer, window, index = [], 0, 0
+    with contextlib.closing(enhance_windows(path, length, interrupt)) as windows:
+        for images in windows:
+            for frame in images:
+                if index >= count:
+                    raise ValueError(f"{ENHANCE_TAG}: the source decoded more frames on its second pass ({count} first)")
+                buffer.append(frame.clone())
+                if len(keys) == 1:
+                    yield decode(torch.stack(buffer), latent)
+                    buffer = []
+                elif index == keys[window + 1]:
+                    out = decode(torch.stack(buffer), latent[:, :, window:window + 2])
+                    yield out if window == 0 else out[1:]
+                    buffer, window = [buffer[-1]], window + 1
+                index += 1
+            del images
+    if index != count:
+        raise ValueError(f"{ENHANCE_TAG}: the source decoded {index} frames on its second pass, {count} on its first")
+
+
+def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, multiplier=1,
+                        relay_model=None, relay_vae=None, relay_detail=1.0):
     """Model upscale and/or RIFE interpolation of a whole managed input video, window by window.
 
     Each window is decoded, upscaled in small GPU batches and interpolated, then encoded; only one
@@ -1114,8 +1196,15 @@ def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, mul
     import comfy.model_management as mm
     import comfy.utils
     import torch
-    if upscale_model is None and (interp_model is None or multiplier < 2):
-        raise ValueError(f"{ENHANCE_TAG}: choose an upscale model or frame interpolation")
+    relay = relay_model is not None or relay_vae is not None
+    if relay and (relay_model is None or relay_vae is None):
+        raise ValueError(f"{ENHANCE_TAG}: RelayVSR needs both its model and its Flash decoder")
+    if relay and upscale_model is not None:
+        raise ValueError(f"{ENHANCE_TAG}: RelayVSR replaces the upscale model; choose one")
+    if not 0 <= relay_detail <= 1:
+        raise ValueError(f"{ENHANCE_TAG}: RelayVSR detail must be 0..1")
+    if upscale_model is None and not relay and (interp_model is None or multiplier < 2):
+        raise ValueError(f"{ENHANCE_TAG}: choose an upscale model, RelayVSR or frame interpolation")
     if not 1 <= multiplier <= 16 or int(multiplier) != multiplier:
         raise ValueError(f"{ENHANCE_TAG}: multiplier must be 1..16")
     multiplier = int(multiplier) if interp_model is not None else 1
@@ -1125,12 +1214,34 @@ def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, mul
     path = source_file(video)
     # One sequential Core decode: any frame rate (NTSC, variable) and no per-window seeking.
     width, height, fps, total = enhance_source(path, interrupt)
-    scale = float(upscale_model.scale) if upscale_model is not None else 1.0
+    if relay:
+        flash = getattr(relay_vae, "first_stage_model", None)
+        diffusion = getattr(getattr(relay_model, "model", None), "diffusion_model", None)
+        if type(flash).__name__ != "RelayFlash" or not hasattr(diffusion, "lq_proj_in"):
+            raise ValueError(f"{ENHANCE_TAG}: relay_model/relay_vae must be a RelayVSR model and its Flash decoder")
+        scale = int(flash.upscale_factor)
+        if diffusion.latent_stride != 16 // scale:
+            raise ValueError(f"{ENHANCE_TAG}: the RelayVSR model is x{16 // diffusion.latent_stride}, the Flash decoder x{scale}; use the same factor")
+    else:
+        scale = float(upscale_model.scale) if upscale_model is not None else 1.0
     out_w, out_h = enhance_output_size(width, height, scale)
-    length = enhance_window_frames(width, height, scale, multiplier, available_memory())
+    available = available_memory()
+    length = enhance_window_frames(width, height, scale, multiplier, available)
     if length < 1:
         raise MemoryError(f"{ENHANCE_TAG}: not enough free RAM for one {out_w}x{out_h} frame window; "
                           "close other programs or choose a smaller upscale")
+    relay_latent = None
+    if relay:
+        budget = available * BUDGET_SHARE * STREAM_BUDGET_SHARE
+        need = relay_memory(width, height, scale, total, length)
+        if need > budget:
+            raise MemoryError(f"{ENHANCE_TAG}: RelayVSR needs about {need / 2**30:.1f} GiB free RAM for "
+                              f"{total} frames at {width}x{height} (keyframes + one window); free memory or trim the clip")
+        # Pass 1: the exact decoded count and the keyframes; the one-step keyframe model runs once.
+        total, keyframes = relay_keyframe_batch(path, length, interrupt)
+        relay_latent = relay_keyframe_latent(relay_model, keyframes)
+        _log.info("%s RelayVSR x%d keyframes=%d frames=%d", ENHANCE_TAG, scale, keyframes.shape[0], total)
+        del keyframes
     frames_out = enhance_total_frames(total, multiplier)
     _log.info("%s frames=%d->%d window_frames=%d %dx%d->%dx%d x%d", ENHANCE_TAG, total, frames_out,
               length, width, height, out_w, out_h, multiplier)
@@ -1160,20 +1271,27 @@ def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, mul
             position += 1
 
         read = 0
-        with contextlib.closing(enhance_windows(path, length, check_export)) as windows:
+        source = (relay_windows(relay_vae, relay_latent, path, total, length, relay_detail, check_export)
+                  if relay else enhance_windows(path, length, check_export))
+        with contextlib.closing(source) as windows:
             for index, images in enumerate(windows):
-                if tuple(images.shape[1:]) != (height, width, 3):
-                    raise ValueError(f"{ENHANCE_TAG}: frame size changed to {tuple(images.shape[1:3])}")
-                if read + images.shape[0] > total:
-                    # More frames than the stream announced: the encoder was sized for `total`.
-                    _log.warning("%s source decoded more than its %d announced frames; the rest is dropped", ENHANCE_TAG, total)
-                    images = images[:total - read]
-                    if images.shape[0] == 0:
-                        break
-                a, b = read, read + images.shape[0]
-                read = b
-                if upscale_model is not None:
-                    images = upscale_frames(upscale_model, images, check_export)
+                if relay:
+                    # Already upscaled; the source frame count is exact from the first pass.
+                    a, b = read, read + images.shape[0]
+                    read = b
+                else:
+                    if tuple(images.shape[1:]) != (height, width, 3):
+                        raise ValueError(f"{ENHANCE_TAG}: frame size changed to {tuple(images.shape[1:3])}")
+                    if read + images.shape[0] > total:
+                        # More frames than the stream announced: the encoder was sized for `total`.
+                        _log.warning("%s source decoded more than its %d announced frames; the rest is dropped", ENHANCE_TAG, total)
+                        images = images[:total - read]
+                        if images.shape[0] == 0:
+                            break
+                    a, b = read, read + images.shape[0]
+                    read = b
+                    if upscale_model is not None:
+                        images = upscale_frames(upscale_model, images, check_export)
                 if tuple(images.shape[1:3]) != (out_h, out_w):
                     raise ValueError(f"{ENHANCE_TAG}: upscale returned {tuple(images.shape[1:3])}, expected {(out_h, out_w)}")
                 if multiplier > 1:
@@ -1215,8 +1333,8 @@ def stream_enhance_save(video, saver, upscale_model=None, interp_model=None, mul
 
 
 class VideoEnhanceStreamSave:
-    """TVE model upscale / RIFE interpolation of any length: the source is read, processed and
-    encoded in memory-bounded windows instead of as one IMAGE batch."""
+    """TVE model upscale or RelayVSR / RIFE interpolation of any length: the source is read,
+    processed and encoded in memory-bounded windows instead of as one IMAGE batch."""
     @classmethod
     def INPUT_TYPES(cls):
         schema = _saver_schema()
@@ -1224,7 +1342,10 @@ class VideoEnhanceStreamSave:
         schema["optional"] = {**schema["optional"],
                               "upscale_model": ("UPSCALE_MODEL",),
                               "interp_model": ("INTERP_MODEL",),
-                              "multiplier": ("INT", {"default": 1, "min": 1, "max": 16})}
+                              "multiplier": ("INT", {"default": 1, "min": 1, "max": 16}),
+                              "relay_model": ("MODEL",),
+                              "relay_vae": ("VAE",),
+                              "relay_detail": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.01})}
         return schema
     RETURN_TYPES = ("IMAGE", "STRING")
     RETURN_NAMES = ("frames", "filename")
@@ -1236,11 +1357,13 @@ class VideoEnhanceStreamSave:
     def IS_CHANGED(cls, **kwargs):
         return float("nan")
 
-    def save(self, video, upscale_model=None, interp_model=None, multiplier=1, **saver):
+    def save(self, video, upscale_model=None, interp_model=None, multiplier=1, relay_model=None,
+             relay_vae=None, relay_detail=1.0, **saver):
         unknown = set(saver) - set(SAVER_KEYS)
         if unknown:
             raise ValueError(f"{ENHANCE_TAG}: unknown inputs {sorted(unknown)}")
-        return stream_enhance_save(video, saver, upscale_model, interp_model, multiplier)
+        return stream_enhance_save(video, saver, upscale_model, interp_model, multiplier,
+                                   relay_model, relay_vae, relay_detail)
 
 
 NODE_CLASS_MAPPINGS = {"DEAS_SAM3VideoWindow": SAM3VideoWindow, "DEAS_SAM3ShotMask": SAM3ShotMask,
