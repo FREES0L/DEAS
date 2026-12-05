@@ -71,6 +71,14 @@ strip = true
 lto = true
 codegen-units = 1
 
+# Local builds (build-linux.sh without --release): thin LTO + parallel codegen. Measured 2026-12-05
+# on a 16-thread host, rebuilding only this crate: 55 s vs 226 s for `release`, binary 49.5 vs 42.6 MB.
+# Published assets keep the fully optimised `release` profile.
+[profile.local]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+
 # Model hashing is measured against the installed library, where a debug build runs SHA-256 roughly 30x
 # slower than release (75 vs 2,254 MiB/s here) and turns a throughput bug into a build artefact. Only the
 # hashing crates get optimized; nothing else in a dev build changes, and release is already optimized.

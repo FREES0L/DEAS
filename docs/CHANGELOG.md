@@ -3,6 +3,7 @@
 ## 0.3.88
 
 - **Fixed: a Continuity step could finish without its clip being attached (issue #84, related to #80).** DEAS checks a job by reading ComfyUI's history and then its queue. A generation that finished between those two reads was in neither, so the job was briefly marked *unknown*. The planner treated *unknown* as a failure: it dropped the step and stopped **Run all**, so the generated video never became the step's checkpoint. Meanwhile the panel stayed locked and showed **Running…** until the job settled. The status check now reads once more before saying *unknown* (and logs `finished between the history and queue reads` when this rescues a job), and the Continuity planner and the Movie Maker chain wait for an *unknown* job to settle instead of giving up. **Stop** still clears a stuck job.
+- Internal: a plain `./build-linux.sh` uses a new `local` Cargo profile (thin LTO, parallel codegen): rebuilding the app took 55 s instead of 226 s; `--bundle`/`--release` keep the fully optimised `release` profile for published assets.
 
 ## 0.3.87
 

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Linux build: frontend + release binary (+ optional bundles). Output: artifacts/deas-linux-amd64
+# Linux build: frontend + binary (+ optional bundles). Output: artifacts/deas-linux-amd64
+# A plain run uses the fast `local` Cargo profile (thin LTO, parallel codegen; ~4x faster rebuilds, slightly larger binary);
+# --bundle/--release (or DEAS_CARGO_PROFILE=release) use the fully optimised `release` profile that published assets ship with.
 # --release additionally stages a versioned release folder, cross-building Windows with cargo xwin when installed: artifacts/releases/v<version>/
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -19,9 +21,12 @@ CARGO_TARGET_DIR="$(node -e 'console.log(require("path").resolve(process.env.CAR
 export CARGO_TARGET_DIR
 [ -d node_modules ] || npm ci
 npm run build
-cargo build --manifest-path src-tauri/Cargo.toml --locked --release
+PROFILE="${DEAS_CARGO_PROFILE:-local}"
+case "${1:-}" in --bundle|--release) PROFILE=release ;; esac
+case "$PROFILE" in local|release) ;; *) echo "DEAS_CARGO_PROFILE must be local or release" >&2; exit 1 ;; esac
+cargo build --manifest-path src-tauri/Cargo.toml --locked --profile "$PROFILE"
 mkdir -p artifacts
-cp "$CARGO_TARGET_DIR/release/deas" artifacts/.deas-linux-amd64.new
+cp "$CARGO_TARGET_DIR/$PROFILE/deas" artifacts/.deas-linux-amd64.new
 mv -f artifacts/.deas-linux-amd64.new artifacts/deas-linux-amd64   # atomic swap; a running app keeps its old inode
 if { [ "${1:-}" = "--bundle" ] || [ "${1:-}" = "--release" ]; } && command -v patchelf >/dev/null 2>&1; then
   # shortcut: bundles need patchelf (deb/AppImage); skipped when absent.
