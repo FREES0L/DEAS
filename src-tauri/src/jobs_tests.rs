@@ -1239,7 +1239,9 @@ async fn status_rereads_when_the_prompt_finishes_between_history_and_queue_reads
     })
     .await;
     let jobs = Jobs::default();
-    jobs.workbench_run(base, intent(), true, 0, None).await.unwrap();
+    jobs.workbench_run(base, intent(), true, 0, None)
+        .await
+        .unwrap();
     let refreshed = jobs.workbench_poll().await.unwrap();
     assert_eq!(refreshed["jobs"][0]["state"], "succeeded");
     assert_eq!(refreshed["jobs"][0]["outputs"][0]["filename"], "out.png");

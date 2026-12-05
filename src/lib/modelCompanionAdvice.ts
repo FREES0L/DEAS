@@ -3,7 +3,8 @@ import type {LocalModel} from './models';
 import type {CatalogEntry} from './downloads';
 import {componentFiles,componentFilesNamed,componentSlots,type ComponentSlot} from './modelComponents';
 
-export interface ModelCompanionSuggestion {slot:ComponentSlot|'textEncoders2';target:string;patterns:readonly string[];entries:CatalogEntry[]}
+/** `download`: the family's recommended catalog entry and files for this slot (family data `componentDownloads`), recommended file first. */
+export interface ModelCompanionSuggestion {slot:ComponentSlot|'textEncoders2';target:string;patterns:readonly string[];entries:CatalogEntry[];download?:{entry:string;files:readonly string[]}}
 /** Recommendations only. Pass bundled/trusted entries, never provider search results or imported catalogs. */
 export function modelCompanionAdvice(model:LocalModel,models:readonly LocalModel[],trustedEntries:readonly CatalogEntry[]=[]):ModelCompanionSuggestion[] {
  const family=families.find(f=>f.id===model.family);
@@ -19,6 +20,7 @@ export function modelCompanionAdvice(model:LocalModel,models:readonly LocalModel
    if(entry.target!==target||entry.kind!=='file'||entry.scope!=='index'||!entry.locator.startsWith('direct:https://'))return false;
    try {const name=decodeURIComponent(new URL(entry.locator.slice(7)).pathname.split('/').pop()??'');return matching([{category:target,name,path:'',size:0,info:null}]).length>0;}catch{return false;}
   });
-  return [{slot,target,patterns,entries}];
+  const download=slot==='textEncoders2'?undefined:(family as {componentDownloads?:Partial<Record<ComponentSlot,{entry:string;files:string[]}>>}).componentDownloads?.[slot];
+  return [{slot,target,patterns,entries,...(download?{download}:{})}];
  });
 }

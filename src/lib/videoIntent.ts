@@ -90,7 +90,7 @@ export interface H3LatentUpscale { model:string; scale:number; steps:number; den
 export type H3RegenerateTarget='1080P'|'2K'|'4K'|'Original';
 export const h3RegenerateTargets:readonly H3RegenerateTarget[]=['1080P','2K','4K','Original'];
 /** Hi-Res preset with independent LoRA strength and optional shared refinement/2D-tier controls; absent tuning retains the full preset. */
-export interface H3RegenerateUpscale { model:string; regenerate:{lora:string;target:H3RegenerateTarget;strength?:number;denoise?:number;sharpness?:number;spatialTiling?:boolean;/** false = one temporal window (default on: windows of up to 30 latent tokens, each running every refine step) */temporalChunking?:false;model?:string}; scale?:never; steps?:never; denoise?:never; advanced?:never }
+export interface H3RegenerateUpscale { model:string; regenerate:{lora:string;target:H3RegenerateTarget;strength?:number;denoise?:number;/** Node pack 0.5.68 `refine_start`: two steps from this noise level, 0 < start < 0.909375; replaces `denoise`. */start?:number;sharpness?:number;spatialTiling?:boolean;/** false = one temporal window (default on: windows of up to 30 latent tokens, each running every refine step) */temporalChunking?:false;model?:string}; scale?:never; steps?:never; denoise?:never; advanced?:never }
 export interface LtxLatentUpscale { model:string; scale:2; regenerate?:never }
 /** Matches Python round, not JavaScript's half-up rounding. */
 const roundHalfEven=(x:number)=>{const lo=Math.floor(x);return x-lo===0.5?(lo%2===0?lo:lo+1):Math.round(x);};
@@ -109,6 +109,14 @@ export function regenerateSize(width:number,height:number,target:H3RegenerateTar
 }
 /** Mirror of native SplitSigmasDenoise on the 3-step Hi-Res preset: refine steps that actually run (0 = upscale only, no regeneration). */
 export const regenerateSteps=(denoise:number)=>roundHalfEven(3*denoise);
+/** First sigma of the published Hi-Res schedule: a start at or above it runs the full published 3-step recipe. */
+export const REGENERATE_FULL_START=0.909375;
+/** Default Hi-Res start noise: 0.1 under the measured sweet spot 0.70 (two steps on the reference shape, A/B 2026-12-05). */
+export const REGENERATE_DEFAULT_START=0.6;
+/** Refine steps of a Regenerate block: two from `start`, otherwise the published schedule's tail. */
+export const regenerateBlockSteps=(r:{start?:number;denoise?:number})=>r.start!==undefined?2:regenerateSteps(r.denoise??1);
+/** The start-noise view of a legacy `denoise`: the first sigma of the published tail it selects (0 = upscale only). */
+export const regenerateStartOf=(r:{start?:number;denoise?:number})=>r.start??[0,0.6666666666666666,0.8571428571428571,REGENERATE_FULL_START][regenerateSteps(r.denoise??1)];
 /** Final canvas of a latent upscale block of either kind. */
 export const latentOutputSize=(family:VideoFamily,size:{width:number;height:number},u:H3LatentUpscale|H3RegenerateUpscale|LtxLatentUpscale)=>
  u.regenerate?regenerateSize(size.width,size.height,u.regenerate.target):latentUpscaleSize(family,size,u.scale??1);

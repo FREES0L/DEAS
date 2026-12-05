@@ -295,6 +295,9 @@ pub(crate) fn latent_upscale_size(i: &Value) -> (u64, u64) {
     (dimension("width"), dimension("height"))
 }
 
+/// First sigma of the published Open-H3-Regenerate-2K schedule: `refine_start` at or above it is the full recipe.
+pub(crate) const REGENERATE_FULL_START: f64 = 0.909375;
+
 /// H3 Hi-Res Regenerate targets: the reference's landscape grids (1080P/4K on whole latent patches).
 pub(crate) const REGENERATE_TARGETS: [&str; 4] = ["1080P", "2K", "4K", "Original"];
 
@@ -334,6 +337,7 @@ fn valid_regenerate(r: &Value) -> bool {
             "strength",
             "denoise",
             "sharpness",
+            "start",
         ],
     ) && r["lora"]
         .as_str()
@@ -341,6 +345,11 @@ fn valid_regenerate(r: &Value) -> bool {
         && pick(r, "target", &REGENERATE_TARGETS)
         && r.get("strength").is_none_or(|s| finite(s, 0.0, 2.0))
         && r.get("denoise").is_none_or(|d| finite(d, 0.0, 1.0))
+        // Node pack 0.5.68 `refine_start`: two steps from this noise level; strictly inside the
+        // published schedule's range (0 = legacy `denoise`, 0.909375 = the full published schedule).
+        && r.get("start")
+            .is_none_or(|s| s.as_f64().is_some_and(|s| s > 0.0 && s < REGENERATE_FULL_START))
+        && !(r.get("start").is_some() && r.get("denoise").is_some())
         && r.get("sharpness")
             .is_none_or(|s| s.as_i64().is_some_and(|s| (1..=6).contains(&s)))
         && r.get("model").is_none_or(|m| {
@@ -388,6 +397,9 @@ fn h3_regenerate_node(g: &mut Value, i: &Value, conditioning: Value, latent: Val
     if let Some(d) = r.get("denoise") {
         node["inputs"]["denoise"] = d.clone();
     }
+    // Always sent: 0 keeps the published schedule (`denoise` selects its tail), so intents without a start render
+    // exactly as before on node pack 0.5.68, whose own default is 0.6. Older packs drop the undeclared input.
+    node["inputs"]["refine_start"] = r.get("start").cloned().unwrap_or(json!(0.0));
     if let Some(s) = r.get("sharpness") {
         node["inputs"]["upscale_sharpness"] = s.clone();
     }

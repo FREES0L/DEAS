@@ -139,7 +139,17 @@ fn strict_catalog_and_extension() {
             .as_array()
             .unwrap()
             .len(),
-        15 + 39
+        16 + 39
+    );
+    // The H3 companion VAE download opens this repository entry filtered to its VAE files.
+    let h3 = c
+        .entries
+        .iter()
+        .find(|e| e.id == "comfy-org-minimax-h3")
+        .unwrap();
+    assert_eq!(
+        (h3.provider_id.as_str(), h3.locator.as_str()),
+        ("huggingface", "models:Comfy-Org/MiniMax-H3")
     );
     let dials = c
         .entries

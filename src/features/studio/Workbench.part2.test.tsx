@@ -1,4 +1,4 @@
-import { adopt, askCancel, askConfirm, askDialog, choosePipe, clickMedia, collection, dock, dropTile, evidence, heldJob, ltxModels, sharedNativeDropFailure as nativeDropFailure, sharedNativeDrops as nativeDrops, pipe, projectFixture, promptDrop, recentHistoryRecord, referenceModels, referenceNodes, refsEvidence, reorderReferences, sessionModel, sessionModels, sessionSettings, settingsDrop, videoEvidence } from './Workbench.testHarness';
+import { adopt, h3VideoFiles, askCancel, askConfirm, askDialog, choosePipe, clickMedia, collection, dock, dropTile, evidence, heldJob, ltxModels, sharedNativeDropFailure as nativeDropFailure, sharedNativeDrops as nativeDrops, pipe, projectFixture, promptDrop, recentHistoryRecord, referenceModels, referenceNodes, refsEvidence, reorderReferences, sessionModel, sessionModels, sessionSettings, settingsDrop, videoEvidence } from './Workbench.testHarness';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -2396,4 +2396,31 @@ test('an Upscale-alone output restores the generation from its source upload, it
   'studio.run.textEncoder':'qwen3vl_4b_bf16.safetensors','studio.run.vae':'QwenImage/qwen_image_vae.safetensors','studio.run.upscale':2,'studio.run.upscaleModel':'2x-up.safetensors','studio.run.post':false});
  expect(saved['studio.run.loras']).toEqual([{name:'Krea2/style.safetensors',strength:0.25,enabled:true}]);
  expect(screen.queryByText(/Not carried over:/)).toBeNull();expect(runWorkbenchJob).not.toHaveBeenCalled();
+});
+
+test('an H3 model without a VAE suggests the Comfy-Org VAE files, filtered to the H3 VAEs',async()=>{
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue(videoEvidence);
+ vi.mocked(scanModels).mockResolvedValue(h3VideoFiles().filter(m=>m.name!=='minimax_h3_video_vae_fp16.safetensors'));
+ const hf={id:'huggingface',label:'Hugging Face',kind:'huggingface',origin:'https://huggingface.co',scopes:['user','repo'],anonymousNotice:''};
+ const entry={id:'comfy-org-minimax-h3',label:'MiniMax H3 VAEs and encoders (Comfy-Org)',providerId:'huggingface',scope:'repo',locator:'models:Comfy-Org/MiniMax-H3',kind:'repo',target:'vae',base:'MiniMax H3',media:'video'};
+ const file=(path:string)=>({id:path,label:path.split('/').pop(),kind:'file',locator:path,downloadable:true,category:'vae'});
+ const previous=vi.mocked(invoke).getMockImplementation();
+ vi.mocked(invoke).mockImplementation(async(c,args)=>{
+  if(c==='native_download_catalog')return {version:1,providers:[hf],entries:[entry]};
+  if(c==='native_auth_status')return [];
+  if(c==='native_files_present')return [false,false,false];
+  if(c==='native_download_browse')return {resources:['vae/minimax_h3_sol_vae_int8_convrot.safetensors','vae/minimax_h3_video_vae_fp16.safetensors','diffusion_models/minimax_h3_t2va_bf16.safetensors'].map(file),warnings:[],nextCursor:null};
+  return previous?.(c,args);
+ });
+ render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
+ const companion=await waitFor(()=>{const el=document.querySelector('[data-model-companion="vaes"]');expect(el).not.toBeNull();return el!;});
+ expect(companion.textContent).toContain('h3_sol_vae_int8');
+ fireEvent.click(within(companion as HTMLElement).getByRole('button'));
+ const dialog=document.querySelector('[data-companion-download]') as HTMLElement;
+ await waitFor(()=>expect(vi.mocked(invoke).mock.calls.some(([c,a])=>c==='native_download_browse'&&JSON.stringify(a).includes('Comfy-Org/MiniMax-H3'))).toBe(true));
+ await waitFor(()=>expect(dialog.textContent).toContain('minimax_h3_sol_vae_int8_convrot.safetensors'));
+ expect(dialog.textContent).toContain('minimax_h3_video_vae_fp16.safetensors');
+ expect(dialog.textContent).not.toContain('minimax_h3_t2va_bf16');
+ expect(runWorkbenchJob).not.toHaveBeenCalled();
 });

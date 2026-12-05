@@ -1,5 +1,12 @@
 # News
 
+## 0.3.88
+
+- **MiniMax H3 now picks the Sol INT8 VAE first** (`minimax_h3_sol_vae_int8_convrot`): about 10 s faster per draft and 30–40 s faster on a 2K decode at 2.0 GB instead of 5.2 GB, with bit-identical audio and no tiling to blend. It draws fine hair and fabric a little softer at draft size — choose the video VAE under **Model files** if that matters to you. A VAE you picked is never switched, and with no H3 VAE installed the advice now opens the Comfy-Org MiniMax-H3 files in **Library**.
+- **H3 Hi-Res Regenerate: strength is now the start noise (default 0.6).** Refinement runs two Euler steps from that noise level, so the draft keeps its composition instead of being re-drawn — at the old full setting a bright lightning flash got an invented ghostly figure. **0** = upscale only, the maximum (0.91) = the full published recipe. Needs DaSiWa node pack **0.5.68**: **Backend → Upgrade**, then restart the backend.
+- **Stream decode (lower RAM) works with the Sol VAE now.** It was refused with *Streaming requires the stock causal MiniMaxH3VideoVAE* although Sol decoded the same latent seamlessly; streamed Sol output was pixel-identical to the normal decode. Restart the backend once to load the updated adapter.
+- **Fixed: a Continuity step could finish without its clip being attached.** A generation that finished in the moment between the two backend reads was briefly *unknown*, and the planner treated *unknown* as a failure — **Run all** stopped and the finished video never became the step's checkpoint. The job is re-checked once more and the chain waits for it to settle. (#84)
+
 ## 0.3.87
 
 - **The LTX Storyboard and MiniMax H3 Continuity no longer share their plan:** scenes you plan for LTX stay in the Storyboard and no longer appear in the H3 Continuity panel.

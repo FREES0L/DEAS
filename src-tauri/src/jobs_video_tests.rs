@@ -3621,6 +3621,45 @@ fn h3_regenerate_forwards_shared_tuning_only_when_present() {
 }
 
 #[test]
+fn h3_regenerate_start_reaches_refine_start_and_its_absence_keeps_the_published_schedule() {
+    // Node pack 0.5.68 defaults refine_start to 0.6: without a start the compiler pins 0 (published schedule,
+    // `denoise` selects its tail), so pre-0.3.88 intents and history restores render exactly as before.
+    let mut i = regenerate_intent();
+    let legacy = compile(&i).unwrap();
+    assert_eq!(legacy["U"]["inputs"]["refine_start"], json!(0.0));
+    for start in [json!(0.6), json!(0.7), json!(0.01), json!(0.909)] {
+        i["latentUpscale"]["regenerate"]["start"] = start.clone();
+        let mut expected = legacy.clone();
+        expected["U"]["inputs"]["refine_start"] = start.clone();
+        assert_eq!(compile(&i).unwrap(), expected, "{start}");
+    }
+    for bad in [
+        json!(0),
+        json!(0.0),
+        json!(0.909375),
+        json!(1.0),
+        json!(-0.1),
+        json!("0.6"),
+        Value::Null,
+        json!(true),
+    ] {
+        let mut b = regenerate_intent();
+        b["latentUpscale"]["regenerate"]["start"] = bad.clone();
+        assert!(
+            compile(&b).unwrap_err().contains("Invalid latentUpscale"),
+            "{bad}"
+        );
+    }
+    // A start replaces the legacy step selection; carrying both is ambiguous.
+    let mut both = regenerate_intent();
+    both["latentUpscale"]["regenerate"]["start"] = json!(0.6);
+    both["latentUpscale"]["regenerate"]["denoise"] = json!(0.33);
+    assert!(compile(&both)
+        .unwrap_err()
+        .contains("Invalid latentUpscale"));
+}
+
+#[test]
 fn h3_regenerate_original_preserves_canvas_without_learned_upscaler() {
     let mut i = regenerate_intent();
     i["height"] = json!(992);

@@ -1144,7 +1144,7 @@ test('latent models added after the first capability read are found when Post-Pr
 test('H3 Hi-Res Regenerate card blocks Run on missing node/LoRA, builds the pinned intent and excludes Latent upscale',async()=>{
  vi.mocked(scanModels).mockResolvedValue(h3VideoFiles());
  const d3='minimax_h3_latent_upscaler_3d_conv_v1_bf16.safetensors',d2='minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors',lora='H3/open_h3_regenerate_2k_h3.safetensors';
- const allow=(extraNodes:string[],loras:string[])=>({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3TiledUpscale',...extraNodes],h3LatentUpscaleModels:[d2,d3],h3RegenerateTuning:true,loras}});
+ const allow=(extraNodes:string[],loras:string[])=>({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3TiledUpscale',...extraNodes],h3LatentUpscaleModels:[d2,d3],h3RegenerateTuning:true,h3RegenerateStart:true,loras}});
  vi.mocked(checkRecipePrerequisites).mockResolvedValue(allow([],['style.safetensors']));
  const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
@@ -1166,17 +1166,18 @@ test('H3 Hi-Res Regenerate card blocks Run on missing node/LoRA, builds the pinn
  expect(document.querySelector('[data-latent-regenerate-on]')).not.toBeNull();
  fireEvent.change(document.querySelector('[data-regenerate-target]')!,{target:{value:'4K'}});
  expect(document.querySelector('[data-regenerate-tiling]')).toHaveProperty('checked',false);
- expect(document.querySelector('[data-regenerate-steps]')?.getAttribute('data-regenerate-steps')).toBe('3');
+ // Default start noise 0.6: two refine steps that keep the draft's composition.
+ expect(document.querySelector('[data-regenerate-steps]')?.getAttribute('data-regenerate-steps')).toBe('2');
  view.rerender(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
  const plan=JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!);
- expect(plan.latentUpscale).toEqual({model:d3,regenerate:{lora,target:'4K',spatialTiling:false}});
+ expect(plan.latentUpscale).toEqual({model:d3,regenerate:{lora,target:'4K',start:0.6,spatialTiling:false}});
  const size=regenerateSize(plan.width,plan.height,'4K');
  expect(document.querySelector('[data-plan-stage="latentUpscale"]')?.textContent).toContain(`${size.width} × ${size.height}`);
  view.rerender(<I18nProvider><Workbench {...props}/></I18nProvider>);
  fireEvent.click(screen.getByRole('tab',{name:'Post-Processing'}));
  fireEvent.click(document.querySelector('[data-regenerate-tiling]')!);
  view.rerender(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
- expect(JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!).latentUpscale).toEqual({model:d3,regenerate:{lora,target:'4K'}});
+ expect(JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!).latentUpscale).toEqual({model:d3,regenerate:{lora,target:'4K',start:0.6}});
  view.rerender(<I18nProvider><Workbench {...props}/></I18nProvider>);
  fireEvent.click(screen.getByRole('tab',{name:'Post-Processing'}));
  fireEvent.click(document.querySelector('[data-regenerate-enabled]')!);
@@ -1193,7 +1194,7 @@ test('H3 Regenerate exposes an independent persisted LoRA strength and submits e
  localStorage.setItem('deas.pref.studio.run.latent.h3',JSON.stringify({enabled:false,model:up,scale:2,steps:1,denoise:1}));
  localStorage.setItem('deas.pref.studio.run.regenerate.h3',JSON.stringify({enabled:true,lora,target:'2K',model:up,spatialTiling:true,strength:0.65}));
  vi.mocked(scanModels).mockResolvedValue(h3VideoFiles());
- vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3HiResRegenerate'],h3LatentUpscaleModels:[up],loras:[lora]}});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3HiResRegenerate'],h3LatentUpscaleModels:[up],h3RegenerateTuning:true,h3RegenerateStart:true,loras:[lora]}});
  const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
  const view=render(<I18nProvider><Workbench {...props}/></I18nProvider>);
  await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
@@ -1207,7 +1208,7 @@ test('H3 Regenerate exposes an independent persisted LoRA strength and submits e
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.latent.h3')!).denoise).toBe(1);
  view.rerender(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
  const plan=JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!);
- expect(plan.latentUpscale.regenerate).toEqual({lora,target:'2K',strength:0,spatialTiling:false});
+ expect(plan.latentUpscale.regenerate).toEqual({lora,target:'2K',strength:0,start:0.6,spatialTiling:false});
  expect(document.querySelector('[data-plan-stage="latentUpscale"]')?.textContent).toContain('Refiner LoRA strength');
  vi.mocked(runWorkbenchJob).mockResolvedValue(heldJob('regenerate-strength','queued',evidence.baseUrl));
  view.rerender(<I18nProvider><Workbench {...props}/></I18nProvider>);
@@ -1216,13 +1217,13 @@ test('H3 Regenerate exposes an independent persisted LoRA strength and submits e
  expect(vi.mocked(runWorkbenchJob).mock.lastCall![1]).toMatchObject({latentUpscale:plan.latentUpscale});
 });
 
-test('H3 Regenerate has its own denoise (legacy prefs take 1 and tiling off), shows the steps that run, and still shares 2D sharpness',async()=>{
+test('H3 Regenerate has its own start noise (legacy prefs take 0.6 and tiling off), shows the steps that run, and still shares 2D sharpness',async()=>{
  const up='minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors',lora='H3/regenerate.safetensors';
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  localStorage.setItem('deas.pref.studio.run.latent.h3',JSON.stringify({enabled:false,model:up,scale:2,steps:1,denoise:0.15,advanced:{sharpness:3}}));
  localStorage.setItem('deas.pref.studio.run.regenerate.h3',JSON.stringify({enabled:true,lora,target:'2K',model:up,spatialTiling:true,strength:0.65}));
  vi.mocked(scanModels).mockResolvedValue(h3VideoFiles());
- vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3HiResRegenerate','DaSiWaH3TiledUpscale'],h3LatentUpscaleModels:[up],h3LatentSharpness:true,h3RegenerateTuning:true,loras:[lora]}});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3HiResRegenerate','DaSiWaH3TiledUpscale'],h3LatentUpscaleModels:[up],h3LatentSharpness:true,h3RegenerateTuning:true,h3RegenerateStart:true,loras:[lora]}});
  const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
  const view=render(<I18nProvider><Workbench {...props}/></I18nProvider>);
  await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
@@ -1230,18 +1231,18 @@ test('H3 Regenerate has its own denoise (legacy prefs take 1 and tiling off), sh
  fireEvent.click(document.querySelector('[data-post-card="regenerate"]')!);
  const input=(name:string)=>document.querySelector(`[data-${name}]`) as HTMLInputElement;
  const steps=()=>document.querySelector('[data-regenerate-steps]')!;
- // A pre-0.3.63 pref (no own denoise) takes the new defaults, not Latent upscale's 0.15.
- expect(input('regenerate-denoise').value).toBe('1');expect(input('regenerate-tiling').checked).toBe(false);
- expect(steps().getAttribute('data-regenerate-steps')).toBe('3');expect(steps().getAttribute('role')).toBeNull();
+ // A pre-0.3.63 pref (no own strength) takes the current default start noise 0.6, not Latent upscale's 0.15.
+ expect(input('regenerate-start').value).toBe('0.6');expect(input('regenerate-tiling').checked).toBe(false);
+ expect(steps().getAttribute('data-regenerate-steps')).toBe('2');expect(steps().textContent).toContain('from noise 0.6');expect(steps().getAttribute('role')).toBeNull();
  expect(input('regenerate-sharpness').value).toBe('3');
- fireEvent.change(input('regenerate-denoise'),{target:{value:'0.15'}});
+ fireEvent.change(input('regenerate-start'),{target:{value:'0'}});
  expect(steps().getAttribute('data-regenerate-steps')).toBe('0');expect(steps().getAttribute('role')).toBe('alert');
  expect(steps().textContent).toContain('the Regenerate LoRA is not used');
  view.rerender(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
  const plan=document.querySelector('[data-plan-regenerate-steps]')!;
  expect(plan.getAttribute('data-plan-regenerate-steps')).toBe('0');expect(plan.textContent).toContain('upscale only');
  view.rerender(<I18nProvider><Workbench {...props}/></I18nProvider>);
- fireEvent.change(input('regenerate-denoise'),{target:{value:'0.6'}});
+ fireEvent.change(input('regenerate-start'),{target:{value:'0.7'}});
  expect(steps().getAttribute('data-regenerate-steps')).toBe('2');
  fireEvent.change(input('regenerate-sharpness'),{target:{value:'4'}});
  expect(input('latent-upscale-denoise').value).toBe('0.15');
@@ -1250,16 +1251,45 @@ test('H3 Regenerate has its own denoise (legacy prefs take 1 and tiling off), sh
  fireEvent.click(document.querySelector('[data-latent-upscale-more] summary')!);
  fireEvent.change(input('latent-upscale-denoise'),{target:{value:'0.4'}});
  fireEvent.change(document.querySelector('[data-latent-advanced="sharpness"]')!,{target:{value:'2'}});
- expect(input('regenerate-denoise').value).toBe('0.6');expect(input('regenerate-sharpness').value).toBe('2');
+ expect(input('regenerate-start').value).toBe('0.7');expect(input('regenerate-sharpness').value).toBe('2');
  expect(input('regenerate-strength').value).toBe('0.65');
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.latent.h3')!)).toMatchObject({denoise:0.4,advanced:{sharpness:2}});
- expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.regenerate.h3')!)).toMatchObject({denoise:0.6,spatialTiling:false});
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.regenerate.h3')!)).toMatchObject({start:0.7,spatialTiling:false,v:3});
  view.rerender(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
- expect(JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!).latentUpscale.regenerate).toEqual({lora,target:'2K',strength:0.65,denoise:0.6,sharpness:2,spatialTiling:false});
+ expect(JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!).latentUpscale.regenerate).toEqual({lora,target:'2K',strength:0.65,start:0.7,sharpness:2,spatialTiling:false});
  view.unmount();
  render(<I18nProvider><Workbench {...props}/></I18nProvider>);
  fireEvent.click(await screen.findByRole('tab',{name:'Post-Processing'}));
- expect(input('regenerate-denoise').value).toBe('0.6');expect(input('regenerate-sharpness').value).toBe('2');
+ expect(input('regenerate-start').value).toBe('0.7');expect(input('regenerate-sharpness').value).toBe('2');
+});
+
+test.each([
+ {stored:{denoise:1},start:'0.6'},                // the old default (before 0.3.88)
+ {stored:{denoise:0.33,v:2},start:'0.6'},         // the short-lived 0.33 default
+ {stored:{denoise:0.5,v:2},start:'0.8571428571428571'}, // a chosen value: the first sigma of the tail it ran
+ {stored:{denoise:0.1},start:'0'},                 // a zero-step tail stays upscale only
+])('H3 Regenerate: an older strength pref $stored moves to a start noise once; a value chosen afterwards stays',async({stored,start})=>{
+ const up='minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors',lora='H3/regenerate.safetensors';
+ localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
+ localStorage.setItem('deas.pref.studio.run.regenerate.h3',JSON.stringify({enabled:true,lora,target:'2K',model:up,spatialTiling:false,...stored}));
+ vi.mocked(scanModels).mockResolvedValue(h3VideoFiles());
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3HiResRegenerate'],h3LatentUpscaleModels:[up],h3RegenerateTuning:true,h3RegenerateStart:true,loras:[lora]}});
+ const field=()=>document.querySelector('[data-regenerate-start]') as HTMLInputElement|null;
+ const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
+ const view=render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ fireEvent.click(await screen.findByRole('tab',{name:'Post-Processing'}));
+ await waitFor(()=>expect(field()?.value).toBe(start));
+ // The top of the range is the full published recipe: no start, no denoise in the intent, 3 steps.
+ fireEvent.change(field()!,{target:{value:'0.91'}});
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.regenerate.h3')!)).toMatchObject({start:0.909375,v:3});
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.regenerate.h3')!)).not.toHaveProperty('denoise');
+ expect(document.querySelector('[data-regenerate-steps]')?.getAttribute('data-regenerate-steps')).toBe('3');
+ view.rerender(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
+ expect(JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!).latentUpscale.regenerate).toEqual({lora,target:'2K',spatialTiling:false});
+ view.unmount();
+ render(<I18nProvider><Workbench {...props}/></I18nProvider>);
+ fireEvent.click(await screen.findByRole('tab',{name:'Post-Processing'}));
+ await waitFor(()=>expect(field()?.value).toBe('0.909375'));
 });
 
 test.each([{denoise:2,sharpness:3},{denoise:0.3,sharpness:7}])('H3 shared refinement controls reject invalid persisted values ($denoise / $sharpness)',async({denoise,sharpness})=>{
@@ -1268,26 +1298,31 @@ test.each([{denoise:2,sharpness:3},{denoise:0.3,sharpness:7}])('H3 shared refine
  vi.mocked(scanModels).mockResolvedValue(h3VideoFiles());
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
  fireEvent.click(await screen.findByRole('tab',{name:'Post-Processing'}));
- await waitFor(()=>expect((document.querySelector('[data-regenerate-denoise]') as HTMLInputElement|null)?.value).toBe('1'));
+ await waitFor(()=>expect((document.querySelector('[data-regenerate-start]') as HTMLInputElement|null)?.value).toBe('0.6'));
  expect((document.querySelector('[data-regenerate-sharpness]') as HTMLInputElement).value).toBe('1');
  expect((document.querySelector('[data-regenerate-strength]') as HTMLInputElement).value).toBe('1');
 });
 
-test.each([{denoise:0.2,sharpness:1,dimension:'3d'},{denoise:1,sharpness:4,dimension:'2d'}])('H3 Regenerate refuses unsupported shared tuning ($dimension)',async({denoise,sharpness,dimension})=>{
+test.each([{sharpness:1,dimension:'3d'},{sharpness:4,dimension:'2d'}])('H3 Regenerate refuses a start noise or shared tuning the node pack lacks ($dimension)',async({sharpness,dimension})=>{
  const up=`minimax_h3_latent_upscaler_${dimension}_conv_v1_fp16.safetensors`,lora='H3/regenerate.safetensors';
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  localStorage.setItem('deas.pref.studio.run.latent.h3',JSON.stringify({enabled:false,model:up,scale:2,steps:1,denoise:1,advanced:{sharpness}}));
- localStorage.setItem('deas.pref.studio.run.regenerate.h3',JSON.stringify({enabled:true,lora,target:'2K',model:up,spatialTiling:false,strength:0.6,denoise}));
+ localStorage.setItem('deas.pref.studio.run.regenerate.h3',JSON.stringify({enabled:true,lora,target:'2K',model:up,spatialTiling:false,strength:0.6,start:0.6,v:3}));
  vi.mocked(scanModels).mockResolvedValue(h3VideoFiles());
- vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3HiResRegenerate'],h3LatentUpscaleModels:[up],h3RegenerateTuning:false,loras:[lora]}});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3HiResRegenerate'],h3LatentUpscaleModels:[up],h3RegenerateTuning:false,h3RegenerateStart:false,loras:[lora]}});
  render(<I18nProvider><Workbench endpoint={evidence.baseUrl} roots={{models:'/m'}}/></I18nProvider>);
  fireEvent.click(await screen.findByRole('tab',{name:'Post-Processing'}));
- await waitFor(()=>expect((document.querySelector('[data-regenerate-denoise]') as HTMLInputElement).value).toBe(String(denoise)));
+ await waitFor(()=>expect((document.querySelector('[data-regenerate-start]') as HTMLInputElement).value).toBe('0.6'));
  expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',true);
- expect(document.querySelector('[data-post-category="regenerate"]')?.textContent).toContain('0.5.55');
+ expect(document.querySelector('[data-post-category="regenerate"]')?.textContent).toContain('0.5.68');
  expect(runWorkbenchJob).not.toHaveBeenCalled();
- fireEvent.change(document.querySelector('[data-regenerate-denoise]')!,{target:{value:'1'}});
- if(dimension==='2d')fireEvent.change(document.querySelector('[data-regenerate-sharpness]')!,{target:{value:'1'}});
+ // The full published recipe needs neither input; 2D sharpness still needs 0.5.55.
+ fireEvent.change(document.querySelector('[data-regenerate-start]')!,{target:{value:'0.91'}});
+ if(dimension==='2d'){
+  await waitFor(()=>expect(document.querySelector('[data-post-category="regenerate"]')?.textContent).toContain('0.5.55'));
+  expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',true);
+  fireEvent.change(document.querySelector('[data-regenerate-sharpness]')!,{target:{value:'1'}});
+ }
  await waitFor(()=>expect(screen.getByRole('button',{name:'Run'})).toHaveProperty('disabled',false));
  expect((document.querySelector('[data-regenerate-strength]') as HTMLInputElement).value).toBe('0.6');
 });
@@ -1297,7 +1332,7 @@ test.each([true,false])('H3 Original bypasses learned upscalers only with node t
  localStorage.setItem('deas.pref.studio.run.pipeline','"t2v"');
  localStorage.setItem('deas.pref.studio.run.regenerate.h3',JSON.stringify({enabled:true,lora,target:'Original',model:saved,spatialTiling:true}));
  vi.mocked(scanModels).mockResolvedValue(h3VideoFiles());
- vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3HiResRegenerate'],h3LatentUpscaleModels:[],h3RegenerateOriginal:supported,h3RegenerateTuning:true,loras:[lora]}});
+ vi.mocked(checkRecipePrerequisites).mockResolvedValue({...videoEvidence,allowlist:{...videoEvidence.allowlist,nodes:[...videoEvidence.allowlist.nodes,'DEAS_VideoPostprocessGate','DaSiWaH3HiResRegenerate'],h3LatentUpscaleModels:[],h3RegenerateOriginal:supported,h3RegenerateTuning:true,h3RegenerateStart:true,loras:[lora]}});
  const props={endpoint:evidence.baseUrl,roots:{models:'/m'}};
  const view=render(<I18nProvider><Workbench {...props}/></I18nProvider>);
  if(!supported){
@@ -1316,7 +1351,8 @@ test.each([true,false])('H3 Original bypasses learned upscalers only with node t
  expect(document.querySelector('[data-post-category="regenerate"]')?.textContent).toContain('may reinterpret details');
  view.rerender(<I18nProvider><Workbench {...props} planVisible/></I18nProvider>);
  const plan=JSON.parse(document.querySelector('[data-plan-intent]')!.textContent!);
- expect(plan.latentUpscale).toEqual({model:'interpolation',regenerate:{lora,target:'Original',spatialTiling:false}});
+ // A pre-0.3.63 pref takes the current default start noise 0.6.
+ expect(plan.latentUpscale).toEqual({model:'interpolation',regenerate:{lora,target:'Original',start:0.6,spatialTiling:false}});
  const stage=document.querySelector('[data-plan-stage="latentUpscale"]')!;
  expect(stage.textContent).toContain('Regenerate only, keep input resolution');
  expect(stage.textContent).toContain(`${plan.width} × ${plan.height}`);
@@ -1362,7 +1398,7 @@ test.each((['1080P','Original'] as const).flatMap(target=>[false,true].map(tuned
  fireEvent.click(screen.getByRole('button',{name:'Close history'}));
  // The restored fixed 1344×768 canvas names its own aspect; `auto` would read as 1:1 on a text pipeline.
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.aspect')!)).toBe('7:4');expect(document.querySelector('[data-aspect]')).toHaveProperty('value','7:4');
- expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.regenerate.h3')!)).toEqual({enabled:true,lora:'regen.safetensors',target,model:'up.safetensors',spatialTiling:false,denoise:tuned?0.45:1,...(tuned?{strength:0}:{})});
+ expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.regenerate.h3')!)).toEqual({enabled:true,lora:'regen.safetensors',target,model:'up.safetensors',spatialTiling:false,start:tuned?0.6666666666666666:0.909375,...(tuned?{strength:0}:{}),v:3});
  expect(JSON.parse(localStorage.getItem('deas.pref.studio.run.latent.h3')!)).toMatchObject({enabled:false,model:'h3-remembered.safetensors',denoise:0.3,advanced:{sharpness:tuned?4:1}});
  expect(runWorkbenchJob).not.toHaveBeenCalled();
  view.unmount();

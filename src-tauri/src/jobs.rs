@@ -1988,6 +1988,11 @@ impl Jobs {
             {
                 return Err("H3 Hi-Res Regenerate refinement denoise and 2D sharpness need DaSiWa node pack 0.5.55 or newer (denoise and upscale_sharpness inputs). Use Backend → Upgrade → ComfyUI and node packs, then restart the backend".into());
             }
+            if intent["latentUpscale"]["regenerate"].get("start").is_some()
+                && allow["h3RegenerateStart"] != true
+            {
+                return Err("H3 Hi-Res Regenerate refine strength (start noise) needs DaSiWa node pack 0.5.68 or newer (refine_start input on DaSiWaH3HiResRegenerate). Use Backend → Upgrade → ComfyUI and node packs, then restart the backend".into());
+            }
             if intent["latentUpscale"]["regenerate"].get("temporalChunking").is_some()
                 && allow["h3RegenerateTemporal"] != true
             {

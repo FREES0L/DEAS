@@ -20,6 +20,18 @@ base = "MiniMax H3"
 media = "video"
 
 [[entries]]
+id = "comfy-org-minimax-h3"
+label = "MiniMax H3 VAEs and encoders (Comfy-Org) · recommended VAE: vae/minimax_h3_sol_vae_int8_convrot"
+providerId = "huggingface"
+scope = "repo"
+locator = "models:Comfy-Org/MiniMax-H3"
+kind = "repo"
+target = "vae"
+base = "MiniMax H3"
+media = "video"
+license = "MiniMax H3 Community License Agreement"
+
+[[entries]]
 id = "ltx-latent-upscaler"
 label = "LTX 2.3 learned latent upscaler (2×)"
 providerId = "huggingface"

@@ -241,6 +241,14 @@ fn h3_regenerate_tuning_ready(nodes: &Value) -> bool {
 }
 
 /// Hi-Res Regenerate can refine the whole video in one temporal window (optional BOOLEAN `temporal_chunking`).
+/// Node pack >= 0.5.68: Hi-Res Regenerate `refine_start` (two steps from a start noise level, 0..=0.909375).
+fn h3_regenerate_start_ready(nodes: &Value) -> bool {
+    let spec = &nodes["DaSiWaH3HiResRegenerate"]["input"]["optional"]["refine_start"];
+    spec[0] == "FLOAT"
+        && spec[1]["min"].as_f64() == Some(0.0)
+        && spec[1]["max"].as_f64() == Some(crate::jobs_video::REGENERATE_FULL_START)
+}
+
 fn h3_regenerate_temporal_ready(nodes: &Value) -> bool {
     nodes["DaSiWaH3HiResRegenerate"]["input"]["optional"]["temporal_chunking"][0] == "BOOLEAN"
 }
@@ -589,6 +597,7 @@ fn parse(base: &reqwest::Url, nodes: &Value) -> Result<Value, String> {
             "h3RegenerateOriginal":!options(nodes, "DaSiWaH3HiResRegenerate", "target", |s| s == "Original").is_empty(),
             "h3RegenerateTuning":h3_regenerate_tuning_ready(nodes),
             "h3RegenerateTemporal":h3_regenerate_temporal_ready(nodes),
+            "h3RegenerateStart":h3_regenerate_start_ready(nodes),
             "visionModels":combo(nodes, "CLIPVisionLoader", "clip_name")?,
             "attention":options(nodes, "ModelAttentionBackend", "attention", option),
             "sage":options(nodes, "PathchSageAttentionKJ", "sage_attention", option),
@@ -1127,6 +1136,28 @@ mod tests {
         info["DaSiWaH3TiledUpscale"]["input"]["optional"]["temporal_join"][0] =
             json!(["crossfade"]);
         assert!(!ready(&info));
+    }
+
+    #[test]
+    fn h3_regenerate_start_requires_the_0_5_68_refine_start_schema() {
+        let base = crate::validate_base_url("http://127.0.0.1:8188/").unwrap();
+        let mut info = nodes();
+        let start =
+            |info: &Value| parse(&base, info).unwrap()["allowlist"]["h3RegenerateStart"].clone();
+        assert_eq!(start(&info), false);
+        // DaSiWa node pack 0.5.68: nodes/nodes_minimax_h3_regenerate.py::INPUT_TYPES.
+        info["DaSiWaH3HiResRegenerate"] = json!({"input":{"optional":{
+            "refine_start":["FLOAT",{"default":0.6,"min":0.0,"max":0.909375,"step":0.01}]
+        }}});
+        assert_eq!(start(&info), true);
+        for bad in [
+            json!(["INT",{"min":0,"max":1}]),
+            json!(["FLOAT",{"min":0.0,"max":1.0}]),
+            Value::Null,
+        ] {
+            info["DaSiWaH3HiResRegenerate"]["input"]["optional"]["refine_start"] = bad;
+            assert_eq!(start(&info), false);
+        }
     }
 
     #[test]
@@ -1792,7 +1823,15 @@ mod tests {
     #[tokio::test]
     async fn discovers_exact_core_choices_with_prefixed_get() {
         let (base, request) = fixture(nodes().to_string()).await;
-        let result = recipe_prerequisites(base.clone(), None).await.unwrap();
+        let mut result = recipe_prerequisites(base.clone(), None).await.unwrap();
+        // One key more than the json! literal below can expand (macro recursion limit).
+        assert_eq!(
+            result["allowlist"]
+                .as_object_mut()
+                .unwrap()
+                .remove("h3RegenerateStart"),
+            Some(json!(false))
+        );
         assert_eq!(
             result,
             json!({

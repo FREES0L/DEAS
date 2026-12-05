@@ -679,7 +679,19 @@ class NodeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 module.validate_h3(vae, video)
         model.noncausal = True
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError):  # a non-stock decoder object is never streamed
+            module.validate_h3(vae, torch.zeros(1, 24, 7, 1, 1))
+        # Sol-H3-VAE: the stock whole-clip decoder streams; four frames per latent, three trimmed per 5-latent block.
+        from comfy.ldm.minimax.vae import NonCausalViT3DDecoder
+        sol = NonCausalViT3DDecoder.__new__(NonCausalViT3DDecoder)
+        torch.nn.Module.__init__(sol)
+        sol.out_channels, sol.frames_to_trim, sol.block = 3, 3, 5
+        model.decoder = sol
+        self.assertEqual(module.validate_h3(vae, torch.zeros(1, 24, 7, 1, 1)), (1, 3, 22, 16, 16))
+        with self.assertRaises(ValueError):  # a lone latent takes Sol's still path, not the block stream
+            module.validate_h3(vae, torch.zeros(1, 24, 1, 1, 1))
+        sol.iter_decode = lambda z: iter(())
+        with self.assertRaises(ValueError):  # a patched block generator is refused like a patched entry point
             module.validate_h3(vae, torch.zeros(1, 24, 7, 1, 1))
         vae.first_stage_model = object()
         with self.assertRaises(ValueError):
@@ -699,6 +711,22 @@ class NodeTests(unittest.TestCase):
             sink[:, :, 0:2, :, :].copy_(torch.zeros(1, 3, 2, 2, 2, dtype=torch.float16))
         with self.assertRaises(ValueError):
             sink.finish()
+
+    @unittest.skipUnless(HAS_TORCH, 'optional torch absent')
+    def test_sink_accepts_sol_block_writes_in_order_only(self):
+        """Sol's decode_noncausal writes output_buffer[i:i + 1, :, f0:f0 + n] per finished block."""
+        import torch
+        module = owned()
+        frames = []
+        sink = module.FrameSink((1, 3, 5, 2, 2), frames.append, lambda: None)
+        with self.assertRaises(ValueError):  # a second batch row does not exist
+            sink[1:2, :, 0:2]
+        with self.assertRaises(ValueError):  # blocks arrive in order
+            sink[0:1, :, 2:4]
+        sink[0:1, :, 0:2].copy_(torch.full((1, 3, 2, 2, 2), .25))
+        sink[0:1, :, 2:5].copy_(torch.full((1, 3, 3, 2, 2), .75))
+        sink.finish()
+        self.assertEqual([float(f.mean()) for f in frames], [.25, .25, .75, .75, .75])
 
 
 class PackLookupTests(unittest.TestCase):

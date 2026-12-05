@@ -71,6 +71,15 @@ Why euler rather than er_sde: euler is the model's reference sampler, determinis
 
 Not measured by DEAS: no owned GPU A/B of euler vs res_multistep vs er_sde on H3 yet; the community test is one seed per setting.
 
+## MiniMax H3: VAE and Hi-Res Regenerate defaults (0.3.88, owner preference)
+
+| Setting | DEAS default | Reference | Verdict |
+|---|---|---|---|
+| Video VAE auto-pick | **Sol INT8** (`minimax_h3_sol_vae_int8_convrot`), then Sol fp16, then video VAE | Comfy-Org template workflows load `minimax_h3_video_vae_fp16` | **user preference** from a measured A/B: same latent decoded seamlessly by all four VAEs (also across a Continuity join), audio bit-identical; Sol INT8 ~10 s faster per 0.38 MP draft and 30–40 s faster at 2K, 2.0 vs 5.2 GB; slightly softer at draft size (Laplacian variance 81–90 %), equal after Regenerate 2K |
+| Hi-Res Regenerate refine strength | **start noise 0.6**, two steps on the reference two-step shape (node pack 0.5.68 `refine_start`) | Open-H3-Regenerate-2K recipe: 3 steps from 0.909; its lighter two-step schedule starts at 0.70 | **user preference** (0.1 under the measured sweet spot 0.70): on three clips the composition held to 0.70 and moved from 0.75; the full recipe invented a figure inside a lightning flash |
+
+Measured 2026-12-05 on the owner's 5090 with DaSiWa GXS turbo INT8, 8 steps euler/simple, shift 10/3, CFG 1: the VAE A/B on one I2VA clip (544×704, 124 frames, seed 2389412198), the Regenerate sweep on three clips (that one plus a T2VA photoreal close-up and a T2VA night street, one seed each). Comparative numbers, not a general quality claim.
+
 ## ACE-Step: variant-specific reference settings
 
 These are the shipped per-variant music starting settings; template-backed rows follow official Comfy-Org graphs. Regular Base/SFT uses a documented DEAS step choice within the manufacturer’s recommendation. Training variants cannot be established from shared tensor shapes alone. AIO/split is a loader form, not a different training variant; the XL DiT and code-LM size are independent.

@@ -355,20 +355,30 @@ def validate_h3(vae, video):
     import torch
     from comfy.ldm.minimax.vae import MiniMaxH3VideoVAE
     model = vae.first_stage_model
-    if type(model) is not MiniMaxH3VideoVAE or model.noncausal:
-        raise ValueError('Streaming requires the stock causal MiniMaxH3VideoVAE; Sol and image VAEs are unsupported')
+    if type(model) is not MiniMaxH3VideoVAE:
+        raise ValueError('Streaming requires the stock MiniMaxH3VideoVAE (video or Sol decoder); image VAEs are unsupported')
     if not isinstance(video, torch.Tensor) or video.is_nested or video.ndim != 5 or tuple(video.shape[:2]) != (1, 24) or min(video.shape) <= 0 or not video.is_floating_point():
         raise ValueError('Expected one H3 video latent with shape [1,24,T,H,W]')
-    names = ('_finalize_pixels', 'decode_output_shape', 'blend', '_decode_temporal_pad_frames',
-             '_decode_temporal_frame_plan', '_decode_temporal_chunks', 'decode_temporal', 'decode')
+    if model.noncausal:
+        # Sol-H3-VAE: one whole-clip pass whose finalized native blocks are written to the buffer in
+        # order (`decode_noncausal` over `NonCausalViT3DDecoder.iter_decode`), so the sink sees the same
+        # contiguous float32 writes as the causal path, only as three-index batch slices.
+        from comfy.ldm.minimax.vae import NonCausalViT3DDecoder
+        if type(model.decoder) is not NonCausalViT3DDecoder or video.shape[2] < 2:
+            raise ValueError('Sol streaming requires the stock whole-clip decoder and a multi-latent video')
+        names, pinned = ('_finalize_pixels', 'decode_output_shape', 'decode_noncausal', 'decode'), '06b7b771aead54f5bd80449584399b8c388ff2e19ac305af450da041b50206cd'
+        extra = [(model.decoder.iter_decode, NonCausalViT3DDecoder.iter_decode)]
+    else:
+        names, pinned = ('_finalize_pixels', 'decode_output_shape', 'blend', '_decode_temporal_pad_frames',
+                         '_decode_temporal_frame_plan', '_decode_temporal_chunks', 'decode_temporal', 'decode'), 'bc97cd6159eae9537a32df3220e262b8ecdc8f653b3cbb1168c0efb61187f124'
+        extra = []
     dumps = []
-    for name in names:
-        method = getattr(model, name)
-        if getattr(method, '__func__', None) is not getattr(MiniMaxH3VideoVAE, name):
+    for method, stock in [(getattr(model, name), getattr(MiniMaxH3VideoVAE, name)) for name in names] + extra:
+        if getattr(method, '__func__', None) is not stock:
             raise ValueError('Patched H3 decoder entry points are unsupported')
         dumps.append(ast.dump(ast.parse(textwrap.dedent(inspect.getsource(method))).body[0], include_attributes=False))
-    # Pin the private sink protocol, normalization and raw-blend/pad/trim algorithm together.
-    if hashlib.sha256('\n'.join(dumps).encode()).hexdigest() != 'bc97cd6159eae9537a32df3220e262b8ecdc8f653b3cbb1168c0efb61187f124':
+    # Pin the private sink protocol, normalization and the decode algorithm (raw-blend/pad/trim, or Sol's block order) together.
+    if hashlib.sha256('\n'.join(dumps).encode()).hexdigest() != pinned:
         raise ValueError('Core H3 decode contract changed; revalidate streaming before use')
     probe = torch.tensor([-1., .25, 2.])
     if vae.process_output(probe) is not probe or not torch.equal(probe, torch.tensor([-1., .25, 2.])) or vae.vae_output_dtype() != torch.float32:
@@ -582,6 +592,9 @@ class FrameSink:
         self.outstanding = self.peak_outstanding = 0
 
     def __getitem__(self, key):
+        # Causal decode writes [:, :, span, :, :]; Sol writes [0:1, :, span] (batch slice, implicit spatial).
+        if isinstance(key, tuple) and len(key) == 3 and key[0] in (slice(None), slice(0, 1)) and key[1] == slice(None):
+            key = (slice(None), slice(None), key[2], slice(None), slice(None))
         if not isinstance(key, tuple) or len(key) != 5:
             raise ValueError('Unsupported H3 sink indexing')
         if any(key[i] != slice(None) for i in (0, 1, 3, 4)):
