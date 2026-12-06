@@ -114,6 +114,7 @@
   "setup.request.features": "Выбранные возможности (точные ID)",
   "setup.summary.capabilities": "Выбрано: {count}",
   "setup.detectedNvidia": "Обнаружен NVIDIA",
+  "setup.detectedAmd": "Обнаружен AMD",
   "setup.detectionError": "Определение железа недоступно",
   "setup.feature.output.label": "Output",
   "setup.feature.output.description": "Входящая возможность визуального вывода, а не отдельная нативная функция установки.",

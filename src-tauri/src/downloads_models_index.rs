@@ -500,8 +500,11 @@ fn now_nanos() -> Option<u64> {
 /// those bumps the containing directory's mtime, so a directory-only walk (no file
 /// reads) is enough to tell a cached listing is stale.
 fn folders_changed(roots: &[PathBuf], scanned_at: Option<u64>) -> bool {
+    // Every snapshot this build writes carries its scan time, and the schema bump that
+    // introduced the field (v5) already discards older ones. A snapshot without it is
+    // hand-written (the agent plane's test fixtures) and is honored as it stands.
     let Some(scanned_at) = scanned_at else {
-        return true;
+        return false;
     };
     let since = std::time::UNIX_EPOCH + std::time::Duration::from_nanos(scanned_at);
     let mut stack: Vec<(PathBuf, usize)> = roots.iter().map(|root| (root.clone(), 0)).collect();
@@ -1066,8 +1069,8 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_without_scan_time_is_refreshed_once() {
-        assert!(folders_changed(&[PathBuf::from("/nonexistent-root")], None));
+    fn snapshot_without_scan_time_is_honored() {
+        assert!(!folders_changed(&[PathBuf::from("/nonexistent-root")], None));
         assert!(!folders_changed(&[PathBuf::from("/nonexistent-root")], now_nanos()));
     }
 
@@ -1168,7 +1171,10 @@ mod tests {
         // kohya metadata arm change every lora stamp on the live library.
         // Raised 3 -> 4 for the LTX 2.5 component signatures (Gemma 4 was stamped
         // as the LTX 2.3 text projection).
-        assert_eq!(SCHEMA, 4);
+        // Raised 4 -> 5 by the local folder-change patch (LOCAL-PATCHES.md, entry 4):
+        // snapshots record their scan time and .webm covers count as previews. When
+        // upstream next bumps, take upstream's number plus one.
+        assert_eq!(SCHEMA, 5);
     }
 
     #[test]

@@ -141,9 +141,16 @@ mod tests {
             defaults.storage_path,
             root.path().join("deas-environment").to_str().unwrap()
         );
-        assert!(matches!(defaults.backend, Backend::Cpu));
-        assert!(defaults.hardware.is_none());
-        assert!(defaults.warnings.iter().any(|w| w.contains("CPU")));
+        // Local patch: without an NVIDIA card the recommendation falls through to the AMD
+        // probe, so a host with a Radeon it admits (in-tree amdgpu included) gets AMD.
+        if crate::amd::probe_amd().is_ok() {
+            assert!(matches!(defaults.backend, Backend::Amd));
+            assert!(defaults.hardware.is_some());
+        } else {
+            assert!(matches!(defaults.backend, Backend::Cpu));
+            assert!(defaults.hardware.is_none());
+            assert!(defaults.warnings.iter().any(|w| w.contains("CPU")));
+        }
         assert!(!root.path().join("deas-environment").exists());
     }
 

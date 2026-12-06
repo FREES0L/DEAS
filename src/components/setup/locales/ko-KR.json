@@ -114,6 +114,7 @@
   "setup.request.features": "선택된 기능(정확한 ID)",
   "setup.summary.capabilities": "{count} 선택됨",
   "setup.detectedNvidia": "NVIDIA 감지됨",
+  "setup.detectedAmd": "AMD 감지됨",
   "setup.detectionError": "하드웨어 감지 불가",
   "setup.feature.output.label": "출력",
   "setup.feature.output.description": "독립적인 기본 설치 기능이 아닌 시각적 출력 기능이 포함되었습니다.",
