@@ -109,6 +109,27 @@ Status values: `local` (not sent), `sent: <PR url>`, `merged: <version>`,
   scan time), `.webm` covers, and the still frame on tiles, where upstream
   shows the placeholder on Linux (`StillCover` in `ModelPreview.tsx`).
 
+### 5. VRAM headroom and fast-disk for the owned backend
+
+- **Broke:** DEAS starts its AMD backend with no memory flag, and its
+  startup allowlist has none that holds ComfyUI's Dynamic VRAM back. A
+  39-frame 512x768 MiniMax H3 clip took the card from 2 GB to 26,231 MiB,
+  where the VRAM watchdog killed the backend (2026-12-06). Without the
+  watchdog a full card takes Hyprland and every app with it (Garden
+  tripwire `gpu-vram-full-kills-hyprland`).
+- **Fix:** `deas-startup.json` accepts `vramHeadroom` (GB, `--vram-headroom`)
+  and `fastDisk` (`--fast-disk`). File only: the Startup panel does not show
+  them, and saving that panel writes the file without them. The environment
+  carries `{"flags": ["--use-pytorch-cross-attention"], "reserveVram": 8,
+  "vramHeadroom": 5, "fastDisk": true}`. `src-tauri/src/startup.rs`.
+- **Commits:** the commit that adds this entry
+- **AMD-only:** no (any card shared with a desktop)
+- **Status:** local, checked 2026-12-06 against v0.3.89 (8b868e69)
+- **Proof:** with the file above, MiniMax H3 I2VA 832x1248, 124 frames, 6
+  steps ran through the agent API in 364 s, card peak 21,798 MiB (a 21 GB
+  torch cap node was also loaded, `freesol_vram_cap.py` in the
+  environment's `custom_nodes`, cap read from `<environment>/vram-cap-gb`).
+
 ## Checks on the 0.3.89 rebase (2026-12-06)
 
 `cargo test`: 2154 pass. `generate_key_hit_running_attaches_the_live_cycle`
